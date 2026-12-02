@@ -354,6 +354,21 @@ CREATE TABLE IF NOT EXISTS earnings_surprises (
     updated       TEXT,
     PRIMARY KEY (ticker, quarter_end)
 );
+CREATE TABLE IF NOT EXISTS earnings_history (     -- results days from Yahoo's earnings calendar (earnings_hist.py)
+    ticker   TEXT NOT NULL,
+    date     TEXT NOT NULL,          -- results day (New York date)
+    time     TEXT,                   -- before / during / after (the market's open and close), NULL: unknown
+    eps_est  REAL,                   -- adjusted EPS analysts expected (Yahoo, in the company's own currency)
+    eps_act  REAL,                   -- adjusted EPS reported (NULL while the day is still to come)
+    fetched  TEXT,
+    PRIMARY KEY (ticker, date)
+);
+CREATE TABLE IF NOT EXISTS earnings_history_meta (  -- when earnings_history was last asked from Yahoo, per company
+    ticker   TEXT PRIMARY KEY,
+    fetched  REAL,                   -- unix time of the last good download
+    currency TEXT,                   -- currency of Yahoo's numbers for a foreign filer (ASML: EUR), when known
+    status   TEXT
+);
 
 -- Portfolio from Trading 212 (stockterminal/trading212.py). Personal: each PC has only its own, and the
 -- starter pack (starter.py) leaves every pf_ table out. raw = the item exactly as Trading 212 sent it.

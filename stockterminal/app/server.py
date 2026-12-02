@@ -830,6 +830,19 @@ def big_investors(ticker: str, refresh: int = 0):
     return dict(yahoo=yahoo, famous=famous, state=state, followed=[dict(cik=k, name=v) for k, v in investors.FAMOUS])
 
 
+@app.get("/api/earnings-history/{ticker}")
+def earnings_history(ticker: str, refresh: int = 0):
+    """Earnings tab: every reported quarter against the analyst estimate (EPS and revenue), the price move and the
+    next results (stockterminal/earnings_hist.py). refresh=1 asks Yahoo again when something new can be there."""
+    from .. import earnings_hist
+    t = ticker.upper()
+    conn = db.connect()
+    try:
+        return earnings_hist.build(conn, t, company(t), refresh_now=bool(refresh))
+    finally:
+        conn.close()
+
+
 @app.get("/api/analyst/{ticker}")
 def analyst(ticker: str, live: int = 0):
     t = ticker.upper()
