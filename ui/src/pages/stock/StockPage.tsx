@@ -191,7 +191,7 @@ export function StockPage() {
 
   return (
     <main className={cn('flex flex-col gap-5 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
-      <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
+      <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Logo
           t={t}
           size={44}
@@ -225,11 +225,10 @@ export function StockPage() {
             <div aria-hidden className="mt-1 h-5" /> // room for the before / after hours line, so the page doesn't jump when it comes
           ) : null}
         </div>
-        <div className="grow" />
-        <div className="flex flex-col items-end gap-1.5 max-sm:items-start">
+        <div className="flex flex-col items-end gap-1.5 max-sm:col-span-2 max-sm:items-start">
           <div className="flex flex-wrap items-center gap-2">
             {/* always there (invisible until the live price came), so the buttons don't move */}
-            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
+            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-sm:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             <Hint label="Refresh: live price, prices, valuation and analyst data">
               <Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}>
                 <RefreshCw className={cn(busy && 'animate-spin')} />

@@ -65,7 +65,8 @@ Hovering a chart works the same everywhere (`EChart.tsx`):
 
 ## Writing numbers (one way everywhere, `lib/format.ts`)
 - Percentages one decimal (`12.3%`); yields, expense ratios and small weights two (`0.30%`); past 1,000% none (`+1,016%`).
-- A change always has its sign, with a real minus (`−2.72%`, `+0.4%`), coloured with `tone`.
+- A change always has its sign, with a real minus, coloured with `tone`. A price change (today, a chart range) has two
+  decimals like the quote (`−2.72%`, `+30.53% past year`); a growth rate or margin one (`+15.1%`).
 - Money: `$` and thousands separators (`$1,234.56`); big amounts short (`5.18T`, `385.1B`); per share 2 decimals,
   a dividend up to 4 where they matter (`$0.485`).
 - Ratios with an `x` and one decimal (`21.5x`). Nothing known: `–`, never `0` or `NaN`.

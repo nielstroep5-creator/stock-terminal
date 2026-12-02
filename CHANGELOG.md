@@ -106,6 +106,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   P/E, with a warning sign next to the name. Data health still lists them.
 - First start: the company data is offered in one place, the Get started card on Home, instead of a pop-up that said
   the same over it. A pop-up only comes when downloaded data is ready and you are on another page.
+- Stock and ETF pages: a long name wraps next to the logo instead of pushing the buttons under it (SPY's buttons sat
+  below its name), and on a phone the buttons line up on the left.
 
 ## 1.2.0 (2026-12-02)
 

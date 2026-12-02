@@ -210,7 +210,7 @@ export function EtfPage() {
 
   return (
     <main className={cn('flex flex-col gap-5 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
-      <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
+      <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Logo
           t={t}
           size={44}
@@ -237,16 +237,15 @@ export function EtfPage() {
             <div aria-hidden className="mt-1 h-5" />
           ) : null}
         </div>
-        <div className="grow" />
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex items-center gap-2">
-            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
+        <div className="flex flex-col items-end gap-1.5 max-sm:col-span-2 max-sm:items-start">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-sm:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             <Hint label="Refresh: live price and prices"><Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}><RefreshCw className={cn(busy && 'animate-spin')} /></Button></Hint>
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} etf />
             <Button asChild><Link to={`/compare?t=${t}&v=price`}><ChartLine /> Compare</Link></Button>
           </div>
-          {note && <span className="max-w-xs text-right text-xs text-muted-foreground">{note}</span>}
+          {note && <span className="max-w-xs text-right text-xs text-muted-foreground max-sm:text-left">{note}</span>}
         </div>
       </header>
       <TabLinks label="Sections of this ETF" tabs={[{ to: `/etf/${t}/overview`, label: 'Overview' }, ...(p?.holdings_count ? [{ to: `/etf/${t}/holdings`, label: 'Holdings' }] : [])]} />
