@@ -96,15 +96,15 @@ function Tiles({ d }: { d: DividendData }) {
       )}
       <Tile
         label={reit ? 'Payout ratio (FFO)' : 'Payout ratio'}
-        value={payout != null ? pct(payout) : '–'}
-        sub={d.fcf_payout != null ? `${pct(d.fcf_payout)} of free cash flow` : ''}
+        value={payout != null ? pct(payout, 1) : '–'}
+        sub={d.fcf_payout != null ? `${pct(d.fcf_payout, 1)} of free cash flow` : ''}
         className={payout != null && payout > 1 ? 'text-down' : ''}
         hint={reit ? 'Dividends divided by funds from operations (FFO), last 12 months. Net income says little for a REIT.' : d.basis === 'per_share' ? 'Dividends per share of the last 12 months divided by diluted EPS.' : 'Dividends paid divided by net income, last 12 months.'}
       />
       {d.stopped ? (
         <Tile label="Dividend growth" value="Suspended" sub={`last paid ${day(d.last_ex)}`} className="text-down" />
       ) : (
-        <Tile label="Dividend growth" value={g['1y'] != null ? pctSigned(g['1y']) : '–'} sub={g['5y'] != null ? `${pctSigned(g['5y'])} a year over 5Y` : '1 year'} className={tone(g['1y'])} hint="The annual dividend now against a year earlier. Below it the yearly growth over 5 years. Special dividends are left out." />
+        <Tile label="Dividend growth" value={g['1y'] != null ? pctSigned(g['1y'], 1) : '–'} sub={g['5y'] != null ? `${pctSigned(g['5y'], 1)} a year over 5Y` : '1 year'} className={tone(g['1y'])} hint="The annual dividend now against a year earlier. Below it the yearly growth over 5 years. Special dividends are left out." />
       )}
       <Tile label="Payout frequency" value={d.stopped ? 'Suspended' : d.frequency || '–'} sub={d.stopped ? 'was ' + (d.frequency ?? '').toLowerCase() : d.per_year_count ? `${d.per_year_count} payment${d.per_year_count === 1 ? '' : 's'} a year` : ''} />
       <Tile label="Years of growth" value={d.years_growth ?? '–'} sub={`Paid ${d.years_paid} year${d.years_paid === 1 ? '' : 's'} in a row`} hint={`Calendar years in a row with a higher annual dividend than the year before (payment history since ${d.first_year}).`} />
@@ -218,7 +218,7 @@ export function Dividends({ t }: { t: string }) {
   const g = d.growth ?? {}
   const next = d.next ?? top.next
   const growthRows: [string, ReactNode][] = [
-    ...(['1y', '3y', '5y', '10y'] as const).map((k, i): [string, ReactNode] => [['1 year', '3 years (per year)', '5 years (per year)', '10 years (per year)'][i], <span key={k} className={tone(g[k])}>{g[k] != null ? pctSigned(g[k]) : '–'}</span>]),
+    ...(['1y', '3y', '5y', '10y'] as const).map((k, i): [string, ReactNode] => [['1 year', '3 years (per year)', '5 years (per year)', '10 years (per year)'][i], <span key={k} className={tone(g[k])}>{g[k] != null ? pctSigned(g[k], 1) : '–'}</span>]),
     ['Years of growth in a row', d.years_growth ?? '–'],
     ['Years paid in a row', d.years_paid ?? '–'],
     ['Paying since', d.first_year ? `${d.first_year}${d.earlier_run ? ` (also ${d.earlier_run[0]}–${d.earlier_run[1]})` : ''}` : '–'],
@@ -319,7 +319,7 @@ export function Dividends({ t }: { t: string }) {
                 <tr key={h.date}>
                   <td>{day(h.date)}</td>
                   <td>{usd(h.amount)}</td>
-                  <td className={tone(h.change)}>{h.change != null && Math.abs(h.change) > 0.0005 ? pctSigned(h.change) : ''}</td>
+                  <td className={tone(h.change)}>{h.change != null && Math.abs(h.change) > 0.0005 ? pctSigned(h.change, 1) : ''}</td>
                   <td>{h.special ? <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-semibold">Special</span> : 'Regular'}</td>
                 </tr>
               ))}

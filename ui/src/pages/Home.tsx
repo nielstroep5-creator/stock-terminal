@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertRow } from '@/components/app/AlertMenu'
-import { Card } from '@/components/app/Page'
+import { Card, Title } from '@/components/app/Page'
 import { alertLink, useLatestAlerts, useMarkRead } from '@/lib/alerts'
 import { useWatchlists } from '@/components/app/WatchStar'
 import { EChart, useChartColors } from '@/components/chart/EChart'
@@ -330,6 +330,7 @@ export function HomePage() {
   return (
     <main className={cn('flex flex-col gap-7 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <Title text="Home" />
         <h1 className="text-[22px] font-bold tracking-tight">Home</h1>
         <span className="text-muted-foreground">{today}</span>
         {session ? <SessionTag session={session} /> : null}

@@ -16,6 +16,11 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   daily update has not run.
 - Tables that open scrolled to the newest year (Financials, Segments, Compare's "Numbers in this chart") no
   longer show a column half hidden under the names ("85.1B" for 385.1B).
+- One way of writing percentages: growth and payout with one decimal on the Dividends tab too (it used two),
+  yields with two decimals on the Valuation tab too (it showed 0.3%), and very large changes as "+1,016%"
+  instead of "+1016.0%".
+- The window title names the page ("AAPL · Apple Inc. · Stock Terminal"), so the taskbar and the browser's
+  history tell pages apart.
 
 ## 1.2.0 (2026-12-02)
 

@@ -12,6 +12,9 @@ import { cn } from '@/lib/utils'
 import type { CompanyInfo } from '@/pages/stock/types'
 import { Dcf } from '@/pages/stock/Dcf'
 
+/** Yields read in hundredths (0.32%), like everywhere else in the app; other percentages one decimal. */
+const ff = (f: { key: string; fmt: string }) => (f.fmt === 'pct' && f.key.endsWith('yield') ? 'pct2' : f.fmt)
+
 type Field = { key: string; label: string; fmt: string }
 type ValuationData = { dates: string[]; series: Record<string, (number | null)[]>; fields: Field[] }
 type Range = '1Y' | '3Y' | '5Y' | '10Y' | 'Max'
@@ -86,15 +89,15 @@ function Multiples({ t, info, switcher }: { t: string; info: CompanyInfo; switch
       ...o,
       grid: { left: 4, right: 12, top: 18, bottom: 0, containLabel: true },
       xAxis: { ...o.xAxis, type: 'category', data: dates, boundaryGap: false, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(dates) } },
-      yAxis: { ...o.yAxis, axisLabel: { ...o.yAxis.axisLabel, formatter: (x: number) => fmt(x, field.fmt) } },
-      tooltip: { ...o.tooltip, valueFormatter: (x: number) => fmt(x, field.fmt) },
+      yAxis: { ...o.yAxis, axisLabel: { ...o.yAxis.axisLabel, formatter: (x: number) => fmt(x, ff(field)) } },
+      tooltip: { ...o.tooltip, valueFormatter: (x: number) => fmt(x, ff(field)) },
       series: [
         {
           name: field.label, type: 'line', data: vals, showSymbol: false, connectNulls: false, lineStyle: { width: 1.7, color: c.primary }, itemStyle: { color: c.primary },
           markLine: st
             ? {
                 symbol: 'none', silent: true, lineStyle: { type: 'dashed', color: c.muted }, z: 5, precision: 6, data: [{ yAxis: st.avg }],
-                label: { formatter: `avg ${fmt(st.avg, field.fmt)}`, position: 'insideEndTop', color: c.muted, fontSize: 11.5, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 4, padding: [2, 6] },
+                label: { formatter: `avg ${fmt(st.avg, ff(field))}`, position: 'insideEndTop', color: c.muted, fontSize: 11.5, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 4, padding: [2, 6] },
               }
             : undefined,
           markArea: band.length || gaps.length ? { silent: true, itemStyle: { color: c.primary + '14' }, data: [...band, ...gaps] } : undefined,
@@ -146,12 +149,12 @@ function Multiples({ t, info, switcher }: { t: string; info: CompanyInfo; switch
                 return [
                   <tr key={f.key} className={cn('cursor-pointer', f.key === field.key && '[&>td]:bg-accent/60')} onClick={() => setPref('ui2', 'val_field', f.key)}>
                     <td className={cn(f.key === field.key && 'font-semibold text-accent-foreground')}>{f.label}</td>
-                    <td className="font-semibold">{fmt(cur(f.key), f.fmt)}</td>
-                    <td>{fmt(s1?.avg, f.fmt)}</td>
-                    <td>{fmt(s5?.avg, f.fmt)}</td>
-                    <td>{fmt(s10?.avg, f.fmt)}</td>
-                    <td>{fmt(s10?.min, f.fmt)}</td>
-                    <td>{fmt(s10?.max, f.fmt)}</td>
+                    <td className="font-semibold">{fmt(cur(f.key), ff(f))}</td>
+                    <td>{fmt(s1?.avg, ff(f))}</td>
+                    <td>{fmt(s5?.avg, ff(f))}</td>
+                    <td>{fmt(s10?.avg, ff(f))}</td>
+                    <td>{fmt(s10?.min, ff(f))}</td>
+                    <td>{fmt(s10?.max, ff(f))}</td>
                   </tr>,
                   f.key === 'pe_ttm' && fwd ? (
                     <tr key="_fwd" className="text-muted-foreground italic">

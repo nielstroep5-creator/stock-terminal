@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, ChartLine, Loader2, Plus, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { Card } from '@/components/app/Page'
+import { Card, Title } from '@/components/app/Page'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
 import { StockNote, StockNoteLine } from '@/components/app/StockNote'
@@ -197,6 +197,7 @@ export function StockPage() {
         />
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <Title text={`${t} · ${name}`} />
             <h1 className="text-[22px] leading-7 font-bold tracking-tight">{name}</h1>
             <span className="text-muted-foreground">{[t, c.exchange, c.sector].filter(Boolean).join(' · ')}</span>
             {a?.earnings_upcoming && a.earnings_date && (

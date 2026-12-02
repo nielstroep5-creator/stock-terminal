@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 import { AlertBell } from '@/components/app/AlertBell'
 import { Link, useNavigate } from 'react-router-dom'
 import { NewsCard } from '@/components/app/News'
-import { Card, Page } from '@/components/app/Page'
+import { Card, Page, Title } from '@/components/app/Page'
 import { Empty, H2, Kv, Stat, HowToRead } from '@/components/app/bits'
 import { EChart, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
@@ -56,6 +56,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
       <div className="flex flex-wrap items-start gap-4">
         <Logo t={h.us_ticker || h.symbol} size={44} />
         <div className="min-w-0">
+          <Title text={sym} />
           <h1 className="text-[22px] font-bold tracking-tight">{h.name} <span className="font-medium text-muted-foreground">({sym})</span></h1>
           <div className="mt-0.5 text-[13px] text-muted-foreground">{sub}</div>
           {p && (

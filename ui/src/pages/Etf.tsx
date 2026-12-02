@@ -3,7 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUp, ChartLine, Info, Plus, RefreshCw, Searc
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { Card, Page } from '@/components/app/Page'
+import { Card, Page, Title } from '@/components/app/Page'
 import { Bars, H2, Kv } from '@/components/app/bits'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
@@ -179,6 +179,7 @@ export function EtfPage() {
         />
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <Title text={t} />
             <h1 className="text-[22px] leading-7 font-bold tracking-tight">{p?.name ?? t}</h1>
             <span className="self-center rounded bg-secondary px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">ETF</span>
             <span className="text-muted-foreground">{[t, p?.family, p?.category].filter(Boolean).join(' · ')}</span>

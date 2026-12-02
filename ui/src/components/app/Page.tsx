@@ -1,10 +1,24 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
+
+/** The window / tab title: "Screener · Stock Terminal" (shows in the taskbar, history and bookmarks). */
+export function useTitle(title: string | null | undefined) {
+  useEffect(() => {
+    document.title = title ? `${title} · Stock Terminal` : 'Stock Terminal'
+  }, [title])
+}
+
+/** The same as a component, for pages that draw their own heading. */
+export function Title({ text }: { text: string | null | undefined }) {
+  useTitle(text)
+  return null
+}
 
 /** The body of every page: same padding everywhere, full width or a centred column (a setting). */
 export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   const { settings } = useSettings()
+  useTitle(title)
   return (
     <main className={cn('flex flex-col gap-5 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
       <div className="flex min-h-8 flex-wrap items-center gap-3">

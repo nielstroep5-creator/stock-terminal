@@ -3,7 +3,7 @@ import { ArrowLeft, FileSpreadsheet, FileText, Landmark, ListPlus } from 'lucide
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Card } from '@/components/app/Page'
+import { Card, Title } from '@/components/app/Page'
 import { Empty, H2, Kv } from '@/components/app/bits'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -57,6 +57,7 @@ export function TaxPage() {
     <main className="flex flex-col gap-5 p-6">
       {back}
       <div>
+        <Title text="Tax (box 3)" />
         <h1 className="text-[22px] font-bold tracking-tight">Tax (box 3)</h1>
         <p className="mt-1 text-[13px] text-muted-foreground">Your portfolio's numbers per year, worked out with that year's box 3 rules. An aid, not tax advice: the Belastingdienst decides.</p>
       </div>
