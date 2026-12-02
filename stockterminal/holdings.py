@@ -28,7 +28,7 @@ from .config import RAW_DIR
 
 MF_URL = "https://www.sec.gov/files/company_tickers_mf.json"
 FEED_URL = ("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={id}&type=NPORT-P"
-            "&dateb=&owner=include&count=5&output=atom")
+            "&dateb=&owner=include&count=10&output=atom")
 SSGA_URL = "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/holdings-daily-us-en-{t}.xlsx"
 FIGI_URL = "https://api.openfigi.com/v3/mapping"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
