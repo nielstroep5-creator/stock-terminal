@@ -292,13 +292,23 @@ function SessionTag({ session }: { session: 'open' | 'pre' | 'post' | 'overnight
 
 /** The companies and ETFs you opened last: back in one click (N1). */
 function RecentRow({ changes }: { changes?: CompanyRow[] }) {
-  const recent = useRecent()
-  if (recent.length < 2) return null
+  const recent = useRecent().slice(0, 8)
   const ch = new Map((changes ?? []).map((r) => [r.ticker, r.change]))
+  // ETFs (and anything else outside the company list) get today's change from a live quote
+  const rest = recent.filter((r) => !ch.has(r.t)).map((r) => r.t)
+  const quotes = useQuery({
+    queryKey: ['quotes', rest.join(',')],
+    queryFn: () => api.get<Record<string, IndexQuote | null>>(`/api/quotes?tickers=${encodeURIComponent(rest.join(','))}`),
+    enabled: recent.length >= 2 && rest.length > 0,
+    refetchInterval: 60_000,
+    retry: false,
+  })
+  for (const t of rest) ch.set(t, quotes.data?.[t]?.regular?.change_pct ?? null)
+  if (recent.length < 2) return null
   return (
     <nav aria-label="Recently viewed" className="-mt-3 flex flex-wrap items-center gap-2">
       <span className="mr-1 text-[13px] text-muted-foreground">Recently viewed</span>
-      {recent.slice(0, 8).map((r) => {
+      {recent.map((r) => {
         const c = ch.get(r.t)
         return (
           <Link key={r.t} to={`/${r.kind}/${r.t}`} title={r.name} className="inline-flex items-center gap-1.5 rounded-full border bg-card py-1 pr-2.5 pl-1.5 text-[13px] outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring">
