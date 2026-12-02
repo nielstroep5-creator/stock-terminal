@@ -23,6 +23,7 @@ import { SideBySide } from './SideBySide'
 import { EXTRA_COLORS, MAX_NUMBERS, PRICE_RANGES, colorMap, readChart, writeChart } from './state'
 import type { Chart, ChartType, Field, FieldGroup, Mode, Period } from './state'
 import { Logo } from '@/components/app/Logo'
+import { useCombo } from '@/lib/combo'
 
 const label11 = 'text-[11px] font-semibold tracking-wider text-muted-foreground uppercase'
 const itemCls = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none'
@@ -87,12 +88,13 @@ function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHi
   const [at, setAt] = useState(0)
   const { data: hits = [] } = useQuery({ queryKey: ['find', q], queryFn: () => api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(q)}&limit=8`), enabled: q.trim().length > 0, placeholderData: keepPreviousData })
   const shown = q.trim() ? hits : []
+  const combo = useCombo(open, at, shown.length)
   const pick = (h: SearchHit) => { onPick(h); setQ(''); setOpen(false) }
   return (
     <div className="relative min-w-64 flex-1">
       <Plus className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
-        value={q} placeholder="Add a company or ETF" spellCheck={false} autoComplete="off" aria-label="Add a company or ETF" className="pl-8"
+        value={q} placeholder="Add a company or ETF" spellCheck={false} autoComplete="off" {...combo.input} aria-label="Add a company or ETF" className="pl-8"
         onChange={(e) => { setQ(e.target.value); setOpen(true); setAt(0) }} onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, shown.length - 1)) }
@@ -102,9 +104,9 @@ function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHi
         }}
       />
       {open && shown.length > 0 && (
-        <div className="absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover p-1 shadow-lg">
+        <div {...combo.list} className="absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover p-1 shadow-lg">
           {shown.map((h, i) => (
-            <button key={h.ticker} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn(itemCls, i === at && 'bg-secondary')}>
+            <button key={h.ticker} type="button" {...combo.option(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn(itemCls, i === at && 'bg-secondary')}>
               <span className="w-14 shrink-0 font-semibold">{h.ticker}</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(h.name)}</span>
               {have.includes(h.ticker) ? <span className="text-xs text-muted-foreground">In the chart</span> : !h.loaded ? <span className="text-xs text-muted-foreground">Not loaded yet</span> : null}
@@ -319,7 +321,7 @@ export function ComparePage() {
               <Segmented label="Scale" value={chart.sc} onChange={(v) => go({ sc: v })} options={[{ value: 'lin', label: 'Linear' }, { value: 'log', label: 'Log' }]} />
             </>
           )}
-          <div className="grow" />
+          <div className="ml-auto flex items-center gap-2">
           {view === 'fin' && (
             <>
               <IconToggle on={chart.vl !== 'off'} onChange={(on) => go({ vl: on ? 'auto' : 'off' })} label="Numbers on the chart" text="Labels"><Hash /></IconToggle>
@@ -330,6 +332,7 @@ export function ComparePage() {
           <Hint label="Save the chart as a picture"><Button size="icon" aria-label="Save the chart as a picture" onClick={() => void doExport('png')}><ImageDown /></Button></Hint>
           <Hint label="Save the numbers as a spreadsheet"><Button size="icon" aria-label="Save the numbers as a spreadsheet" onClick={() => void doExport('csv')}><FileSpreadsheet /></Button></Hint>
           <Hint label={full ? 'Leave full screen (Esc)' : 'Full screen (F)'}><Button size="icon" aria-label="Full screen" aria-pressed={full} onClick={() => setFull(!full)}>{full ? <Minimize2 /> : <Maximize2 />}</Button></Hint>
+          </div>
         </div>
         {view === 'fin' ? (
           <FinChart chart={chart} tickers={shownTickers} colors={shownColors} fields={fields} full={full} exporter={exporter} onRange={(r) => go(r, true)} />

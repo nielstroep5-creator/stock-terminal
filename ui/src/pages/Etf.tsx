@@ -32,6 +32,7 @@ type Profile = {
   expense_ratio: N; total_assets: N; pe: N; beta_3y: N; nav: N; turnover: N; avg_volume: N; yield: N
   holdings?: { symbol: string; name: string; weight: number; loaded?: boolean }[]; holdings_count?: number
   sectors?: Record<string, number>; assets?: Record<string, number>
+  top_source?: 'report' | 'yahoo'; sectors_source?: 'own'; holdings_as_of?: string | null; holdings_source?: string | null
 }
 type EtfInfo = {
   ticker: string; profile: Profile | null; has_prices: boolean; price: N; price_date?: string; change: N; high_52w: N; low_52w: N; first_date?: string
@@ -472,13 +473,16 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
                     </button>
                   ))}
                 </div>
-                <p className="mt-2 text-xs text-muted-foreground">The top 10 are {fmt(top10, 'pct')} of the fund.</p>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  The top 10 are {fmt(top10, 'pct')} of the fund. {p.top_source === 'report' ? `From the fund's holdings report${p.holdings_as_of ? ` of ${day(p.holdings_as_of)}` : ''}, like the Holdings tab (which also shows today's weights).` : 'From Yahoo Finance.'}
+                </p>
               </>
             ) : <p className="text-muted-foreground">No holdings published.</p>}
           </Card>
           <Card className="p-4">
             <H2>Sectors</H2>
             {sectors.length ? <Bars items={sectors} color={c.primary} /> : <p className="text-muted-foreground">No sector data.</p>}
+            {sectors.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{p.sectors_source === 'own' ? 'Sectors of the holdings in the report, from the company data in your database.' : 'Sector weights from Yahoo Finance.'}</p>}
             {assets.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t pt-3 text-[13px]">
                 {assets.map(([a, v]) => <span key={a}><b className="num">{fmt(v, 'pct')}</b> <span className="text-muted-foreground">{a}</span></span>)}

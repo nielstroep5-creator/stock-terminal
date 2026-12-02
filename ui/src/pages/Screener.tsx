@@ -455,6 +455,7 @@ export function ScreenerPage() {
       </Card>
 
       <Card className="min-w-0 overflow-x-auto">
+        <h2 className="sr-only">Companies that pass the filters</h2>
         <table className="tbl tight sticky-first">
           <thead>
             <tr>

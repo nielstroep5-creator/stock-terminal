@@ -326,6 +326,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         <div className="px-4 pt-2 pb-3">{option ? <EChart option={option} hoverTip className="h-[280px]" /> : <div className="h-10" />}</div>
 
         <div ref={newest ? undefined : scrollToNewest} className="max-h-[calc(100vh-9rem)] overflow-auto border-t outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Table (scrolls sideways and down)" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
+          <h2 className="sr-only">{fin ? (data.statements[statement] ?? 'Financial statements') : 'Ratios'}, {period === 'FY' ? 'per year' : 'per quarter'}</h2>
           <table className="tbl sticky-first sticky-head edge">
             <thead>
               <tr>

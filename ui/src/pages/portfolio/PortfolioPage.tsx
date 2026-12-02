@@ -71,6 +71,7 @@ function PortfolioPage({ tab }: { tab: string }) {
       <Totals d={d} />
       <PerformanceWith d={d} />
       <TabLinks label="Portfolio views" tabs={tabs.map((t) => ({ to: `/portfolio/${t.id}`, label: t.label }))} />
+      <h2 className="sr-only">{tabs.find((x) => x.id === tab)?.label}</h2>
       {tab === 'holdings' && <Holdings d={d} />}
       {tab === 'allocation' && <AllocationTab />}
       {tab === 'xray' && <XrayTab />}

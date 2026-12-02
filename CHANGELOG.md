@@ -92,6 +92,15 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   numbers arrive.
 - When adding a stock or ETF fails, the message says why (the SEC refused, asked too often, no internet, or no such
   ticker) and a Back button returns to where you were.
+- An ETF's Overview takes its top 10, number of holdings and sectors from the same holdings report as the Holdings tab,
+  and says so (SPY showed Apple at 7.7% on one and 7.90% on the other, 504 and 503 holdings, and "Financials" next to
+  "Financial Services"). Money market funds are no longer counted as a holding.
+- The "past year" change on a stock's chart ends at the live price, like the header and the Screener's 1-year return
+  (they could differ by several percent during the day).
+- Small screens and windows: the year on the Overview's Free cash flow tile is no longer cut off, the Alerts rules show
+  their full text, the quiet hours stay on one line, and Compare's chart buttons wrap as one group.
+- Screen readers: the add boxes on the Watchlist and Compare announce their suggestions, and Financials, the Screener
+  and the Portfolio tabs have headings to jump to.
 
 ## 1.2.0 (2026-12-02)
 

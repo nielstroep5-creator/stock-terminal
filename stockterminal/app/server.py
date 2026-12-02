@@ -919,18 +919,14 @@ def etf_holdings(ticker: str, live: int = 0):
                     r["weight"] = v / tot_now * scale
                 rows.sort(key=lambda r: -r["weight"])
                 reweighted = True
-    # sectors from our own company data when it covers the fund, otherwise Yahoo's
-    sec_w, covered = {}, 0
-    for r in rows:
-        if r["sector"]:
-            sec_w[r["sector"]] = sec_w.get(r["sector"], 0) + r["weight"]
-            covered += r["weight"]
-    sectors = {k: v / covered for k, v in sec_w.items()} if covered > 0.9 else json.loads(e["sectors"] or "{}")
+    # sectors from our own company data when it covers the fund, otherwise Yahoo's (the same names either way)
     stocks = [r for r in rows if r["asset"] != "STIV"]           # not counted: cash and money market funds
+    own = etf.sector_weights([(r["weight"], r["sector"]) for r in stocks])
+    sectors = own or json.loads(e["sectors"] or "{}")
     return dict(ticker=t, name=e["name"], category=e["category"], total_assets=e["total_assets"], pe=e["pe"],
                 as_of=e["holdings_as_of"], source=e["holdings_source"], reweighted=reweighted,
                 count=len(stocks) or len(rows), top10=sum(r["weight"] for r in rows[:10]),
-                sectors=sectors, sectors_source="own" if covered > 0.9 else "yahoo",
+                sectors=sectors, sectors_source="own" if own else "yahoo",
                 countries=json.loads(e["countries"] or "{}"), assets=json.loads(e["asset_mix"] or "{}"),
                 holdings=rows)
 

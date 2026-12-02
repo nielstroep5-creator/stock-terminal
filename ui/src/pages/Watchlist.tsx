@@ -22,6 +22,7 @@ import { useStockNote } from '@/components/app/StockNote'
 import { Spark } from '@/pages/Home'
 import { Logo } from '@/components/app/Logo'
 import { TableSkeleton } from '@/components/app/Skeleton'
+import { useCombo } from '@/lib/combo'
 
 type N = number | null | undefined
 type Row = {
@@ -112,12 +113,13 @@ function AddBox({ list, onAdd }: { list: WatchList; onAdd: (hit: SearchHit) => v
   const [at, setAt] = useState(0)
   const { data: hits = [] } = useQuery({ queryKey: ['find', q], queryFn: () => api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(q)}&limit=8`), enabled: q.trim().length > 0, placeholderData: keepPreviousData })
   const shown = q.trim() ? hits : []
+  const combo = useCombo(open, at, shown.length)
   const pick = (h: SearchHit) => { onAdd(h); setQ(''); setOpen(false) }
   return (
     <div className="relative w-80 max-w-full">
       <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
-        value={q} placeholder={`Add a stock or ETF to ${list.name}`} spellCheck={false} autoComplete="off" aria-label="Add a stock or ETF" className="pl-8"
+        value={q} placeholder={`Add a stock or ETF to ${list.name}`} spellCheck={false} autoComplete="off" {...combo.input} aria-label="Add a stock or ETF" className="pl-8"
         onChange={(e) => { setQ(e.target.value); setOpen(true); setAt(0) }}
         onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
@@ -128,11 +130,11 @@ function AddBox({ list, onAdd }: { list: WatchList; onAdd: (hit: SearchHit) => v
         }}
       />
       {open && shown.length > 0 && (
-        <div className="absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover p-1 shadow-lg">
+        <div {...combo.list} className="absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover p-1 shadow-lg">
           {shown.map((h, i) => {
             const on = list.tickers.includes(h.ticker)
             return (
-              <button key={h.ticker} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]', i === at && 'bg-secondary')}>
+              <button key={h.ticker} type="button" {...combo.option(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]', i === at && 'bg-secondary')}>
                 <span className="w-14 shrink-0 font-semibold">{h.ticker}</span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(h.name)}</span>
                 {on ? <span className="text-xs text-muted-foreground">On the list</span> : !h.loaded ? <span className="text-xs text-muted-foreground">New</span> : <Plus className="size-3.5 text-muted-foreground" />}

@@ -41,15 +41,16 @@ function sinceDate(range: Range, lastDate: string) {
   return new Date(last.getTime() - days * 864e5).toISOString().slice(0, 10)
 }
 
-/** Change over a range: last close against the last close on or before the start of the range. */
-function rangeChange(px: Prices, range: Range): number | null {
+/** Change over a range: the latest price (the live one when there is one, like the header and the Screener) against
+    the last close on or before the start of the range, counted back from the last close. */
+function rangeChange(px: Prices, range: Range, live?: number | null): number | null {
   const n = px.close.length
   if (n < 2 || !px.close[n - 1]) return null
   const since = sinceDate(range, px.dates[n - 1])
   if (range !== 'Max' && px.dates[0] > since) return null
   let i = 0
   while (i + 1 < n && px.dates[i + 1] <= since) i++
-  return px.close[i] && i < n - 1 ? px.close[n - 1] / px.close[i] - 1 : null
+  return px.close[i] && i < n - 1 ? (live || px.close[n - 1]) / px.close[i] - 1 : null
 }
 
 function H2({ children }: { children: ReactNode }) {
@@ -57,7 +58,7 @@ function H2({ children }: { children: ReactNode }) {
 }
 
 /* ------------------------------------------------------------------ price chart */
-function PriceCard({ t }: { t: string }) {
+function PriceCard({ t, live }: { t: string; live?: number | null }) {
   const { settings, pref, setPref } = useSettings()
   const c = useChartColors()
   const candles = settings.chart_style === 'candles'
@@ -70,7 +71,7 @@ function PriceCard({ t }: { t: string }) {
   const vsPx = useQuery({ queryKey: ['company', vs, 'prices'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vs !== 'none' && vs !== t, retry: false })
   const [hover, setHover] = useState(false)
 
-  const change = px.data ? rangeChange(px.data, range) : null
+  const change = px.data ? rangeChange(px.data, range, live) : null
   const hasEvents = !!ev.data && (ev.data.earnings.length > 0 || ev.data.dividends.length > 0)
 
   const option = useMemo(() => {
@@ -355,8 +356,9 @@ function Tiles({ st }: { st: Statements }) {
         return (
           <Card key={r.key} className="flex items-end justify-between gap-3 p-4">
             <div className="min-w-0">
-              <div className="truncate text-xs text-muted-foreground">
-                {r.label} · {periods[periods.length - 1].label}
+              <div className="flex min-w-0 gap-1 text-xs text-muted-foreground" title={`${r.label} · ${periods[periods.length - 1].label}`}>
+                <span className="truncate">{r.label}</span>
+                <span className="shrink-0">· {periods[periods.length - 1].label}</span>
               </div>
               <div className="num mt-0.5 text-xl font-bold tracking-tight">{r.fmt === 'usdps' ? money(last) : '$' + big(last)}</div>
               <div className={cn('num text-xs font-medium', tone(g))}>{g === null ? ' ' : `${pctSigned(g, 1)} vs. ${periods[periods.length - 2]?.label ?? 'a year earlier'}`}</div>
@@ -739,7 +741,7 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
   return (
     <>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {info.has_prices ? <PriceCard t={t} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
+        {info.has_prices ? <PriceCard t={t} live={info.price_live ? info.price : null} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
         <KeyNumbers info={info} />
       </div>
       {st.data && <Tiles st={st.data} />}

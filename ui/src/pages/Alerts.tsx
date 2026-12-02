@@ -287,7 +287,7 @@ function Line({ id, icon: Icon, title, summary, on, push, children }: {
           </span>
           <span className="min-w-0 flex-1">
             <span className={cn('block text-[13.5px] font-medium', !isOn && 'text-muted-foreground')}>{title}</span>
-            <span className={cn('block text-[12.5px] text-muted-foreground', !expanded && 'truncate')}>{isOn ? summary : 'Off'}</span>
+            <span className={cn('block text-[12.5px] text-muted-foreground', !expanded && 'line-clamp-2')}>{isOn ? summary : 'Off'}</span>
           </span>
           {children && <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />}
         </button>
@@ -540,9 +540,11 @@ function Phone() {
             </label>
             {r.get('quiet_on', true) && (
               <>
-                <Input className="w-32" type="time" aria-label="Quiet from" value={r.get<string>('quiet_from', '22:00')} onChange={(e) => r.set('quiet_from', e.target.value)} />
-                to
-                <Input className="w-32" type="time" aria-label="Quiet until" value={r.get<string>('quiet_to', '07:00')} onChange={(e) => r.set('quiet_to', e.target.value)} />
+                <span className="inline-flex items-center gap-2">
+                  <Input className="w-32" type="time" aria-label="Quiet from" value={r.get<string>('quiet_from', '22:00')} onChange={(e) => r.set('quiet_from', e.target.value)} />
+                  to
+                  <Input className="w-32" type="time" aria-label="Quiet until" value={r.get<string>('quiet_to', '07:00')} onChange={(e) => r.set('quiet_to', e.target.value)} />
+                </span>
               </>
             )}
           </div>
