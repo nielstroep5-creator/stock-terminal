@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Bookmark, ChartLine, Check, ChevronDown, Columns3, Download, Plus, Search, Star, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bookmark, ChartLine, Check, ChevronDown, Columns3, Copy, Download, Plus, Search, Star, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { useWatchlists } from '@/components/app/WatchStar'
 import type { WatchList } from '@/components/app/WatchStar'
@@ -15,7 +15,7 @@ import { api } from '@/lib/api'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
-import { cn, MOD, rowFocus, rowKeys } from '@/lib/utils'
+import { cn, copyRows, MOD, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
 
 // Every loaded company with about 75 numbers (stockterminal/screener.py). Filtering, sorting and ranking happen
@@ -265,6 +265,17 @@ export function ScreenerPage() {
   const filtered = screen.f.length > 0 || screen.sec.length > 0 || !!screen.q
 
   const sortBy = (k: string) => setPref('state', 'scrSort', sk !== k ? `${k}:${k === 'name' ? 'asc' : 'desc'}` : `${k}:${sd === 'asc' ? 'desc' : 'asc'}`)
+  // /screener?sort=pe (from search: "p/e"): sorted by that number, its column shown, cheapest first for a multiple
+  const [params, setParams] = useSearchParams()
+  const wanted = params.get('sort')
+  useEffect(() => {
+    if (!wanted || !byKey[wanted]) return
+    const low = byKey[wanted].fmt === 'x' || ['debt_to_equity', 'net_debt_ebitda', 'payout_ratio'].includes(wanted)
+    setPref('state', 'scrSort', `${wanted}:${low ? 'asc' : 'desc'}`)
+    if (!ownCols.includes(wanted)) setPref('state', 'scrCols', [...ownCols, wanted].join(','))
+    setParams({}, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, byKey])
   const toggleCol = (k: string) => {
     const on = new Set(ownCols)
     if (on.has(k)) on.delete(k)
@@ -300,6 +311,11 @@ export function ScreenerPage() {
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not make the list')
     }
+  }
+  const copyTable = async () => {
+    const cell = (f: Field, v: unknown) => (f.fmt === 'text' ? String(v ?? '') : !has(v) ? '' : f.fmt === 'pct' ? +(v * 100).toFixed(4) : +v.toFixed(4))
+    const ok = await copyRows([['Ticker', 'Company', ...cols.map((c) => c.label + (c.fmt === 'pct' ? ' (%)' : ''))], ...hits.map((r) => [r.ticker, niceName(r.name), ...cols.map((c) => cell(c, r[c.key]))])])
+    toast(ok ? `Copied ${hits.length} rows: paste them into a spreadsheet` : 'Could not copy to the clipboard')
   }
   const exportCsv = async () => {
     const q = (v: unknown) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))
@@ -426,6 +442,7 @@ export function ScreenerPage() {
               </div>
             </PopoverContent>
           </Popover>
+          <Hint label="Copy the results to paste into Excel or another spreadsheet"><Button disabled={!hits.length} onClick={() => void copyTable()}><Copy /> Copy</Button></Hint>
           <Hint label="Save the results as a spreadsheet (CSV) in your Downloads folder"><Button disabled={!hits.length} onClick={() => void exportCsv()}><Download /> Export</Button></Hint>
           <Popover>
             <PopoverTrigger asChild><Button><Columns3 /> Columns</Button></PopoverTrigger>

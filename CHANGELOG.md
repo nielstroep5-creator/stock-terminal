@@ -70,6 +70,23 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - A holding without prices, or with the wrong listing, can get its Yahoo symbol by hand on its page ("Choose one",
   e.g. VUSA.L); "Automatic again" undoes it.
 
+- Recently viewed: the stocks and ETFs you opened last are on Home (with today's change) and at the top of the
+  search when you have not typed yet.
+- Search finds numbers too: "dividend yield" or "roic" opens the Screener sorted by it, with the column added.
+- Copy buttons on the Screener and on Financials copy the table as you see it, to paste into Excel or Sheets.
+- Keys: 1 to 9 open a page's tabs (Overview, Financials, ...), J and K move through table rows (see the ? list).
+- Financials: the row of years stays in view while you scroll down a long table.
+- The top bar fits a phone-sized window (search shrinks to its icon), and a stock's buttons wrap instead of running
+  off the side.
+- Settings: Page width is a row of buttons like the other choices.
+- A price alert of 0 or below says it is not saved instead of quietly being ignored.
+- Prices over 1,000 have a thousands separator ($1,234.56), like the other numbers.
+- The ETF list can be sorted by any column and shows 1, 3 and 5-year returns; its yield is the same as on the ETF's
+  own page (it used another definition).
+- A typo such as "appel" no longer offers to load a company called APPEL: it shows Apple.
+- The Earnings page works offline: dates and past results come from what the app stored, instead of an empty page.
+- The Overview's net cash explains that the Screener and Compare call it "Net cash (debt)".
+
 ## 1.2.0 (2026-12-02)
 
 - The shared company list is gone: companies you add are no longer uploaded to GitHub, and the daily update no

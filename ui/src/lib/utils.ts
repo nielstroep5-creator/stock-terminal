@@ -35,3 +35,23 @@ export function rowKeys(e: React.KeyboardEvent<HTMLTableSectionElement>, open?: 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 export const MOD = isMac ? '⌘' : 'Ctrl'
 export const ALT = isMac ? '⌥' : 'Alt'
+
+/** Copy a table to the clipboard as tab-separated text, which pastes into Excel, Numbers or Google Sheets as cells.
+ *  Falls back to the old copy command where the window does not allow the clipboard API. */
+export async function copyRows(rows: (string | number | null | undefined)[][]): Promise<boolean> {
+  const text = rows.map((r) => r.map((v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  }
+}

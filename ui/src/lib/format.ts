@@ -30,7 +30,7 @@ export function fmt(v: number | null | undefined, f: Fmt | string = 'num', opts:
     case 'x':
       return v.toFixed(a >= 100 ? 0 : 1) + (opts.noX ? '' : 'x')
     case 'usdps':
-      return v.toFixed(2)
+      return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     case 'shares':
     case 'usd':
       if (opts.unit === 'M') return (v / 1e6).toLocaleString('en-US', { maximumFractionDigits: a < 1e8 ? 1 : 0 })
@@ -48,7 +48,7 @@ export function pctSigned(v: number | null | undefined, digits = 2): string {
   return `${v > 0 ? '+' : v < 0 ? '−' : ''}${a >= 1000 ? Math.round(a).toLocaleString('en-US') : a.toFixed(digits)}%`
 }
 
-export const money = (v: number | null | undefined) => (isNum(v) ? '$' + v.toFixed(2) : DASH)
+export const money = (v: number | null | undefined) => (isNum(v) ? '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : DASH)
 
 /** Text colour for a number where up is good and down is bad. */
 export const tone = (v: number | null | undefined) => (!isNum(v) || v === 0 ? '' : v > 0 ? 'text-up' : 'text-down')

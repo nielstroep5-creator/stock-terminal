@@ -378,7 +378,9 @@ def _search(text, limit):
     out = [dict(ticker=r["ticker"], name=r["name"], loaded=r["loaded"], etf=r["etf"]) for _, r in scored[:limit]]
     # offer an unknown ticker only when the text looks like one, not when it is part of a company name
     # (US tickers have at most 5 letters plus a share class: "GOOGLE" is a name, not a ticker)
-    if re.fullmatch(r"[A-Z]{1,5}([.\-][A-Z]{1,2})?", t) and not name_hit and not any(o["ticker"] == t for o in out):
+    # A five-letter word with companies found for it is a typo of a name ("appel"), not a fund (VFIAX)
+    typo = len(t) == 5 and bool(out)
+    if re.fullmatch(r"[A-Z]{1,5}([.\-][A-Z]{1,2})?", t) and not name_hit and not typo and not any(o["ticker"] == t for o in out):
         out.append(dict(ticker=t, name=f"Not found. Load {t} as an ETF or fund (prices only)", loaded=False))
     return out
 
@@ -943,6 +945,7 @@ def etf_list(live: int = 0):
     for r in rows:                 # without a live quote: the change of the last stored day (the Today column says which)
         prev = r.pop("prev")
         r["change"] = r["close"] / prev - 1 if r["close"] and prev else None
+    _etf_list_extra(rows)
     if live:
         qs = quote.get_quotes([r["ticker"] for r in rows])
         for r in rows:
@@ -950,6 +953,40 @@ def etf_list(live: int = 0):
             if rp:
                 r.update(close=rp[0], live=rp[2], change=qs[r["ticker"]]["regular"].get("change_pct"))
     return rows
+
+
+_etf_extra_cache = {}
+
+
+def _etf_list_extra(rows):
+    """Per ETF: the dividend yield the way its own page works it out (last 12 months / price; Yahoo's figure
+    differed: 1.00% on the list, 0.92% on the page) and total returns over 1, 3 and 5 years (per year for 3 and 5),
+    for a sortable list. Kept until the database changes."""
+    key = DB_PATH.stat().st_mtime if DB_PATH.exists() else 0
+    if _etf_extra_cache.get("key") != key:
+        out = {}
+        conn = db.connect()
+        try:
+            for r in rows:
+                t = r["ticker"]
+                px = conn.execute("SELECT date, close, adj_close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date",
+                                  (t,)).fetchall()
+                rets = {x["period"]: x for x in etf.returns([d for d, _, _ in px], [c for _, c, _ in px],
+                                                            [a or c for _, c, a in px])} if px else {}
+                div = etf.dividends(conn, t, px[-1][1] if px else None)
+                out[t] = dict(yield_ttm=div.get("ttm_yield"),
+                              r_1y=(rets.get("1Y") or {}).get("total"),
+                              r_3y=(rets.get("3Y") or {}).get("total_ann"),
+                              r_5y=(rets.get("5Y") or {}).get("total_ann"))
+        finally:
+            conn.close()
+        _etf_extra_cache.clear()
+        _etf_extra_cache.update(key=key, data=out)
+    for r in rows:
+        r.update(_etf_extra_cache["data"].get(r["ticker"], {}))
+        if r.get("yield_ttm") is not None or r.get("close"):
+            r["yield"] = r.pop("yield_ttm", None) if r.get("yield_ttm") is not None else r["yield"]
+        r.pop("yield_ttm", None)
 
 
 @app.get("/api/etfs/popular")
@@ -1407,6 +1444,12 @@ def screener_rows(live: int = 0):
         out = _live_rows(rows)
     return dict(fields=[dict(key=k, label=l, group=g, fmt=f, tip=t) for k, l, g, f, t in screener.FIELDS],
                 rows=[screener.public(r) for r in out], live=bool(live))
+
+
+@app.get("/api/screener/fields")
+def screener_fields():
+    """The Screener's numbers (key, label, group, explanation) without the rows: what search offers as numbers."""
+    return [dict(key=k, label=l, group=g, fmt=f, tip=t) for k, l, g, f, t in screener.FIELDS if f != "text"]
 
 
 @app.get("/api/sectors")

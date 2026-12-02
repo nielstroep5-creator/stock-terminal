@@ -1,4 +1,4 @@
-import { Bell, ChartLine, Database, Info, Monitor, Moon, PanelTop, RectangleHorizontal, Search, Sun, Table2 } from 'lucide-react'
+import { Bell, ChartLine, Database, Info, Monitor, Moon, Search, Sun, Table2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -252,13 +252,13 @@ function Control({ id }: { id: string }) {
       )
     case 'page_width':
       return (
-        <OptionCards
+        <Segmented
           label="Page width"
           value={settings.page_width}
           onChange={set('page_width')}
           options={[
-            { value: 'full', label: 'Full', icon: RectangleHorizontal },
-            { value: 'centered', label: 'Centered', icon: PanelTop },
+            { value: 'full', label: 'Full' },
+            { value: 'centered', label: 'Centered' },
           ]}
         />
       )

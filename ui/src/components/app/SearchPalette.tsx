@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Download, Layers, Shapes, SlidersHorizontal } from 'lucide-react'
+import { ArrowDownWideNarrow, Clock, Download, Layers, Shapes, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -10,6 +10,7 @@ import { NAV, SEARCH_PAGES } from '@/lib/nav'
 import { SETTING_INDEX } from '@/pages/Settings'
 import { Logo } from '@/components/app/Logo'
 import { sectorPath } from '@/components/app/IndustryRank'
+import { useRecent } from '@/lib/recent'
 
 function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value)
@@ -51,6 +52,16 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   const groupNames = useQuery({ queryKey: ['sector-names'], queryFn: () => api.get<{ sector: string; industry: string | null; n: number }[]>('/api/sectors/names'), enabled: open, staleTime: 600_000, retry: false })
   const groups = low.length >= 3 ? (groupNames.data ?? []).filter((g) => (g.industry ?? g.sector).toLowerCase().includes(low)).slice(0, 4) : []
   const settings = low.length >= 2 ? SETTING_INDEX.filter((s) => s.text.toLowerCase().includes(low)).slice(0, 5) : []
+  const recent = useRecent()
+  // a number ("p/e", "dividend yield", "roic"): the Screener sorted by it
+  const fieldList = useQuery({ queryKey: ['screener-fields'], queryFn: () => api.get<{ key: string; label: string; group: string; tip: string }[]>('/api/screener/fields'), enabled: open, staleTime: Infinity, retry: false })
+  const squash = (x: string) => x.toLowerCase().replace(/[^a-z0-9%]/g, '')
+  const numbers = low.length >= 2
+    ? (fieldList.data ?? [])
+        .filter((f) => squash(f.label).includes(squash(low)) || (low.length >= 3 && squash(f.key).includes(squash(low))) || (squash(low).length >= 2 && squash(low) === squash(f.label.replace(/ ratio$/i, ''))))
+        .sort((a, b) => Number(squash(b.label).startsWith(squash(low))) - Number(squash(a.label).startsWith(squash(low))))
+        .slice(0, 3)
+    : []
   const go = (to: string) => {
     pendingEnter.current = false
     onOpenChange(false)
@@ -60,9 +71,9 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   // A word ("dividend", "dark", "pe ratio") that names a page or a setting shows those first, above companies
   // that merely contain the word and are not even in the app; a ticker or a loaded company still comes first.
   const top = hits[0]
-  const wordFirst = low.length >= 3 && pages.length + groups.length + settings.length > 0 && !(top && (top.loaded || top.ticker.toLowerCase() === low))
-  const firstWord = pages.length ? `p-${pages[0].to}` : groups.length ? `g-${groups[0].sector}|${groups[0].industry ?? ''}` : settings.length ? `s-${settings[0].id}` : ''
-  const first = wordFirst ? firstWord : fresh && hits.length ? `t-${hits[0].ticker}` : firstWord
+  const wordFirst = low.length >= 3 && pages.length + groups.length + settings.length + numbers.length > 0 && !(top && (top.loaded || top.ticker.toLowerCase() === low))
+  const firstWord = numbers.length && !pages.length ? `n-${numbers[0].key}` : pages.length ? `p-${pages[0].to}` : groups.length ? `g-${groups[0].sector}|${groups[0].industry ?? ''}` : settings.length ? `s-${settings[0].id}` : ''
+  const first = !low && recent.length ? `r-${recent[0].t}` : wordFirst ? firstWord : fresh && hits.length ? `t-${hits[0].ticker}` : firstWord
 
   // The first result is highlighted as soon as the results are current, so Enter opens it without the arrow keys.
   useEffect(() => {
@@ -73,6 +84,7 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
     if (fresh && pendingEnter.current) {
       pendingEnter.current = false
       if (hits.length && !wordFirst) openHit(hits[0])
+      else if (numbers.length && !pages.length) go(`/screener?sort=${numbers[0].key}`)
       else if (pages.length) go(pages[0].to)
       else if (groups.length) go(sectorPath(groups[0].sector, groups[0].industry))
       else if (settings.length) go(`/settings?find=${settings[0].id}`)
@@ -133,7 +145,30 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
             }} placeholder="Search companies, ETFs, pages and settings" />
           <CommandList>
             {fresh ? <CommandEmpty>Nothing found for "{text}".</CommandEmpty> : <CommandEmpty>Searching…</CommandEmpty>}
+            {!low && recent.length > 0 && (
+              <CommandGroup heading="Recently viewed">
+                {recent.slice(0, 5).map((r) => (
+                  <CommandItem key={r.t} value={`r-${r.t}`} onSelect={() => go(`/${r.kind}/${r.t}`)}>
+                    <Logo t={r.t} size={20} keep fallback={<Clock />} />
+                    <span className="num inline-flex h-6 min-w-12 items-center justify-center rounded bg-secondary px-1.5 text-xs font-semibold">{r.t}</span>
+                    <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                    {r.kind === 'etf' && <Layers aria-label="ETF" />}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
             {!wordFirst && companyGroup}
+            {numbers.length > 0 && (
+              <CommandGroup heading="Numbers">
+                {numbers.map((f) => (
+                  <CommandItem key={f.key} value={`n-${f.key}`} onSelect={() => go(`/screener?sort=${f.key}`)}>
+                    <ArrowDownWideNarrow />
+                    <span className="min-w-0 flex-1 truncate">{f.label}: every company, sorted</span>
+                    <span className="text-xs text-muted-foreground">Screener · {f.group}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
             {pages.length > 0 && (
               <CommandGroup heading="Pages">
                 {pages.map((p) => (

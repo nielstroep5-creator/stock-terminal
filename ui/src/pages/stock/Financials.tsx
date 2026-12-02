@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChartColumn, ChartLine, Download, FolderOpen, Hash, Percent } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChartColumn, ChartLine, Copy, Download, FolderOpen, Hash, Percent } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
@@ -13,7 +13,8 @@ import { big, fmt, pctSigned, tone } from '@/lib/format'
 import type { Unit } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
-import { cn } from '@/lib/utils'
+import { cn, copyRows } from '@/lib/utils'
+import { useToast } from '@/lib/toast'
 import { yearBefore } from '@/pages/stock/types'
 import type { Cell, Period, Row, Statements } from '@/pages/stock/types'
 
@@ -105,6 +106,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
   const extra = fin && pref('ui2', 'fin_growth_rows', true)
   const chartedPref = pref<string>('ui2', `${mode}_rows_${statement}`, '')
   const [hidden, setHidden] = useState<Set<string>>(new Set())
+  const toast = useToast()
   const [saved, setSaved] = useState<string | null>(null)
 
   const q = useQuery({ queryKey: ['company', t, fin ? 'statements' : 'metrics', period], queryFn: () => api.get<Statements>(`/api/${fin ? 'statements' : 'metrics'}/${t}?period=${period}`), placeholderData: (prev) => prev })
@@ -194,6 +196,12 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
     if (tip?.row !== row || tip.p !== p) setTip({ row, cell, p, g: growth(data.periods, row, p) })
   }
 
+  const copyTable = async () => {
+    if (!data) return
+    const cols = newest ? [...periods].reverse() : periods
+    const ok = await copyRows([[`${name} (${t}), USD`, ...cols.map((p) => p.label)], ...rows.map((r) => [r.label, ...cols.map((p) => val(r.values[p.key]) ?? '')])])
+    toast(ok ? 'Table copied: paste it into a spreadsheet' : 'Could not copy to the clipboard')
+  }
   const saveCsv = async () => {
     if (!data) return
     const cols = newest ? [...periods].reverse() : periods
@@ -242,6 +250,11 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         <Hint label={newest ? 'Newest period first. Click for oldest first.' : 'Oldest period first. Click for newest first.'}>
           <Button size="icon" aria-label="Order of the periods" onClick={() => setPref('ui2', `${mode}_newest_first`, !newest)}>
             {newest ? <ArrowDownWideNarrow /> : <ArrowUpNarrowWide />}
+          </Button>
+        </Hint>
+        <Hint label="Copy this table to paste into Excel or another spreadsheet">
+          <Button size="icon" aria-label="Copy this table" onClick={() => void copyTable()}>
+            <Copy />
           </Button>
         </Hint>
         <Hint label="Save this table as a spreadsheet (CSV)">
@@ -312,8 +325,8 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         </div>
         <div className="px-4 pt-2 pb-3">{option ? <EChart option={option} hoverTip className="h-[280px]" /> : <div className="h-10" />}</div>
 
-        <div ref={newest ? undefined : scrollToNewest} className="overflow-x-auto border-t outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Table (scrolls sideways)" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
-          <table className="tbl sticky-first edge">
+        <div ref={newest ? undefined : scrollToNewest} className="max-h-[calc(100vh-9rem)] overflow-auto border-t outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Table (scrolls sideways and down)" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
+          <table className="tbl sticky-first sticky-head edge">
             <thead>
               <tr>
                 <th className="min-w-56">{fin ? `In ${cur} ${unitWord}, except per share` : `Ratio (amounts in ${cur} ${unitWord})`}</th>

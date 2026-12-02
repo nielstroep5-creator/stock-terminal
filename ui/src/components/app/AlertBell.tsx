@@ -21,14 +21,20 @@ function NumField({ value, onSave, label, placeholder, className }: {
   useEffect(() => {
     setText((t) => (Number(t) === (value ?? 0) || (!t && !value) ? t : value ? String(value) : ''))
   }, [value])
+  const n = Number(text)
+  const bad = text.trim() !== '' && !(n > 0)
   return (
-    <Input className={cn('h-8 w-[5.5rem] bg-card', className)} type="number" min={0} step="any" inputMode="decimal" aria-label={label}
-      value={text} placeholder={placeholder}
-      onChange={(e) => {
-        setText(e.target.value)
-        const n = Number(e.target.value)
-        onSave(e.target.value.trim() === '' || !(n > 0) ? null : n)
-      }} />
+    <span className="relative inline-flex">
+      <Input className={cn('h-8 w-[5.5rem] bg-card', bad && 'border-down focus-visible:ring-down/40', className)} type="number" min={0} step="any" inputMode="decimal" aria-label={label}
+        aria-invalid={bad || undefined} title={bad ? 'Above 0 only: this one is not saved' : undefined}
+        value={text} placeholder={placeholder}
+        onChange={(e) => {
+          setText(e.target.value)
+          const v = Number(e.target.value)
+          onSave(e.target.value.trim() === '' || !(v > 0) ? null : v)
+        }} />
+      {bad && <span role="alert" className="absolute top-full left-0 z-10 mt-0.5 whitespace-nowrap text-[11px] text-down">Above 0 only, not saved</span>}
+    </span>
   )
 }
 

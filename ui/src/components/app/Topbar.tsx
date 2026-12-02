@@ -18,6 +18,8 @@ const KEYS: [string[], string][] = [
   [['F'], 'Full-screen chart (Compare)'],
   [['Esc'], 'Close a menu, a dialog or full screen'],
   [['↑', '↓', 'Enter'], 'Pick a search result'],
+  [['1', '…', '9'], 'Open the first, second, … tab of a page (a stock\'s Overview, Financials, …)'],
+  [['J', 'K'], 'Next and previous row of a table (Enter opens it)'],
   [['?'], 'Show this list'],
 ]
 
@@ -61,6 +63,24 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
       } else if (e.key === '?' && !typing) {
         e.preventDefault()
         setKeysOpen((o) => !o)
+      } else if (!typing && !e.altKey && !e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key) && !document.querySelector('[role="dialog"]')) {
+        // the n-th tab of the page's tab row (a stock: 1 Overview, 2 Financials, ...)
+        const tab = document.querySelectorAll<HTMLAnchorElement>('main nav a[href]')[0]?.closest('nav')?.querySelectorAll<HTMLAnchorElement>('a[href]')[+e.key - 1]
+        if (tab) {
+          e.preventDefault()
+          tab.click()
+        }
+      } else if (!typing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'j' || e.key === 'k') && !document.querySelector('[role="dialog"]')) {
+        // the next / previous row of the page's table; Enter opens it
+        const here = el?.closest('tr')
+        const rows = [...document.querySelectorAll<HTMLElement>('main tbody tr[tabindex]')]
+        const i = here ? rows.indexOf(here) : -1
+        const next = i < 0 ? rows[0] : rows[e.key === 'j' ? Math.min(rows.length - 1, i + 1) : Math.max(0, i - 1)]
+        if (next) {
+          e.preventDefault()
+          next.focus()
+          next.scrollIntoView({ block: 'nearest' })
+        }
       } else if (e.altKey && !typing && !e.ctrlKey && !e.shiftKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         // not while typing: on a Mac, Option+arrow moves the cursor one word (it used to leave the page)
         e.preventDefault()
@@ -87,7 +107,7 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
   }, [onSearch, navigate])
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b bg-background/90 px-6 backdrop-blur">
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b bg-background/90 px-3 backdrop-blur sm:px-6">
       <Hint label="Back (Alt + ←)">
         <Button variant="ghost" size="icon" aria-label="Back" disabled={!canBack} onClick={() => navigate(-1)}>
           <ChevronLeft />
@@ -101,17 +121,18 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
       <button
         type="button"
         onClick={onSearch}
-        className="ml-1.5 flex h-9 w-full max-w-[520px] items-center gap-2 rounded-lg border bg-panel px-3 text-left text-muted-foreground transition-colors outline-none hover:border-ring/50 focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label="Search companies, ETFs, pages and settings"
+        className="ml-1.5 flex h-9 w-full min-w-9 max-w-[520px] shrink items-center gap-2 rounded-lg border bg-panel px-3 text-left text-muted-foreground transition-colors outline-none hover:border-ring/50 focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Search className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">Search companies, ETFs, pages and settings</span>
-        <kbd className="rounded border bg-card px-1.5 py-px font-sans text-[11px] whitespace-nowrap">{MOD} K</kbd>
+        <span className="min-w-0 flex-1 truncate max-sm:hidden">Search companies, ETFs, pages and settings</span>
+        <kbd className="rounded border bg-card px-1.5 py-px font-sans text-[11px] whitespace-nowrap max-sm:hidden">{MOD} K</kbd>
       </button>
       <div className="grow" />
       <Freshness />
       <AlertMenu />
       <Hint label="Keyboard shortcuts (?)">
-        <Button variant="ghost" size="icon" aria-label="Keyboard shortcuts" onClick={() => setKeysOpen(true)}>
+        <Button variant="ghost" size="icon" aria-label="Keyboard shortcuts" className="max-sm:hidden" onClick={() => setKeysOpen(true)}>
           <Keyboard />
         </Button>
       </Hint>

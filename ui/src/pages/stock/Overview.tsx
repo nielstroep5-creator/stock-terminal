@@ -244,7 +244,7 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   const netCash = (x: number | null | undefined): Stat =>
     x === undefined || x === null
       ? ['Net cash', '–']
-      : [<Hint key="n" label="Cash and short-term investments minus all debt."><span className="underline decoration-dotted underline-offset-2">{x >= 0 ? 'Net cash' : 'Net debt'}</span></Hint>, <span className={x >= 0 ? 'text-up' : ''}>{big(Math.abs(x))}</span>]
+      : [<Hint key="n" label="Cash and short-term investments minus all debt. The Screener and Compare call it Net cash (debt), with net debt as a negative number."><span className="underline decoration-dotted underline-offset-2">{x >= 0 ? 'Net cash' : 'Net debt'}</span></Hint>, <span className={x >= 0 ? 'text-up' : ''}>{big(Math.abs(x))}</span>]
   const warn = mcapWarnText(info.mcap_check ?? null)
   const mcap: Stat = [
     'Market cap',

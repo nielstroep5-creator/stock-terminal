@@ -13,6 +13,7 @@ import { api } from '@/lib/api'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { useSettings } from '@/lib/settings'
+import { useRecent } from '@/lib/recent'
 import { cn } from '@/lib/utils'
 import type { CompanyRow } from '@/lib/api'
 import { Logo } from '@/components/app/Logo'
@@ -289,6 +290,28 @@ function SessionTag({ session }: { session: 'open' | 'pre' | 'post' | 'overnight
   )
 }
 
+/** The companies and ETFs you opened last: back in one click (N1). */
+function RecentRow({ changes }: { changes?: CompanyRow[] }) {
+  const recent = useRecent()
+  if (recent.length < 2) return null
+  const ch = new Map((changes ?? []).map((r) => [r.ticker, r.change]))
+  return (
+    <nav aria-label="Recently viewed" className="-mt-3 flex flex-wrap items-center gap-2">
+      <span className="mr-1 text-[13px] text-muted-foreground">Recently viewed</span>
+      {recent.slice(0, 8).map((r) => {
+        const c = ch.get(r.t)
+        return (
+          <Link key={r.t} to={`/${r.kind}/${r.t}`} title={r.name} className="inline-flex items-center gap-1.5 rounded-full border bg-card py-1 pr-2.5 pl-1.5 text-[13px] outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring">
+            <Logo t={r.t} size={18} keep />
+            <span className="font-semibold">{r.t}</span>
+            {c !== null && c !== undefined && <span className={cn('num text-xs', tone(c))}>{pctSigned(c)}</span>}
+          </Link>
+        )
+      })}
+    </nav>
+  )
+}
+
 export function HomePage() {
   const nav = useNavigate()
   const { settings, pref } = useSettings()
@@ -339,6 +362,8 @@ export function HomePage() {
 
       {empty && <GetStarted />}
 
+      <RecentRow changes={companies.data} />
+
       <Section title="Markets">
         {market.data ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -369,7 +394,7 @@ export function HomePage() {
                     <th>3 months</th>
                     <th>Price</th>
                     <th>Today</th>
-                    <th>1 month</th>
+                    <th className="max-2xl:hidden">1 month</th>
                     <th>P/E</th>
                     <th>Next earnings</th>
                   </tr>
@@ -387,7 +412,7 @@ export function HomePage() {
                       <td><Spark values={r.spark} /></td>
                       <td>{fmt(r.price, 'usdps')}</td>
                       <td><ChangePill value={r.change} arrow={false}>{pctSigned(r.change)}</ChangePill></td>
-                      <td className={tone(r.r_1m)}>{pctSigned(r.r_1m)}</td>
+                      <td className={cn('max-2xl:hidden', tone(r.r_1m))}>{pctSigned(r.r_1m)}</td>
                       <td>{fmt(r.pe, 'x')}</td>
                       <td className="text-muted-foreground">{r.earnings_date ? day(r.earnings_date, false) : '–'}</td>
                     </tr>

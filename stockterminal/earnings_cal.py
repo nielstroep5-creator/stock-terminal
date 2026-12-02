@@ -187,6 +187,26 @@ def company(conn, ticker, symbol, e, today, times, watched):
                               max(1, sum(r["surprise"] is not None for r in last4))) if last4 else None)
 
 
+def _from_stored(conn, ticker):
+    """Offline, before the first Yahoo calendar download (a starter pack): the next date and its estimates from the
+    stored analyst snapshot, and the reported results from earnings_surprises (by quarter end), so the page shows
+    what the stock pages already know instead of calling every company missing. None when nothing is stored."""
+    snap = conn.execute("SELECT MAX(snapshot_date) FROM analyst_estimates WHERE ticker=? AND section='calendar'",
+                        (ticker,)).fetchone()[0]
+    cal = {f: (v, t) for f, v, t in conn.execute(
+        "SELECT field, value, text FROM analyst_estimates WHERE ticker=? AND section='calendar' AND snapshot_date=?",
+        (ticker, snap))} if snap else {}
+    res = [dict(date=q, eps_est=e, eps_act=a, quarter_end=True) for q, e, a in conn.execute(
+        "SELECT quarter_end, eps_estimate, eps_actual FROM earnings_surprises WHERE ticker=? AND eps_actual IS NOT NULL "
+        "ORDER BY quarter_end DESC LIMIT ?", (ticker, RESULTS))]
+    if not cal and not res:
+        return None
+    dates = sorted(d.strip() for d in ((cal.get("Earnings Date") or (None, ""))[1] or "").split(",") if d.strip())
+    num = lambda f: (cal.get(f) or (None, None))[0]  # noqa: E731
+    return dict(earnings=dates, results=res, eps_avg=num("Earnings Average"), eps_low=num("Earnings Low"),
+                eps_high=num("Earnings High"), revenue_avg=num("Revenue Average"), stored_only=True)
+
+
 def build(conn, tickers, refresh=False, today=None):
     """{today, companies: {ticker: company(...)}, missing: [tickers without calendar data]} for stock tickers."""
     from .quote import yahoo_symbol
@@ -197,7 +217,7 @@ def build(conn, tickers, refresh=False, today=None):
     watched = _watched(conn, tickers, (today - dt.timedelta(days=2 * 366)).isoformat())
     out, missing = {}, []
     for t in tickers:
-        e = data.get(syms[t])
+        e = data.get(syms[t]) or _from_stored(conn, t)
         if not e:
             missing.append(t)
             continue

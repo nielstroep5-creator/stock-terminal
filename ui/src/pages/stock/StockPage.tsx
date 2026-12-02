@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, ChartLine, Loader2, Plus, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { TrackRecent } from '@/lib/recent'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import { Card, Title } from '@/components/app/Page'
 import { AlertBell } from '@/components/app/AlertBell'
@@ -198,6 +199,7 @@ export function StockPage() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
             <Title text={`${t} · ${name}`} />
+            <TrackRecent t={t} kind="stock" name={name} />
             <h1 className="text-[22px] leading-7 font-bold tracking-tight">{name}</h1>
             <span className="text-muted-foreground">{[t, c.exchange, c.sector].filter(Boolean).join(' · ')}</span>
             {a?.earnings_upcoming && a.earnings_date && (
@@ -223,8 +225,8 @@ export function StockPage() {
           ) : null}
         </div>
         <div className="grow" />
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-col items-end gap-1.5 max-sm:items-start">
+          <div className="flex flex-wrap items-center gap-2">
             {/* always there (invisible until the live price came), so the buttons don't move */}
             <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             <Hint label="Refresh: live price, prices, valuation and analyst data">
