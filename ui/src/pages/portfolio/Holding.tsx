@@ -21,6 +21,7 @@ import { sinceDate } from '@/pages/compare/state'
 import { CUR_SYM, CurrencySwitch, cash, pctTxt, qty, sharePrice, t212Symbol, useMoney } from './common'
 import type { Fx, N, Position } from './common'
 import { Logo } from '@/components/app/Logo'
+import { StockSkeleton } from '@/components/app/Skeleton'
 
 type Trade = { date: string; side: 'BUY' | 'SELL'; type: string; quantity: N; price: N; currency: string; amount: N; fees: N; chart_price?: N }
 type Div = { date: string; quantity: N; amount: N; per_share: N; type: string }
@@ -42,7 +43,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
   const { m, ms } = useMoney(h?.account_currency, h?.other_currency, h?.fx?.rate)
   const back = <Button asChild variant="ghost" size="sm" className="-ml-2 self-start"><Link to="/portfolio"><ArrowLeft /> Portfolio</Link></Button>
 
-  if (stored.isLoading) return <Page title=""><Card><Empty>Loading…</Empty></Card></Page>
+  if (stored.isLoading) return <StockSkeleton label="Loading this holding…" />
   if (!h || !h.found) return <Page title="Holding">{back}<Card><Empty>This holding is not in your portfolio.</Empty></Card></Page>
 
   const p = h.position

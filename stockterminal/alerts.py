@@ -156,7 +156,7 @@ def targets(conn, refresh, rules=None, per=None):
         out.append(dict(t212_ticker=p["t212_ticker"], sid=stock_id(p["t212_ticker"], p.get("ticker")), name=p["name"],
                         yahoo=p.get("yahoo"), currency=p["currency"], price=p.get("current_price"),
                         etf=(info.get("quoteType") or "").upper() in ("ETF", "MUTUALFUND"), origin="portfolio",
-                        ticker=p.get("ticker")))
+                        ticker=p.get("ticker"), held=p.get("quantity")))
     covered = {t["sid"] for t in out}
     others = []
     if rules["wl_on"]:
@@ -286,6 +286,21 @@ def _rec_word(v):
     return next(w for lim, w in REC if v <= lim)
 
 
+def _held(t, price):
+    """ " You hold 12 shares ($2,345)." for a holding, "" otherwise (the phone message says what it means for you)."""
+    q = t.get("held")
+    if not q:
+        return ""
+    n = f"{q:,.0f}" if abs(q - round(q)) < 1e-6 else f"{q:,.4f}".rstrip("0")
+    return f" You hold {n} share{'' if q == 1 else 's'}" + (f" ({_price(q * price, t['currency'])})." if price else ".")
+
+
+def _today(t):
+    """ ", −3.1% today" while the market is open (or after its close the same day), "" when not known."""
+    live = t.get("live") or {}
+    return f", {_pct(live['change'])} today" if live.get("change") is not None and _open(t) else ""
+
+
 def _open(t):
     """True while the stock's market is in its regular session (an unfinished day is not a close)."""
     return (t.get("live") or {}).get("state") == "REGULAR"
@@ -316,7 +331,8 @@ def _limits(conn, t, rules, per, now, add):
             add("limit", t, f"{side}|{lim}|{now.strftime('%Y-%m-%d %H:%M')}",
                 f"{t['name']} {'below' if side == 'below' else 'above'} {_price(lim, t['currency'])}"
                 + (" · buy price reached" if from_list and side == "below" else ""),
-                f"Price {_price(price, t['currency'])}{' at ' + at if at and _open(t) else ' now'} ({what}).",
+                f"Price {_price(price, t['currency'])}{' at ' + at if at and _open(t) else ' now'}{_today(t)} ({what})."
+                + _held(t, price),
                 -1 if side == "below" else 1, rules["limit_push"])
         elif not hit and not armed and (price >= lim * (1 + rearm) if side == "below" else price <= lim * (1 - rearm)):
             _set_state(conn, skey, True)                      # moved back far enough: armed again
@@ -355,7 +371,7 @@ def _move(conn, t, rules, per, today, add):
     if ch <= -lim or (rules["move_up"] and ch >= lim):
         add("move", t, day, f"{t['name']} {_pct(ch)} on {_day(day)}",
             f"Closed at {_price(close, t['currency'])} ({_pct(ch)}; your alert: {'±' if rules['move_up'] else '−'}{lim * 100:g}%"
-            f"{' for this stock' if own else ' for ETFs' if t['etf'] else ''}).", -2 if ch < 0 else 2, rules["move_push"])
+            f"{' for this stock' if own else ' for ETFs' if t['etf'] else ''})." + _held(t, close), -2 if ch < 0 else 2, rules["move_push"])
 
 
 def _move_today(t, rules, per, add):
@@ -370,8 +386,8 @@ def _move_today(t, rules, per, add):
     if ch <= -lim or (rules["move_up"] and ch >= lim):
         add("move", t, live["day"], f"{t['name']} {_pct(ch)} today",
             f"{_price(live['price'], t['currency'])} at {live.get('at') or 'now'}, {_pct(ch)} since the last close "
-            f"(your alert: {'±' if rules['move_up'] else '−'}{lim * 100:g}%{' for this stock' if own else ' for ETFs' if t['etf'] else ''}).",
-            -2 if ch < 0 else 2, rules["move_push"])
+            f"(your alert: {'±' if rules['move_up'] else '−'}{lim * 100:g}%{' for this stock' if own else ' for ETFs' if t['etf'] else ''})."
+            + _held(t, live["price"]), -2 if ch < 0 else 2, rules["move_push"])
 
 
 def _portfolio_move(rules, today, add):
@@ -777,7 +793,7 @@ def send_pending(conn, rules, now, problems):
     One message per stock per day, except price limits and results (ALWAYS_PUSH)."""
     topic = (rules["ntfy_topic"] or "").strip()
     since = (now - dt.timedelta(hours=24)).strftime("%Y-%m-%d %H:%M")
-    rows = conn.execute("""SELECT id, kind, t212_ticker, name, title, body, level FROM pf_alerts
+    rows = conn.execute("""SELECT id, kind, t212_ticker, name, title, body, level, ticker FROM pf_alerts
                            WHERE push=1 AND pushed IS NULL AND created >= ? ORDER BY id""", (since,)).fetchall()
     if rules["earn_quiet"]:                             # results may come in quiet hours (US evening)
         rows = [r for r in rows if not _quiet(rules, now) or r[1] == "earnings"]
@@ -806,7 +822,7 @@ def send_pending(conn, rules, now, problems):
         urgent = any(r[1] in ("limit", "move", "portfolio") for r in items)
         tag = "chart_with_downwards_trend" if min(r[6] for r in items) < 0 else "chart_with_upwards_trend"
         try:
-            push(rules, title, body, priority=4 if urgent else 3, tags=[tag])
+            push(rules, title, body, priority=4 if urgent else 3, tags=[tag], click=quote_link(conn, items[0][7], items[0][2]))
         except Exception as e:  # noqa: BLE001  try again at the next check
             problems.append(f"phone (ntfy): {config.plain_error(e)}")
             break
@@ -846,15 +862,31 @@ def test_message():
             ["chart_with_downwards_trend"])
 
 
-def push(rules, title, body, priority=3, tags=()):
-    """One message to your phone through ntfy (JSON, so any language works)."""
+def quote_link(conn, ticker=None, t212=None):
+    """The stock's page on Yahoo Finance, opened when you tap the message on your phone (the app itself runs on your
+    computer, which the phone cannot reach). None for the portfolio or a holding without a Yahoo symbol."""
+    from urllib.parse import quote as q
+    from .quote import yahoo_symbol
+    sym = None
+    if t212 and ":" not in t212:
+        row = conn.execute("SELECT yahoo FROM pf_symbols WHERE t212_ticker=?", (t212,)).fetchone()
+        sym = row and row[0]
+    if not sym and ticker:
+        sym = yahoo_symbol(ticker)
+    return f"https://finance.yahoo.com/quote/{q(sym, safe='')}" if sym else None
+
+
+def push(rules, title, body, priority=3, tags=(), click=None):
+    """One message to your phone through ntfy (JSON, so any language works); click = the page a tap opens."""
     import requests
     topic = (rules["ntfy_topic"] or "").strip()
     if not topic:
         raise ValueError("no ntfy topic set")
     server = (rules["ntfy_server"] or DEFAULTS["ntfy_server"]).rstrip("/")
-    r = requests.post(server, json=dict(topic=topic, title=title[:250], message=body[:3500], priority=priority,
-                                        tags=list(tags)), timeout=15)
+    msg = dict(topic=topic, title=title[:250], message=body[:3500], priority=priority, tags=list(tags))
+    if click:
+        msg["click"] = click
+    r = requests.post(server, json=msg, timeout=15)
     r.raise_for_status()
 
 

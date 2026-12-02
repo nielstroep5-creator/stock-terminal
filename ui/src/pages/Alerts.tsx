@@ -513,7 +513,7 @@ function Phone() {
       ) : (
         <div className="flex flex-col gap-3.5">
           <p className="text-[13px] text-muted-foreground">
-            Get the alerts you mark with <Smartphone className="inline size-3.5 -translate-y-px" /> as a message on your phone, through the free app ntfy. No account needed.
+            Get the alerts you mark with <Smartphone className="inline size-3.5 -translate-y-px" /> as a message on your phone, through the free app ntfy. No account needed. A price alert says how many shares you hold; tapping a message opens the stock on Yahoo Finance.
           </p>
           {step(1, <>Install <b>ntfy</b>: <a className="text-primary underline underline-offset-2" href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noreferrer">Android</a> or <a className="text-primary underline underline-offset-2" href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noreferrer">iPhone</a>.</>)}
           {step(2, (

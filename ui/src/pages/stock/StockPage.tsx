@@ -26,6 +26,7 @@ import { Valuation } from '@/pages/stock/Valuation'
 import type { CompanyInfo } from '@/pages/stock/types'
 import { Logo } from '@/components/app/Logo'
 import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
+import { StockSkeleton } from '@/components/app/Skeleton'
 
 /** Price-only SEC companies sent to the load page this session (see needs_sec). */
 const secTried = new Set<string>()
@@ -163,7 +164,7 @@ export function StockPage() {
         </Card>
       </main>
     )
-  if (!info) return <main className="p-6 text-muted-foreground">Loading {t}…</main>
+  if (!info) return <StockSkeleton label={`Loading ${t}…`} />
   if (info.is_etf) return <Navigate to={`/etf/${t}`} replace />
   if (info.needs_sec && !info.has_financials && !secTried.has(t)) {
     secTried.add(t)               // once per session: if the SEC still can't be reached, show what is stored

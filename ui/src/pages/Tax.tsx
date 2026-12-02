@@ -16,6 +16,7 @@ import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { SyncHistory, cash, pctTxt } from '@/pages/portfolio/common'
+import { TableBones } from '@/components/app/Skeleton'
 
 // Box 3 per year with that year's rules (forfait + tegenbewijs up to 2028, vermogenswinstbelasting from 2029), see
 // stockterminal/tax.py. Works for a Trading 212 account and for your own trades (source "own": no cash, no interest,
@@ -64,7 +65,7 @@ export function TaxPage() {
       {children}
     </main>
   )
-  if (q.isLoading || !d) return shell(<Card><Empty>Loading…</Empty></Card>)
+  if (q.isLoading || !d) return shell(<TableBones rows={6} />)
   if (d.empty)
     return shell(
       <Card>

@@ -14,6 +14,7 @@ import { day } from '@/lib/format'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { qty, sharePrice } from './common'
+import { TableBones } from '@/components/app/Skeleton'
 
 // Your own trades, for a portfolio without Trading 212 (stockterminal/own.py). Every change rebuilds the portfolio
 // on the server, so the totals, the holdings and the Performance chart above follow at once.
@@ -120,7 +121,7 @@ export function OwnTrades() {
   }
 
   const d = own.data
-  if (own.isLoading) return <Card><Empty>Loading…</Empty></Card>
+  if (own.isLoading) return <TableBones />
   if (!d) return <Card><Empty>{own.error ? errText(own.error) : 'Could not load your trades.'}</Empty></Card>
   if (d.t212) return <Card><Empty>Trading 212 is connected, so the portfolio shows your Trading 212 account. Disconnect it in Settings to use your own trades instead (they are kept).</Empty></Card>
 

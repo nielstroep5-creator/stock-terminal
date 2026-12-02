@@ -17,6 +17,7 @@ import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
 import { cn, copyRows, MOD, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
+import { TableSkeleton } from '@/components/app/Skeleton'
 
 // Every loaded company with about 75 numbers (stockterminal/screener.py). Filtering, sorting and ranking happen
 // here: 500 rows are instant. The screen, columns, sort and your saved screens live in the same settings as the
@@ -329,7 +330,7 @@ export function ScreenerPage() {
     }
   }
 
-  if (stored.isLoading) return <Page title="Screener"><Card className="p-4 text-muted-foreground">Loading companies…</Card></Page>
+  if (stored.isLoading) return <TableSkeleton title="Screener" label="Loading companies…" rows={14} />
   if (!rows.length)
     return (
       <Page title="Screener">

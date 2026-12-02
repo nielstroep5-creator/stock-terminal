@@ -293,10 +293,11 @@ def alert_checks():
     new = []
     add = al._adder(conn, per, now, new)
     t = dict(t212_ticker="NVDA_US_EQ", sid="NVDA", ticker="NVDA", name="NVIDIA", yahoo="NVDA", currency="USD", price=120, etf=False,
-             origin="portfolio", live=dict(price=95, change=-0.07, day="2026-11-18", state="REGULAR", at="15:39"))
+             origin="portfolio", held=12, live=dict(price=95, change=-0.07, day="2026-11-18", state="REGULAR", at="15:39"))
     al._limits(conn, t, rules, per, now, add)
     al._limits(conn, t, rules, per, now + dt.timedelta(minutes=5), add)
-    assert [n["kind"] for n in new] == ["limit"] and "$95.00 at 15:39" in new[0]["body"], new
+    assert [n["kind"] for n in new] == ["limit"] and "$95.00 at 15:39, −7.0% today" in new[0]["body"] \
+        and "You hold 12 shares ($1,140.00)." in new[0]["body"], new
     t["live"]["price"] = 101                          # back, but not 2% past the limit: still not armed
     al._limits(conn, t, rules, per, now + dt.timedelta(minutes=10), add)
     t["live"]["price"] = 103                          # armed again
@@ -324,14 +325,16 @@ def alert_checks():
         and not al._quiet(r, dt.datetime(2026, 1, 1, 7, 0)), "quiet hours across midnight"
     sent = []
     real_push = al.push
-    al.push = lambda rules, title, body, **k: sent.append(title)
+    links = []
+    al.push = lambda rules, title, body, **k: (sent.append(title), links.append(k.get("click")))
     try:
         conn.execute("UPDATE pf_alerts SET pushed='2026-11-18 09:00' WHERE kind='limit'")   # one message today already
-        conn.execute("""INSERT INTO pf_alerts (key, created, kind, t212_ticker, name, title, body, level, push) VALUES
-                        ('earnings|NVDA_US_EQ|2026-11-18','2026-11-18 22:10','earnings','NVDA_US_EQ','NVIDIA','NVIDIA results: beat','x',2,1)""")
+        conn.execute("""INSERT INTO pf_alerts (key, created, kind, t212_ticker, ticker, name, title, body, level, push) VALUES
+                        ('earnings|NVDA_US_EQ|2026-11-18','2026-11-18 22:10','earnings','NVDA_US_EQ','NVDA','NVIDIA','NVIDIA results: beat','x',2,1)""")
         conn.execute("UPDATE pf_alerts SET pushed=NULL WHERE kind='move'")
         al.send_pending(conn, rules, dt.datetime(2026, 11, 18, 22, 15), [])
         assert "NVIDIA results: beat" in sent and not any(x.startswith("NVIDIA −") for x in sent), f"phone cap: {sent}"
+        assert links[sent.index("NVIDIA results: beat")] == "https://finance.yahoo.com/quote/NVDA", f"phone link: {links}"
         assert conn.execute("SELECT pushed FROM pf_alerts WHERE kind='move' AND t212_ticker='NVDA_US_EQ'").fetchone()[0] == "no"
     finally:
         al.push = real_push

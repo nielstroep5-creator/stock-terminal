@@ -16,6 +16,7 @@ import { TradesTab } from './Trades'
 import { Performance } from './Performance'
 import { AllocationTab, AnalysisTab, CalendarTab, CostsTab, XrayTab } from './Tabs'
 import { Logo } from '@/components/app/Logo'
+import { TableSkeleton } from '@/components/app/Skeleton'
 
 // The tabs are addresses (/portfolio/xray); the last one is remembered with the old screen's key (state.pfTab).
 const TABS = [
@@ -47,7 +48,7 @@ function PortfolioPage({ tab }: { tab: string }) {
   const old = TABS.find((t) => t.id === tab)!.old
   if (pref<string>('state', 'pfTab', '') !== old) queueMicrotask(() => setPref('state', 'pfTab', old))
 
-  if (loading || !d) return <Page title="Portfolio"><Card><Empty>Loading…</Empty></Card></Page>
+  if (loading || !d) return <TableSkeleton title="Portfolio" label="Loading your portfolio…" />
   if (!d.connected && !d.positions) {
     // nothing yet: the "My trades" tab is where you start without Trading 212
     if (tab === 'trades') return <Page title="Portfolio"><OwnTrades /></Page>

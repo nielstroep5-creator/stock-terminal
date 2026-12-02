@@ -21,6 +21,7 @@ import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { useStockNote } from '@/components/app/StockNote'
 import { Spark } from '@/pages/Home'
 import { Logo } from '@/components/app/Logo'
+import { TableSkeleton } from '@/components/app/Skeleton'
 
 type N = number | null | undefined
 type Row = {
@@ -367,7 +368,7 @@ export function WatchlistPage() {
     }
   }
 
-  if (!lists) return <Page title="Watchlist"><Card className="p-4 text-muted-foreground">Loading…</Card></Page>
+  if (!lists) return <TableSkeleton title="Watchlist" label="Loading your watchlists…" />
   if (!list) {
     const make = () => act(async () => { const j = await api.post<Lists>('/api/watchlists', { name: first.trim() || 'My watchlist' }); setLists(j); nav(`/watchlist/${j.id}`) })
     return (

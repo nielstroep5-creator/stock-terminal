@@ -13,6 +13,7 @@ import { HomePage } from '@/pages/Home'
 import { LoadPage } from '@/pages/Load'
 import { SettingsPage } from '@/pages/Settings'
 import { StockPage } from '@/pages/stock/StockPage'
+import { TableSkeleton } from '@/components/app/Skeleton'
 
 // Pages loaded when they are first opened, so the app starts with less JavaScript (Home and the stock page
 // are in the first file).
@@ -88,7 +89,7 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onSearch={openSearch} />
         <PageError>
-        <Suspense fallback={<main className="p-6 text-muted-foreground">Loading…</main>}>
+        <Suspense fallback={<TableSkeleton label="Loading…" />}>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/portfolio/:sub?" element={<PortfolioRoute />} />

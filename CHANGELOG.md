@@ -86,6 +86,12 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - A typo such as "appel" no longer offers to load a company called APPEL: it shows Apple.
 - The Earnings page works offline: dates and past results come from what the app stored, instead of an empty page.
 - The Overview's net cash explains that the Screener and Compare call it "Net cash (debt)".
+- Phone alerts say more: today's move with a price limit, and for a holding how many shares you hold and what they
+  are worth. Tapping the message opens the stock on Yahoo Finance.
+- While a page loads it shows grey blocks in its own shape instead of the word "Loading", so nothing jumps when the
+  numbers arrive.
+- When adding a stock or ETF fails, the message says why (the SEC refused, asked too often, no internet, or no such
+  ticker) and a Back button returns to where you were.
 
 ## 1.2.0 (2026-12-02)
 

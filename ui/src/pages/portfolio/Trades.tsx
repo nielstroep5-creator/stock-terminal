@@ -10,6 +10,7 @@ import { day, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { cash, qty, sharePrice, t212Symbol } from './common'
+import { TableBones } from '@/components/app/Skeleton'
 
 // Every trade of the synced Trading 212 account (the "My trades" tab is for a portfolio without Trading 212).
 type Row = {
@@ -24,7 +25,7 @@ export function TradesTab() {
   const q = useQuery({ queryKey: ['pf', 'trades'], queryFn: () => api.get<{ trades: Row[] }>('/api/portfolio/trades') })
   const year = pref<string>('ui2', 'pf_trades_year', 'all')
   const find = pref<string>('ui2', 'pf_trades_find', '')
-  if (q.isLoading) return <Card><Empty>Loading…</Empty></Card>
+  if (q.isLoading) return <TableBones />
   const all = q.data?.trades ?? []
   if (!all.length) return <Card><Empty className="min-h-40">No trades synced yet. Refresh from Trading 212 above.</Empty></Card>
   const years = [...new Set(all.map((t) => t.filled_at.slice(0, 4)))].sort().reverse()

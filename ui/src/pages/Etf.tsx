@@ -23,6 +23,7 @@ import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
 import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
+import { StockSkeleton, TableBones } from '@/components/app/Skeleton'
 
 type N = number | null | undefined
 type EtfRow = { ticker: string; name: string; family?: string; category?: string; expense_ratio: N; total_assets: N; yield: N; close: N; change?: N; live?: boolean; date?: string | null; r_1y?: N; r_3y?: N; r_5y?: N }
@@ -196,7 +197,7 @@ export function EtfPage() {
         </Card>
       </main>
     )
-  if (!info) return <main className="p-6 text-muted-foreground">Loading {t}…</main>
+  if (!info) return <StockSkeleton label={`Loading ${t}…`} />
   const p = info.profile
   // a bare /etf/SPY (search, lists, links) opens on the Overview tab, so the tab is underlined
   if (params.tab !== tab || (tab === 'holdings' && !p?.holdings_count)) return <Navigate to={`/etf/${t}/overview`} replace />
@@ -545,7 +546,7 @@ function EtfHoldings({ t }: { t: string }) {
       return dir === 'desc' ? -cmp : cmp
     })
   }, [d, find, sortK, dir])
-  if (!d) return <Card className="p-4 text-muted-foreground">{stored.isError ? 'Could not load the holdings.' : 'Loading holdings…'}</Card>
+  if (!d) return stored.isError ? <Card className="p-4 text-muted-foreground">Could not load the holdings.</Card> : <TableBones rows={12} />
   const assetTop = Object.entries(d.assets ?? {}).sort((a, b) => b[1] - a[1])[0]
   const top5 = d.holdings.filter((h) => h.ticker).slice(0, 5).map((h) => `${niceName(h.name)} at ${fmt(h.weight, 'pct')}`)
   const asOf = d.as_of ? day(d.as_of) : ''
