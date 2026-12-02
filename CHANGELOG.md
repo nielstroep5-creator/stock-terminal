@@ -3,6 +3,13 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
+## 1.4.0 (coming)
+
+### Highlights
+- Home is yours to arrange: "Customize" adds any watchlist, any stock or ETF (price, today, a small chart with its own
+  range), any saved Compare chart (drawn live) and the standard blocks, in the order and size you choose (drag, or the
+  arrows). "Add to Home" on a stock or ETF page and the pin in Compare's saved charts do the same.
+
 ## 1.3.0 (2026-12-02)
 
 ### Highlights

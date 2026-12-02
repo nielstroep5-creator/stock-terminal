@@ -6,6 +6,7 @@ import { Link, Navigate, useParams } from 'react-router-dom'
 import { Card, Title } from '@/components/app/Page'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
+import { HomePin } from '@/components/app/HomePin'
 import { StockNote, StockNoteLine } from '@/components/app/StockNote'
 import { Button } from '@/components/ui/button'
 import { ChangePill } from '@/components/ui/pill'
@@ -237,6 +238,7 @@ export function StockPage() {
             </Hint>
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} />
+            <HomePin t={t} name={name} />
             <StockNote t={t} />
             <Button asChild>
               <Link to={`/compare?t=${t}`}>

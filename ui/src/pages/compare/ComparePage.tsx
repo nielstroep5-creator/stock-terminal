@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Bookmark, BookmarkPlus, ChartColumn, ChartLine, Check, ChevronDown, Eye, EyeOff, FileSpreadsheet, Hash, ImageDown, Maximize2, Minimize2, Pencil, Plus, Search, Telescope, Trash2, X } from 'lucide-react'
+import { Bookmark, BookmarkPlus, Pin, ChartColumn, ChartLine, Check, ChevronDown, Eye, EyeOff, FileSpreadsheet, Hash, ImageDown, Maximize2, Minimize2, Pencil, Plus, Search, Telescope, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
@@ -24,6 +24,7 @@ import { EXTRA_COLORS, MAX_NUMBERS, PRICE_RANGES, colorMap, readChart, writeChar
 import type { Chart, ChartType, Field, FieldGroup, Mode, Period } from './state'
 import { Logo } from '@/components/app/Logo'
 import { useCombo } from '@/lib/combo'
+import { newId, useHomeLayout } from '@/pages/dashboard/layout'
 
 const label11 = 'text-[11px] font-semibold tracking-wider text-muted-foreground uppercase'
 const itemCls = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none'
@@ -123,10 +124,24 @@ function SavedCharts({ charts, onOpen, onChange }: { charts: Record<string, stri
   const [renaming, setRenaming] = useState('')
   const [name, setName] = useState('')
   const names = Object.keys(charts).sort((a, b) => a.localeCompare(b))
+  const home = useHomeLayout()
+  const toast = useToast()
+  // a chart on Home follows its saved chart: renamed with it, taken off Home when it is deleted
   const rename = (n: string) => {
     const nn = name.trim()
-    if (nn && nn !== n) { const next = { ...charts, [nn]: charts[n] }; delete next[n]; onChange(next) }
+    if (nn && nn !== n) {
+      const next = { ...charts, [nn]: charts[n] }; delete next[n]; onChange(next)
+      if (home.hasChart(n)) home.save(home.blocks.map((b) => (b.kind === 'chart' && b.name === n ? { ...b, name: nn } : b)))
+    }
     setRenaming('')
+  }
+  const remove = (n: string) => {
+    const next = { ...charts }; delete next[n]; onChange(next)
+    if (home.hasChart(n)) home.save(home.blocks.filter((b) => !(b.kind === 'chart' && b.name === n)))
+  }
+  const pin = (n: string) => {
+    if (home.hasChart(n)) { home.save(home.blocks.filter((b) => !(b.kind === 'chart' && b.name === n))); toast(`"${n}" taken off Home`) }
+    else { home.add({ id: newId(), kind: 'chart', size: 'm', name: n, q: charts[n] }); toast(`"${n}" is now on Home`) }
   }
   return (
     <Popover open={open} onOpenChange={(o) => { setOpen(o); setRenaming('') }}>
@@ -141,8 +156,9 @@ function SavedCharts({ charts, onOpen, onChange }: { charts: Record<string, stri
             ) : (
               <>
                 <button type="button" className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left text-[13px] outline-none focus-visible:bg-secondary" onClick={() => { setOpen(false); onOpen(charts[n]) }}>{n}</button>
+                <Hint label={home.hasChart(n) ? 'On Home. Click to take it off.' : 'Show on Home'}><button type="button" aria-label={home.hasChart(n) ? `Take ${n} off Home` : `Show ${n} on Home`} aria-pressed={home.hasChart(n)} className={cn(chipBtn, home.hasChart(n) ? 'text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')} onClick={() => pin(n)}><Pin className={cn("size-3.5", home.hasChart(n) && "fill-current")} /></button></Hint>
                 <Hint label="Rename"><button type="button" aria-label={`Rename ${n}`} className={cn(chipBtn, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')} onClick={() => { setRenaming(n); setName(n) }}><Pencil className="size-3.5" /></button></Hint>
-                <Hint label="Delete"><button type="button" aria-label={`Delete ${n}`} className={cn(chipBtn, 'mr-1 opacity-0 group-hover:opacity-100 hover:text-down focus-visible:opacity-100')} onClick={() => { const next = { ...charts }; delete next[n]; onChange(next) }}><Trash2 className="size-3.5" /></button></Hint>
+                <Hint label="Delete"><button type="button" aria-label={`Delete ${n}`} className={cn(chipBtn, 'mr-1 opacity-0 group-hover:opacity-100 hover:text-down focus-visible:opacity-100')} onClick={() => remove(n)}><Trash2 className="size-3.5" /></button></Hint>
               </>
             )}
           </div>
@@ -212,12 +228,14 @@ export function ComparePage() {
   }, [])
 
   const charts = settings.prefs.charts && typeof settings.prefs.charts === 'object' ? (settings.prefs.charts as Record<string, string>) : {}
+  const home = useHomeLayout()
   const saveChart = () => {
     const n = saveName.trim()
     if (!n) return
     setPrefGroup('charts', { ...charts, [n]: query })
     setSaving(false)
-    toast(`Saved as "${n}"`)
+    const onHome = home.hasChart(n)
+    toast(<>Saved as "{n}"{onHome ? ' (also on Home)' : <> · <button type="button" className="font-semibold underline" onClick={() => home.add({ id: newId(), kind: 'chart', size: 'm', name: n, q: query })}>Show on Home</button></>}</>)
   }
   const doExport = async (kind: 'png' | 'csv') => {
     const ex = exporter.current
