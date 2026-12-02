@@ -5,7 +5,7 @@ FTSE All-World (the world index), so you see where you are over- or underweight.
 - ETFs are looked through to what they hold: sectors from Yahoo's fund data of the ETF itself; countries
   from the SEC holdings report (N-PORT, see holdings.py) of the ETF itself when it is a US fund, else of
   a US "twin" that follows the same index (TWINS: VWCE -> VT, an S&P 500 ETF -> VOO, ...). Nothing is
-  added to your ETF list or the shared company list; results are kept a month in pf_fund.
+  added to your ETF list or company list; results are kept a month in pf_fund.
 - Currency: the currency you trade it in, or the underlying one (the currency of each company's country).
 - What cannot be found is shown as "Unknown", never guessed.
 """
