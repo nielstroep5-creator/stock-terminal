@@ -9,8 +9,6 @@
 2. analyst snapshot per ticker (Yahoo has no batch endpoint for this)
 3. SEC: the daily filing index shows who filed a new 10-K / 10-Q / 20-F / 40-F; only those companies
    get the full download (per-company check of the recent-filings list on a first run or after a long gap)
-4. shared company list (companies.txt on GitHub, see shared.py): upload companies added here, load
-   companies someone else added
 
 Output goes to the console and to data/logs/daily_YYYY-MM-DD.log.
 """
@@ -216,15 +214,6 @@ def _run(argv):
             + (f" -> {mcapcheck.REPORT}" if not argv else ""))
     except Exception as e:  # noqa: BLE001  a check never stops the rest of the daily update
         say(f"market cap check: failed: {e}")
-
-    if not argv:                                     # shared company list (companies.txt on GitHub)
-        s = time.time()
-        try:
-            from . import shared
-            r = shared.sync(conn, say)
-            say(f"shared list: {len(r['uploaded'])} uploaded, {len(r['loaded'])} loaded ({time.time() - s:.1f}s)")
-        except Exception as e:  # noqa: BLE001  no internet / git problem: the portfolio and alerts still run
-            say(f"shared list: failed: {e}")
 
     if not argv:                                     # your own Trading 212 portfolio, when connected
         from . import own, trading212

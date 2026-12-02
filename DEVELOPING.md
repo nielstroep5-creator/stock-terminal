@@ -22,9 +22,6 @@ Settings in the left sidebar); it is saved in `data/settings.json` with your oth
 itself and has every company right away. It leaves out the raw SEC data; a company gets that once,
 automatically, the first time it is recalculated or files a new report (see `stockterminal/starter.py`).
 
-**Shared company list:** `companies.txt` lists every company. The app uploads companies you add to GitHub
-and the daily update loads companies someone else added (see `stockterminal/shared.py`).
-
 ## Use
 ```
 .venv\Scripts\python -m stockterminal.fetch AAPL MSFT          # download + standardize

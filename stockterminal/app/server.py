@@ -407,18 +407,6 @@ def _run_job(ticker, module="stockterminal.fetch"):
     p.wait()
     job["state"] = "done" if p.returncode == 0 else "error"
     job["finished"] = time.time()
-    if job["state"] == "done" and module == "stockterminal.fetch":
-        _share_list()
-
-
-def _share_list():
-    """A company was added: put it on the shared list on GitHub (see stockterminal/shared.py)."""
-    from .. import shared
-    conn = db.connect()
-    try:
-        shared.sync(conn, say=lambda m: None, load_missing=False)
-    finally:
-        conn.close()
 
 
 @app.post("/api/client-error")

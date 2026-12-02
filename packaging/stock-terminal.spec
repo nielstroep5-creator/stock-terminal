@@ -12,7 +12,6 @@ ROOT = Path(SPECPATH).parent
 hidden = collect_submodules("stockterminal") + ["stockterminal.app.__main__"] + collect_submodules("uvicorn") + ["webview"]
 datas = [
     (str(ROOT / "stockterminal" / "app" / "static"), "stockterminal/app/static"),
-    (str(ROOT / "companies.txt"), "."),
     (str(ROOT / "CHANGELOG.md"), "."),
     (str(ROOT / "LICENSE"), "."),
 ] + collect_data_files("webview") + collect_data_files("yfinance")

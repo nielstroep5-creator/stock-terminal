@@ -92,7 +92,6 @@ pull requests. Follow these rules so the app keeps working for everyone who down
 - `docs/`: the download page (GitHub Pages, branch master, folder /docs) and the screenshots of the README
 - `ui/`: source of the screen (React + TypeScript + Tailwind, shadcn-style parts in `src/components/ui/`,
   shared page parts in `src/components/app/`, pages in `src/pages/`). `ui/DESIGN.md`: how to build in it.
-- `companies.txt`: shared list of companies, synced through git by the daily update
 - `.bat` files: double-click helpers for Windows (start, daily update, recalculate, self-test)
 - `.command` files: the same helpers for macOS (start, daily update, self-test); keep both in step when you change one
 
