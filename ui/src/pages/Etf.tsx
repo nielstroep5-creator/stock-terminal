@@ -107,7 +107,7 @@ export function EtfsPage() {
           <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
             {rows.map((r, i) => (
               <tr key={r.ticker} tabIndex={i === 0 ? 0 : -1} className="cursor-pointer" onClick={() => nav(`/etf/${r.ticker}`)}>
-                <td className="max-w-80 truncate font-medium">{r.name}</td>
+                <td className="max-w-80 font-medium"><span className="flex min-w-0 items-center gap-2"><Logo t={r.ticker} size={18} keep /><span className="min-w-0 truncate">{r.name}</span></span></td>
                 <td className="font-semibold">{r.ticker}</td>
                 <td className="max-w-52 truncate text-muted-foreground" title={r.family || undefined}>{r.category || '–'}</td>
                 <td>{fmt(r.close, 'usdps')}</td>
@@ -133,6 +133,7 @@ export function EtfsPage() {
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
             {popular.data.map((p) => (
               <Link key={p.ticker} to={`/load/${p.ticker}`} title={p.name} className="group flex items-start gap-2 rounded-xl border bg-card p-3 transition-colors hover:bg-panel">
+                <Logo t={p.ticker} size={20} keep className="mt-0.5" />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[13px] font-semibold">{p.ticker}</span>
                   <span className="block truncate text-xs text-muted-foreground">{p.name}</span>

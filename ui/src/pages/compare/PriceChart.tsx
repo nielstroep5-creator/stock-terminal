@@ -6,6 +6,7 @@ import type { echarts } from '@/components/chart/EChart'
 import { api } from '@/lib/api'
 import { fmt } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { Logo } from '@/components/app/Logo'
 import type { Exporter } from './FinChart'
 import { csvLine, sinceDate } from './state'
 import type { Chart } from './state'
@@ -276,7 +277,7 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact }: 
     <>
       {!compact && <div className="mb-1 text-center text-[13px] font-semibold">{view || fullTitle}</div>}
       <div className="mb-1 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[13px]">
-        {tickers.map((t, i) => <span key={t} className="inline-flex items-center gap-1.5 font-medium"><span className="size-2.5 rounded-sm" style={{ background: colors[i] }} />{t}</span>)}
+        {tickers.map((t, i) => <span key={t} className="inline-flex items-center gap-1.5 font-medium"><span className="size-2.5 rounded-sm" style={{ background: colors[i] }} /><Logo t={t} size={14} />{t}</span>)}
       </div>
       <EChart option={option} onReady={ready2} className={height} />
     </>
