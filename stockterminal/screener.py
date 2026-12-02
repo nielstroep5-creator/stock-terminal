@@ -178,10 +178,13 @@ def _dividend_stats(conn):
     pays = {}
     for t, d, a in conn.execute("SELECT ticker, date, amount FROM dividends WHERE amount > 0 ORDER BY ticker, date"):
         pays.setdefault(t, []).append((dt.date.fromisoformat(d[:10]), a))
+    splits = {}
+    for t, d, r in conn.execute("SELECT ticker, date, ratio FROM splits WHERE ratio > 0"):
+        splits.setdefault(t, []).append((dt.date.fromisoformat(d[:10]), r))
     today = dt.date.today()
     out = {}
     for t, raw in pays.items():
-        regular = [(d, a) for d, a, s in dividends.clean_rows(raw) if not s]
+        regular = [(d, a) for d, a, s in dividends.clean_rows(raw, splits.get(t, ())) if not s]
         if not regular or (today - raw[-1][0]).days > 400:
             out[t] = dict(div_years_growth=0, div_years_paid=0, div_annual=0.0)
             continue

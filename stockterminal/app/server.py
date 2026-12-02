@@ -1749,6 +1749,8 @@ def alerts_summary(payload: dict):
             sent = True
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, str(e))
+        # one sent by hand counts as today's (or this week's), so the morning check does not send it again
+        summary.mark_sent(weekly=bool(payload.get("weekly")))
     return dict(title=msg[0], body=msg[1], sent=sent)
 
 
@@ -1785,8 +1787,9 @@ def _own(fn):
 
 
 def _own_done(conn, extra=None):
+    rebuilt = own.rebuild(conn)          # first: the state (warnings, positions) is what the rebuild left
     out = own.state(conn)
-    out["rebuild"] = own.rebuild(conn)
+    out["rebuild"] = rebuilt
     out.update(extra or {})
     return out
 

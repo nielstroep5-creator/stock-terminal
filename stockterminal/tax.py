@@ -229,7 +229,9 @@ def build(conn=None):
         return dict(empty=False, account_currency=box, portfolio_currency=acc, source="own" if own else "t212",
                     rules=RULES, status=STATUS, years=years, today=today, checked=CHECKED, upcoming=UPCOMING,
                     cash_check=dict(rebuilt=cash_now, trading212=summary_cash), value_now=S["value"][-1],
-                    cost_now=eur(cost_now, today), withheld_known=not own)
+                    cost_now=eur(cost_now, today), withheld_known=not own,
+                    # holdings without Yahoo prices (or exchange rate) are not in the values above: say so
+                    left_out=[w for w in h.get("warnings") or [] if "left out" in w.lower()])
     finally:
         if own_conn:
             conn.close()

@@ -177,8 +177,19 @@ def _close_on(conn, symbol, day):
     return r[0] if r else None
 
 
-def add(conn, date, symbol, side, quantity, price=None, fees=None, note=None, download=None, info=None):
-    """Add one trade. Without a price, that day's close from Yahoo is used. Returns the new trade's id."""
+def held_on(conn, symbol, day):
+    """Shares of `symbol` held at the end of `day` by the own trades, in the shares of that day (splits after it
+    left out)."""
+    splits = _splits(conn, symbol)
+    n = sum((1 if side == "BUY" else -1) * q * _split_factor(splits, d) for d, side, q in conn.execute(
+        "SELECT date, side, quantity FROM pf_own_trades WHERE symbol=? AND date<=?", (symbol, day)))
+    return n / _split_factor(splits, day)
+
+
+def add(conn, date, symbol, side, quantity, price=None, fees=None, note=None, download=None, info=None, check_held=True):
+    """Add one trade. Without a price, that day's close from Yahoo is used. Returns the new trade's id.
+    A sale of more shares than were held that day is refused (it booked the whole sale as profit); a file
+    import passes check_held=False, as its lines need not be in date order."""
     side = (side or "").upper()
     if side not in ("BUY", "SELL"):
         raise OwnError("Choose buy or sell.")
@@ -187,6 +198,12 @@ def add(conn, date, symbol, side, quantity, price=None, fees=None, note=None, do
     fee = _num(fees, "fees", positive=False, allow_none=True)
     info = info or lookup(symbol)
     sym, cur = info["symbol"], info["currency"]
+    if side == "SELL" and check_held:
+        have = held_on(conn, sym, day)
+        if qty > have * 1.0001 + 1e-9:
+            raise OwnError(f"On {day} you held {have:,.6g} shares of {sym}, so you cannot sell {qty:,.6g}. "
+                           f"Add the purchase first, or check the date." if have > 1e-9 else
+                           f"On {day} you held no shares of {sym}. Add the purchase first, or check the date.")
     p = _num(price, "price", allow_none=True)
     if p is None or cur in ("GBp", "GBX"):
         pf_history.refresh_prices(conn, [sym], pf_history._days_before(day, 10), [],
@@ -237,7 +254,8 @@ FIELDS = {
               "execution price", "fill price"),
     "currency": ("currency", "currency (price / share)", "price currency", "trade currency", "valuta"),
     "fees": ("fees", "fee", "commission", "commissions", "costs", "transaction costs", "fees & comm",
-             "transaction fee", "brokerage", "kosten"),
+             "transaction fee", "brokerage", "kosten", "transactiekosten", "transactiekosten en/of",
+             "transaction and/or third", "transaction and/or third party fees"),
 }
 
 
@@ -259,6 +277,12 @@ def _columns(header):
                         out.setdefault(field, i)
             if field in out:
                 break
+    # DEGIRO puts each currency in an unnamed column right after the amount ("Koers", "", ...,
+    # "Transactiekosten en/of", "")
+    for f, cur in (("price", "currency"), ("fees", "fee_currency")):
+        i = out.get(f)
+        if cur not in out and i is not None and i + 1 < len(names) and not names[i + 1]:
+            out[cur] = i + 1
     if out.get("isin") == out.get("symbol"):                # one ISIN column: the symbol comes from it
         out.pop("isin", None)
     return out
@@ -377,7 +401,7 @@ def parse_csv(text):
         else:
             rows.append(dict(line=line, date=day, symbol=sym, isin=isin, side=side, quantity=abs(qty),
                              price=abs(price) if price else None, currency=get(r, "currency").upper() or None,
-                             fees=abs(fees) if fees else None))
+                             fees=abs(fees) if fees else None, fee_currency=get(r, "fee_currency").upper() or None))
     return rows, skipped, order
 
 
@@ -428,13 +452,14 @@ def import_csv(conn, text, download=None, quotes=None):
                 f = 100 if info["currency"] in ("GBp", "GBX") else 0.01
                 r["price"] *= f
                 r["fees"] = r["fees"] * f if r["fees"] else r["fees"]
-            elif r["fees"] and r["currency"] and portfolio._major(1, r["currency"])[1] != portfolio._major(1, info["currency"])[1]:
+            fee_cur = r.get("fee_currency") or r["currency"]
+            if r["fees"] and fee_cur and portfolio._major(1, fee_cur)[1] != portfolio._major(1, info["currency"])[1]:
                 r["fees"] = None                               # fees in another currency than the share: left out
             p = r["price"]
             if p is not None and (r["date"], info["symbol"], r["side"], round(r["quantity"], 6), round(p, 4)) in have:
                 skipped.append(dict(line=r["line"], reason="already there"))
                 continue
-            add(conn, r["date"], None, r["side"], r["quantity"], p, r["fees"], download=download, info=info)
+            add(conn, r["date"], None, r["side"], r["quantity"], p, r["fees"], download=download, info=info, check_held=False)
             added += 1
         except OwnError as e:
             skipped.append(dict(line=r["line"], reason=str(e).rstrip(".")))
@@ -622,7 +647,8 @@ def _rebuild(conn, refresh, say, download, div_download):
                 if n > st["shares"] * 1.0001:
                     warnings.append(f"{st['name']}: sold more shares on {day} than you had")
             out = st["cost"] * part
-            realised = net - out
+            # profit only on the shares there were (selling more booked the whole sale as profit)
+            realised = net * (min(1.0, st["shares"] / n) if n > 0 else 0.0) - out
             st["realised"] += realised
             st["cost"] -= out
             st["cost_inst"] -= st["cost_inst"] * part

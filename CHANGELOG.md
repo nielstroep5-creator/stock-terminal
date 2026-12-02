@@ -41,6 +41,29 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - A table is one Tab stop (it was one per row, 100 in the Screener): Tab moves past it, the arrow keys move
   inside. Watchlist rows move up and down with Alt+arrow, like dragging.
 
+- Share counts filed in thousands or millions by mistake are repaired, also in a starter pack: McDonald's showed a
+  market value of $191,952 and a P/E of 0.0x, ConocoPhillips, Garmin, W. R. Berkley, Everest and 6 more had years
+  with per-share numbers 1,000x off. The first start after the update recalculates all ratios once (a few minutes).
+- A company with a share count of 0 in its filings shows no market value instead of $0 (Honeywell Aerospace).
+- Data health lists more numbers that cannot be right: a P/E below 1, a market value below 1% of revenue or of
+  zero, and an insurer earning more than its revenue (MetLife, Hartford: revenue without the premiums).
+- Dividend streaks: a switch from yearly to quarterly payments no longer counts as a special dividend and a cut
+  (McDonald's 18 years of growth is now 50), a payment Yahoo halved around a split no longer breaks the streak
+  (Procter & Gamble), and a streak that reaches back to the start of the payment history shows as "63+".
+
+- My trades: a sale of more shares than you held that day is refused (it booked the whole sale as profit), and the
+  warnings under the trades are those of the trade you just added (they were one step behind).
+- DEGIRO's export imports with its fees ("Transactiekosten en/of") and currencies (in unnamed columns); a fee in
+  another currency than the share is left out, as before.
+- Tax: holdings that are not counted (no prices or exchange rate from Yahoo) are listed above the year instead of
+  silently making the box 3 values too low.
+- Quarterly payers no longer show "5 times a year" in the dividend calendar.
+- The morning summary is not sent twice when you sent one by hand ("Send one now"), and never at night when quiet
+  hours are off.
+- A buy-below price alert says how far the price has to fall (14.8%) instead of "4217.8%".
+- Errors in plain words ("no internet connection, or the site did not answer") instead of a library's text in the
+  Allocation footer and the alerts feed. With your own trades the "Trading 212 says 0" warning is gone.
+
 ## 1.2.0 (2026-12-02)
 
 - The shared company list is gone: companies you add are no longer uploaded to GitHub, and the daily update no

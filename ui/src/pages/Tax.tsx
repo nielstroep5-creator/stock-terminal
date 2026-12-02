@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, FileSpreadsheet, FileText, Landmark, ListPlus } from 'lucide-react'
+import { ArrowLeft, FileSpreadsheet, FileText, Landmark, ListPlus, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
@@ -37,7 +37,7 @@ type Tax = {
   empty: boolean; connected?: boolean; own?: boolean; reason?: string; account_currency: string; portfolio_currency: string
   source: 'own' | 't212'; withheld_known: boolean; rules: Record<string, Rule>; status: Record<string, string>; years: Record<string, Year>
   today: string; checked: string; upcoming?: { date: string; text: string }[]; cash_check: { rebuilt: number; trading212: number | null }
-  value_now: number; cost_now: number
+  value_now: number; cost_now: number; left_out?: string[]
 }
 type Block = { title: string; rows: [string, number, boolean?][]; notes: string[] }
 
@@ -122,6 +122,16 @@ export function TaxPage() {
   return shell(
     <>
       <TabLinks label="Tax year" tabs={years.map((x) => ({ to: `/tax/${x}`, label: `${x}${d.rules[x].system === 'gains' ? ' (new rules)' : ''}` }))} />
+      {d.left_out && d.left_out.length > 0 && (
+        <div role="alert" className="flex gap-2.5 rounded-lg border border-flag/40 bg-flag/10 px-3.5 py-2.5 text-[13px]">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-flag" />
+          <div>
+            <div className="font-medium">Not every holding is counted: the values below are too low</div>
+            <ul className="text-muted-foreground">{d.left_out.map((w) => <li key={w}>{w}</li>)}</ul>
+            <div className="text-muted-foreground">Add their value at 1 January yourself before you file, or try again when Yahoo has their prices.</div>
+          </div>
+        </div>
+      )}
       <Card className="p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-semibold">{y}: {R.system === 'forfait' ? 'fictitious return (forfait) with tegenbewijs' : 'capital gains tax (vermogenswinstbelasting)'}</h2>

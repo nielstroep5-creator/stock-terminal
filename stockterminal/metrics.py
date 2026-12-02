@@ -178,7 +178,8 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
 # Raise when a change to how ratios are worked out must reach data made by older code (a starter pack, another
 # copy): at the next start every company's ratios and valuation are recalculated once, in the background.
 # 2 = the 3/5/10-year growth (CAGR) and ROE/ROA averages fix of 2026-11-16.
-METRICS_VERSION = 3
+# 3 = operating income from the stored lines. 4 = share counts filed in millions (McDonald's), a share count of 0.
+METRICS_VERSION = 4
 
 
 RECALC = {"done": 0, "total": 0}     # progress of recalc_if_outdated, shown in the top bar while it runs
@@ -235,6 +236,60 @@ def fill_operating_income(conn, cik):
     return len(add)
 
 
+def fix_share_units(conn, cik):
+    """Share counts filed in millions in every filing (McDonald's: 716.4 for 716.4 million) in data made before
+    standardize.py scaled them (step 1b0), repaired from the stored lines: a starter pack has no raw SEC data
+    for a full recalculation. Net income / EPS is the real share count; when the stored counts are about
+    1,000x or 1,000,000x below it in the annual figures, every count that far off is scaled, and EPS made from
+    those counts (net income / count, millions of dollars per share) is scaled back. Returns rows changed."""
+    rows = conn.execute("SELECT rowid, item, period_type, end_date, value FROM financials WHERE cik=? AND item IN "
+                        "('shares_diluted','shares_basic','shares_outstanding','eps_diluted','eps_basic',"
+                        "'net_income_common','net_income')", (cik,)).fetchall()
+    fy = {}
+    for _, item, pt, end, v in rows:
+        if pt == "FY" and v is not None:
+            fy.setdefault(end, {})[item] = v
+    off, eps = [], []        # (factor, real count) of the years whose count is far off net income / EPS
+    for vals in fy.values():
+        ni = vals.get("net_income_common") or vals.get("net_income")
+        e, sh = vals.get("eps_diluted"), vals.get("shares_diluted")
+        if not (ni and e and sh and sh > 0 and ni / e > 0):
+            continue
+        eps.append(abs(e))
+        f = next((f for f in (1e3, 1e6) if 0.8 <= sh / (ni / e) * f <= 1.25), None)
+        if f:
+            off.append((f, ni / e))
+    facs = {f for f, _ in off}
+    if len(off) < 2 or len(facs) != 1:
+        return 0
+    fac = facs.pop()
+    eps.sort()
+    eps_med = eps[len(eps) // 2]
+    real = sorted(x for _, x in off)
+    sh_med = real[len(real) // 2]
+    upd, now = [], {}
+    for rid, item, pt, end, v in rows:
+        if v and item.startswith("shares_") and 0.2 <= abs(v) * fac / sh_med <= 5:
+            v = v * fac
+            upd.append((v, rid))
+        now[(item, pt, end)] = v
+    for rid, item, pt, end, v in rows:
+        # EPS made from those counts: net income / the repaired count (a TTM EPS summed from such quarters
+        # cannot simply be divided back)
+        if not v or not item.startswith("eps_") or abs(v) <= 100:
+            continue
+        ni = now.get(("net_income_common", pt, end)) or now.get(("net_income", pt, end))
+        sh = now.get(("shares_" + item[4:], pt, end))
+        if ni and sh and sh > 0:
+            if abs(v) > 50 * abs(ni / sh):
+                upd.append((ni / sh, rid))
+        elif abs(v) > 1000 and 0.05 <= abs(v) / fac / eps_med <= 20:
+            upd.append((v / fac, rid))
+    conn.executemany("UPDATE financials SET value=?, method='scale_fixed' WHERE rowid=?", upd)
+    conn.commit()
+    return len(upd)
+
+
 def recalc_if_outdated(say=print):
     """Ratios made by older code (stored version below METRICS_VERSION): recalculate them for every company,
     from the stored financials (no download, also works for starter-pack companies). Takes a few minutes."""
@@ -259,6 +314,8 @@ def recalc_if_outdated(say=print):
             try:
                 if v < 3:
                     fill_operating_income(conn, cik)
+                if v < 4:
+                    fix_share_units(conn, cik)
                 compute_metrics(conn, cik)
                 compute_valuation(conn, cik, t)
                 n += 1
@@ -443,7 +500,7 @@ def compute_valuation(conn, cik, ticker):
     flow = ["TTM", "FY"]
     bal = ["Q", "FY"]
     ttm = {i: _asof_series(fin, i, flow, d) for i in
-           ("revenue", "net_income", "fcf", "ebitda", "shares_diluted", "dps")}
+           ("revenue", "net_income", "fcf", "ebitda", "shares_diluted", "shares_basic", "dps")}
     # EPS is not additive, so a quarter's EPS cannot be derived from the year minus 9 months and
     # TTM EPS can lag. When net income for a later period is already public, use
     # net income to common / diluted shares for that period instead of an older EPS.
@@ -467,7 +524,9 @@ def compute_valuation(conn, cik, ticker):
             b[k] = b[k] * rate
         ffo_ps = ffo_ps * rate
 
-    shares = b["shares_outstanding"].fillna(ttm["shares_diluted"])
+    # a count of 0 is no count (Honeywell Aerospace's balance sheet lines): it made a market value of $0
+    cnt = lambda s: s.where(s > 0)  # noqa: E731
+    shares = cnt(b["shares_outstanding"]).fillna(cnt(ttm["shares_diluted"])).fillna(cnt(ttm["shares_basic"]))
     # a newer cover-page count (dated weeks after the balance sheet) is used once it is public: it already
     # includes a merger or share issue after the quarter. Not when it is far below the balance sheet
     # count (then it is usually one class only) or wildly off (a unit slip).

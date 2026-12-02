@@ -343,6 +343,7 @@ def alert_checks():
     r = dict(rules, sum_daily=True, sum_weekly=True, sum_weekday=0, quiet_on=True, quiet_from="22:00", quiet_to="07:00")
     mon = dt.datetime(2026, 11, 23, 7, 5)
     assert summary.due(conn, r, mon) == "weekly" and summary.due(conn, r, mon.replace(hour=6)) is None, "summary: weekly / quiet hours"
+    assert summary.due(conn, dict(r, quiet_on=False), mon.replace(hour=2)) is None, "summary at night (quiet hours off)"
     al._set_state(conn, "summary_week", "2026-W48")
     assert summary.due(conn, r, mon) == "daily", "summary: daily after the weekly"
     al._set_state(conn, "summary_day", "2026-11-23")
@@ -383,6 +384,11 @@ def own_trades():
         assert abs(e[8] - 1400 / 0.92) < 0.01 and abs(e[9] - 1200 / 0.9) < 0.01, f"euro share: {e[:12]}"
         realised = conn.execute("SELECT realised_pl FROM pf_trades WHERE side='SELL'").fetchone()[0]
         assert abs(realised - 39.8) < 0.01, f"realised {realised}"
+        try:                                    # selling more than you have booked the whole sale as profit
+            own.add(conn, "2024-08-12", None, "sell", 100, 65, None, info=info["AAPL"], download=download)
+            raise AssertionError("a sale of more shares than held was accepted")
+        except own.OwnError as e:
+            assert "you held" in str(e).lower(), e
         assert [round(x, 2) for x, in conn.execute("SELECT amount FROM pf_dividends ORDER BY paid_on")] == [5.0, 4.0], "dividends"
         assert trading212.meta(conn)["source"] == "own" and conn.execute("SELECT yahoo FROM pf_symbols WHERE t212_ticker='ASML.AS'").fetchone()
         # the box 3 page on these trades: in euros (the portfolio is in dollars), no cash, Yahoo's gross dividends
@@ -593,7 +599,75 @@ def data_rules():
     from .db import readable_name as rn
     assert rn("COCA-COLA EUROPACIFIC PARTNERS plc") == "Coca-Cola Europacific Partners plc" and rn("NVIDIA Corp") == "NVIDIA Corp" \
         and rn("BANK OF AMERICA CORP /DE/") == "Bank of America Corp" and rn("JPMORGAN CHASE & CO") == "JPMorgan Chase & Co", "names"
-    return "predecessor, negative bases, search, names, operating income from stored lines, margins above 100%"
+    # dividends: a switch from yearly to quarterly payments is no special dividend and no cut; a payment Yahoo
+    # divided by a split twice is put back; a payment a week after a regular one stays a double entry
+    import datetime as dt
+    from . import dividends as dv
+    D = dt.date
+    yearly = [(D(y, 11, 10), a) for y, a in ((2004, 0.55), (2005, 0.67), (2006, 1.0), (2007, 1.5))]
+    quarterly = [(D(2008, m, 28), 0.375) for m in (2, 5, 8)] + [(D(2008, 11, 26), 0.5)]
+    assert not any(s for _, _, s in dv.mark_special(yearly + quarterly)), "frequency switch taken for a special"
+    assert dv._rate_at(yearly + quarterly, D(2007, 12, 31)) == 1.5 and dv._rate_at(yearly + quarterly, D(2008, 12, 31)) == 1.625
+    semi = [(D(1999, 5, 27), 0.05), (D(1999, 11, 29), 0.05), (D(2000, 11, 13), 0.215), (D(2001, 11, 13), 0.225)]
+    assert dv._rate_at(semi, D(2000, 12, 31)) == 0.215, "switch to yearly payments counted as two payments"
+    pg = [(D(1982, m, 18), 0.0328) for m in (4, 7, 10)] + [(D(1983, 1, 17), 0.01875)] + [(D(1983, m, 18), 0.0375) for m in (4, 7, 10)]
+    fixed = dv.fix_split_slips(pg, [(D(1983, 2, 22), 2.0)])
+    assert fixed[3][1] == 0.0375 and fixed[2][1] == 0.0328, "payment halved by a split twice"
+    ko = [(D(2001, 3, 13), 0.09), (D(2001, 6, 13), 0.09), (D(2001, 9, 10), 0.18), (D(2001, 9, 17), 0.09), (D(2001, 11, 28), 0.09), (D(2002, 3, 13), 0.1)]
+    assert [d for d, _, s in dv.clean_rows(ko)] == [d for d, _ in ko if d != D(2001, 9, 10)], "double entry kept"
+    return "predecessor, negative bases, search, names, operating income from stored lines, margins above 100%, dividend streaks"
+
+
+def share_units():
+    """Made-up company that files its share counts in millions in every filing (like McDonald's): every
+    count, the derived Q4 and the TTM come out in shares, and EPS stays dollars."""
+    import sqlite3
+    from . import db as dbm, standardize
+    c = sqlite3.connect(":memory:")
+    c.executescript(dbm.SCHEMA)
+    c.execute("INSERT INTO companies (cik, ticker, name, sic) VALUES (1, 'ZZMC', 'Made Up Burgers', '5812')")
+    rows = []
+    for y in (2023, 2024, 2025):
+        per = [(f"{y}-01-01", f"{y}-03-31", "Q1", "10-Q", f"{y}-05-05", 1),
+               (f"{y}-04-01", f"{y}-06-30", "Q2", "10-Q", f"{y}-08-05", 1),
+               (f"{y}-07-01", f"{y}-09-30", "Q3", "10-Q", f"{y}-11-05", 1),
+               (f"{y}-01-01", f"{y}-12-31", "FY", "10-K", f"{y + 1}-02-20", 4)]
+        for i, (s, e, fp, form, filed, n) in enumerate(per):
+            acc = f"0000000001-{y - 2000}-00000{i}"
+            for tag, unit, v in (("Revenues", "USD", 6500e6), ("OperatingIncomeLoss", "USD", 3000e6),
+                                 ("CostOfRevenue", "USD", 3000e6), ("NetIncomeLoss", "USD", 2000e6),
+                                 ("EarningsPerShareDiluted", "USD/shares", 2.79 if n == 1 else 11.17),
+                                 ("WeightedAverageNumberOfDilutedSharesOutstanding", "shares", 716.0)):
+                rows.append(("us-gaap", tag, unit, v * n if unit == "USD" else v, s, e, y, fp, form, filed, acc))
+            rows.append(("us-gaap", "CommonStockSharesOutstanding", "shares", 712.0, "", e, y, fp, form, filed, acc))
+    c.executemany("INSERT INTO xbrl_facts (cik, taxonomy, tag, label, unit, value, start_date, end_date, fy, fp, "
+                  "form, filed, accn) VALUES (1,?,?,'',?,?,?,?,?,?,?,?,?)", rows)
+    standardize.standardize_company(c, 1, "ZZMC")
+    got = {(i, p): v for i, p, v in c.execute("SELECT item, period_type, value FROM financials WHERE cik=1 AND "
+                                               "end_date='2025-12-31'")}
+    for k in (("shares_diluted", "Q"), ("shares_diluted", "TTM"), ("shares_diluted", "FY"), ("shares_outstanding", "Q")):
+        assert 7e8 < got.get(k, 0) < 7.3e8, f"{k} = {got.get(k)} (should be about 716 million)"
+    assert 2.7 < got[("eps_diluted", "Q")] < 2.9 and 11 < got[("eps_diluted", "TTM")] < 11.3, "EPS in millions"
+    # the same slip in stored lines (a starter pack without the raw SEC data): repaired by metrics
+    from . import metrics
+    c.execute("DELETE FROM financials")
+    ins = "INSERT INTO financials (cik, item, period_type, fiscal_year, end_date, value) VALUES (1,?,?,?,?,?)"
+    for y in (2018, 2019):         # earlier years were right
+        for item, v in (("shares_diluted", 780e6), ("eps_diluted", 7.7), ("net_income", 6000e6)):
+            c.execute(ins, (item, "FY", y, f"{y}-12-31", v))
+    for y in (2023, 2024, 2025):
+        for item, v in (("shares_diluted", 716.0), ("shares_outstanding", 712.0), ("eps_diluted", 11.17), ("net_income", 8000e6)):
+            c.execute(ins, (item, "FY", y, f"{y}-12-31", v))
+        for item, v in (("shares_diluted", 716.0), ("eps_diluted", 2000e6 / 716), ("net_income", 2000e6)):
+            c.execute(ins, (item, "Q", y, f"{y}-12-31", v))
+        for item, v in (("shares_diluted", 716.0), ("eps_diluted", 8.4 + 2000e6 / 716), ("net_income", 8000e6)):
+            c.execute(ins, (item, "TTM", y, f"{y}-12-31", v))
+    assert metrics.fix_share_units(c, 1) > 0
+    got = {(i, p, e[:4]): v for i, p, e, v in c.execute("SELECT item, period_type, end_date, value FROM financials")}
+    assert got[("shares_diluted", "FY", "2018")] == 780e6 and got[("shares_outstanding", "FY", "2025")] == 712e6
+    assert abs(got[("eps_diluted", "Q", "2025")] - 2.79) < 0.01 and abs(got[("eps_diluted", "TTM", "2025")] - 11.17) < 0.01
+    assert metrics.fix_share_units(c, 1) == 0, "repaired twice"
+    return "share counts filed in millions (raw facts and stored lines), derived Q4 and TTM"
 
 
 _DATA_SWAP = r"""
@@ -700,6 +774,7 @@ def main():
     check("earnings watch (press release, alert text)", earnings)
     check("company logos (names, light-background version)", logos)
     check("data rules (bugs fixed before)", data_rules)
+    check("share counts filed in millions (made-up facts)", share_units)
     check("alert checks (made-up prices)", alert_checks)
     check("news per stock (Yahoo shapes)", news_items)
     check("insider trades and big investors (made-up filings)", ownership)

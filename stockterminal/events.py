@@ -65,8 +65,11 @@ def fetch(symbol):
             out["last_dividend"] = float(divs.iloc[-1])
             out["last_dividend_date"] = _iso(divs.index[-1])
             import pandas as pd
-            year_ago = divs.index[-1] - pd.Timedelta(days=370)
-            out["dividends_per_year"] = int((divs.index > year_ago).sum())
+            from .dividends import _per_year_n
+            # payments in the year up to the last one, as a pattern (12, 4, 2, 1): a window of 370 days caught
+            # the payment of a year earlier too ("5 times a year" for a quarterly payer)
+            year_ago = divs.index[-1] - pd.Timedelta(days=345)
+            out["dividends_per_year"] = _per_year_n(int((divs.index > year_ago).sum()))
             out["dividend_history"] = [[_iso(d), float(v)] for d, v in divs.iloc[-8:].items()]
     except Exception:  # noqa: BLE001  dividends are a nice extra
         pass

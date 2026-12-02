@@ -27,7 +27,7 @@ import json
 import time
 from zoneinfo import ZoneInfo
 
-from . import db, events, portfolio, settings
+from . import config, db, events, portfolio, settings
 
 NY = ZoneInfo("America/New_York")
 DEFAULTS = dict(
@@ -573,7 +573,7 @@ def _insider_check(conn, t, rules, today, add, refresh, problems):
             insiders.update(conn, row[0], since=(dt.date.fromisoformat(today) - dt.timedelta(days=14)).isoformat(), max_new=15)
         except Exception as e:  # noqa: BLE001  the SEC could not be reached: what is stored is checked
             if not any(p.startswith("insider trades") for p in problems):
-                problems.append(f"insider trades not updated (SEC): {str(e)[:120]}")
+                problems.append(f"insider trades not updated (SEC): {config.plain_error(e, 120)}")
     insider_alerts(conn, t, row[0], rules, today, add)
 
 
@@ -651,7 +651,7 @@ def check(refresh=False, now=None, say=print):
     try:
         watch, page = targets(conn, refresh, rules, per)
         for e in page.get("errors") or []:
-            problems.append(f"Trading 212: {e} (the last sync was used)")
+            problems.append(f"Trading 212: {config.plain_error(e)} (the last sync was used)")
         if refresh:                                     # the latest closes for the daily moves, prices, events
             from . import pf_history
             pf_history.refresh_prices(conn, [t["yahoo"] for t in watch if t["yahoo"] and t["origin"] == "portfolio"],
@@ -678,13 +678,13 @@ def check(refresh=False, now=None, say=print):
                 if on["ins"]:
                     _insider_check(conn, t, rules, today, add, refresh, problems)
             except Exception as ex:  # noqa: BLE001  one stock never stops the rest
-                problems.append(f"{t['name']}: {ex}")
+                problems.append(f"{t['name']}: {config.plain_error(ex)}")
             conn.commit()
         if rules["pf_on"]:
             try:
                 _portfolio_move(rules, today, add)
             except Exception as ex:  # noqa: BLE001
-                problems.append(f"portfolio move: {ex}")
+                problems.append(f"portfolio move: {config.plain_error(ex)}")
         conn.commit()
         pushed = send_pending(conn, rules, now, problems)
         from . import summary                           # the morning summary, when due (summary.py)
@@ -752,7 +752,7 @@ def check_live(now=None, say=print, force=False):
                 if on["move"]:
                     _move_today(t, rules, per, add)
             except Exception as ex:  # noqa: BLE001
-                problems.append(f"{t['name']}: {ex}")
+                problems.append(f"{t['name']}: {config.plain_error(ex)}")
         _set_state(conn, "last_live", dict(at=local.strftime("%Y-%m-%d %H:%M"), checked=len(todo), new=len(new), problems=problems[:5]))
         conn.commit()
         pushed = send_pending(conn, rules, local, problems)
@@ -808,7 +808,7 @@ def send_pending(conn, rules, now, problems):
         try:
             push(rules, title, body, priority=4 if urgent else 3, tags=[tag])
         except Exception as e:  # noqa: BLE001  try again at the next check
-            problems.append(f"phone (ntfy): {e}")
+            problems.append(f"phone (ntfy): {config.plain_error(e)}")
             break
         conn.execute(f"UPDATE pf_alerts SET pushed=? WHERE id IN ({','.join('?' * len(ids))})", [now.strftime("%Y-%m-%d %H:%M"), *ids])
         sent += 1

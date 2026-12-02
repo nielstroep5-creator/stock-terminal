@@ -34,6 +34,8 @@ type DividendData = {
   per_year_count?: number | null
   years_growth?: number | null
   years_paid?: number
+  years_growth_open?: boolean
+  years_paid_open?: boolean
   first_year?: number
   earlier_run?: [number, number] | null
   specials?: number
@@ -107,7 +109,7 @@ function Tiles({ d }: { d: DividendData }) {
         <Tile label="Dividend growth" value={g['1y'] != null ? pctSigned(g['1y'], 1) : '–'} sub={g['5y'] != null ? `${pctSigned(g['5y'], 1)} a year over 5Y` : '1 year'} className={tone(g['1y'])} hint="The annual dividend now against a year earlier. Below it the yearly growth over 5 years. Special dividends are left out." />
       )}
       <Tile label="Payout frequency" value={d.stopped ? 'Suspended' : d.frequency || '–'} sub={d.stopped ? 'was ' + (d.frequency ?? '').toLowerCase() : d.per_year_count ? `${d.per_year_count} payment${d.per_year_count === 1 ? '' : 's'} a year` : ''} />
-      <Tile label="Years of growth" value={d.years_growth ?? '–'} sub={`Paid ${d.years_paid} year${d.years_paid === 1 ? '' : 's'} in a row`} hint={`Calendar years in a row with a higher annual dividend than the year before (payment history since ${d.first_year}).`} />
+      <Tile label="Years of growth" value={d.years_growth != null ? `${d.years_growth}${d.years_growth_open ? '+' : ''}` : '–'} sub={`Paid ${d.years_paid}${d.years_paid_open ? '+' : ''} year${d.years_paid === 1 ? '' : 's'} in a row`} hint={`Calendar years in a row with a higher annual dividend than the year before (payment history since ${d.first_year}).${d.years_growth_open || d.years_paid_open ? ` The history starts in ${d.first_year}, so the real streak is at least this long.` : ''}`} />
     </div>
   )
 }
@@ -219,8 +221,8 @@ export function Dividends({ t }: { t: string }) {
   const next = d.next ?? top.next
   const growthRows: [string, ReactNode][] = [
     ...(['1y', '3y', '5y', '10y'] as const).map((k, i): [string, ReactNode] => [['1 year', '3 years (per year)', '5 years (per year)', '10 years (per year)'][i], <span key={k} className={tone(g[k])}>{g[k] != null ? pctSigned(g[k], 1) : '–'}</span>]),
-    ['Years of growth in a row', d.years_growth ?? '–'],
-    ['Years paid in a row', d.years_paid ?? '–'],
+    ['Years of growth in a row', d.years_growth != null ? `${d.years_growth}${d.years_growth_open ? '+' : ''}` : '–'],
+    ['Years paid in a row', d.years_paid != null ? `${d.years_paid}${d.years_paid_open ? '+' : ''}` : '–'],
     ['Paying since', d.first_year ? `${d.first_year}${d.earlier_run ? ` (also ${d.earlier_run[0]}–${d.earlier_run[1]})` : ''}` : '–'],
     ...(d.specials ? [['Special dividends', d.specials] as [string, ReactNode]] : []),
     ...(d.paid_ttm != null ? [['Cash paid out, last 12 months', '$' + big(d.paid_ttm)] as [string, ReactNode]] : []),
