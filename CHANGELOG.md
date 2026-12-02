@@ -3,7 +3,7 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
-## 1.4.0 (coming)
+## 1.4.0 (2026-12-02)
 
 ### Highlights
 - Home is yours to arrange: "Customize" adds any watchlist, any stock or ETF (price, today, a small chart with its own
