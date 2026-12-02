@@ -42,6 +42,10 @@ built on free public data. No account, no subscription, no API keys.
 
 <p align="center"><img src="docs/screenshots/screener.png" alt="Screener with ready-made screens and filters" width="900"></p>
 
+<p align="center"><img src="docs/screenshots/portfolio.png" alt="Portfolio: total value, return and performance against the S&P 500" width="800"></p>
+
+<p align="center"><img src="docs/screenshots/alerts.png" alt="Alert rules: price limits, daily moves, results, dividends and analysts, also on your phone" width="800"></p>
+
 ## Install
 
 **Needs:** Windows 10 or 11 (64-bit), or a Mac with an Apple chip (M1 or newer; Intel Macs can
