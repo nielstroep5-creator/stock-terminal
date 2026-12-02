@@ -707,7 +707,28 @@ def share_units():
     assert got[("shares_diluted", "FY", "2018")] == 780e6 and got[("shares_outstanding", "FY", "2025")] == 712e6
     assert abs(got[("eps_diluted", "Q", "2025")] - 2.79) < 0.01 and abs(got[("eps_diluted", "TTM", "2025")] - 11.17) < 0.01
     assert metrics.fix_share_units(c, 1) == 0, "repaired twice"
-    return "share counts filed in millions (raw facts and stored lines), derived Q4 and TTM"
+    # a Q4 count made by older code from a year in millions and quarters in units: 4 x 716 - 3 x 716 million
+    c.execute("DELETE FROM financials")
+    ins = ("INSERT INTO financials (cik, item, period_type, fiscal_year, fiscal_quarter, end_date, value, method) "
+           "VALUES (1,?,?,?,?,?,?,?)")
+    c.execute(ins, ("shares_diluted", "FY", 2021, None, "2021-12-31", 716e6, "scale_fixed"))
+    for q, end in ((1, "2021-03-31"), (2, "2021-06-30"), (3, "2021-09-30"), (4, "2021-12-31"), (1, "2022-03-31")):
+        y = 2022 if end.startswith("2022") else 2021
+        derived = q == 4
+        c.execute(ins, ("shares_diluted", "Q", y, q, end, 4 * 716 - 3 * 716e6 if derived else 716e6,
+                        "fy_avg_minus_q" if derived else "reported"))
+        c.execute(ins, ("net_income", "Q", y, q, end, 2000e6, "reported"))
+        c.execute(ins, ("eps_diluted", "Q", y, q, end, 2000e6 / (4 * 716 - 3 * 716e6) if derived else 2000e6 / 716e6,
+                        "derived" if derived else "reported"))
+    c.execute(ins, ("shares_diluted", "TTM", 2022, 1, "2022-03-31", (4 * 716 - 3 * 716e6 + 3 * 716e6) / 4, "ttm"))
+    c.execute(ins, ("eps_diluted", "TTM", 2022, 1, "2022-03-31", 3 * 2000e6 / 716e6 + 2000e6 / (4 * 716 - 3 * 716e6), "ttm"))
+    assert metrics.fix_derived_counts(c, 1) > 0
+    got = {(i, p, y, q): v for i, p, y, q, v in c.execute(
+        "SELECT item, period_type, fiscal_year, fiscal_quarter, value FROM financials")}
+    assert got[("shares_diluted", "Q", 2021, 4)] == 716e6 and got[("shares_diluted", "TTM", 2022, 1)] == 716e6, got
+    assert abs(got[("eps_diluted", "TTM", 2022, 1)] - 4 * 2000 / 716) < 1e-6, got
+    assert metrics.fix_derived_counts(c, 1) == 0, "repaired twice"
+    return "share counts filed in millions (raw facts and stored lines), derived Q4 and TTM, Q4 from mixed units"
 
 
 _DATA_SWAP = r"""

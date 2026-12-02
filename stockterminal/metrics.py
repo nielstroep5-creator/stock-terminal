@@ -179,7 +179,7 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
 # copy): at the next start every company's ratios and valuation are recalculated once, in the background.
 # 2 = the 3/5/10-year growth (CAGR) and ROE/ROA averages fix of 2026-11-16.
 # 3 = operating income from the stored lines. 4 = share counts filed in millions (McDonald's), a share count of 0.
-METRICS_VERSION = 4
+METRICS_VERSION = 5
 
 
 RECALC = {"done": 0, "total": 0}     # progress of recalc_if_outdated, shown in the top bar while it runs
@@ -290,6 +290,59 @@ def fix_share_units(conn, cik):
     return len(upd)
 
 
+def fix_derived_counts(conn, cik):
+    """A Q4 share count worked out as 4 x the year's average - Q1 - Q2 - Q3 by older code, from a year in another
+    unit than its quarters (McDonald's 2021: 4 x 751.8 - 2,255,700,000 = -2.26 billion shares), stays in stored
+    data and in a starter pack. Such a Q4 (below zero, or not within half to twice the other quarters) is worked
+    out again from the repaired year, else set to the year's average (or Q1-Q3's when the year is off too); its EPS (net income / count) and the TTM
+    figures over it (shares: the average of 4 quarters, EPS: their sum) follow. Returns rows changed."""
+    rows = conn.execute("""SELECT rowid, item, period_type, fiscal_year, fiscal_quarter, end_date, value, method
+                           FROM financials WHERE cik=? AND item IN ('shares_diluted','shares_basic','eps_diluted',
+                           'eps_basic','net_income_common','net_income') AND period_type IN ('FY','Q','TTM')""",
+                        (cik,)).fetchall()
+    at = {(item, pt, fy, fq or 0): [rid, v, m, end] for rid, item, pt, fy, fq, end, v, m in rows}
+    changed, upd = set(), []
+    for k in ("shares_diluted", "shares_basic"):
+        for (item, pt, fy, fq), (rid, v, m, _) in list(at.items()):
+            if item != k or pt != "Q" or fq != 4 or m != "fy_avg_minus_q" or v is None:
+                continue
+            year = (at.get((k, "FY", fy, 0)) or [None, None])[1]
+            q123 = [(at.get((k, "Q", fy, i)) or [None, None])[1] for i in (1, 2, 3)]
+            if not year or year <= 0 or not all(q and q > 0 for q in q123):
+                continue
+            avg = sum(q123) / 3
+            if 0.5 * avg <= v <= 2 * avg:
+                continue
+            # from the year again; else the year's average; else (the year in another unit too) Q1-Q3's average
+            new = next(x for x in (4 * year - sum(q123), year, avg) if 0.5 * avg <= x <= 2 * avg)
+            at[(item, pt, fy, fq)][1] = new
+            upd.append((new, rid))
+            changed.add(fy)
+            e = at.get(("eps_" + k[7:], "Q", fy, 4))
+            ni = (at.get(("net_income_common", "Q", fy, 4)) or at.get(("net_income", "Q", fy, 4)) or [None, None])[1]
+            if e and e[2] == "derived" and ni is not None:
+                e[1] = ni / new
+                upd.append((e[1], e[0]))
+    if not changed:
+        return 0
+    for k, avg in (("shares_diluted", True), ("shares_basic", True), ("eps_diluted", False), ("eps_basic", False)):
+        qs = sorted(((v[3], key) for key, v in at.items() if key[0] == k and key[1] == "Q" and v[3]), key=lambda x: x[0])
+        order = [key for _, key in qs]
+        for i in range(3, len(order)):
+            four = order[i - 3:i + 1]
+            if not any(key[2] in changed and key[3] == 4 for key in four):
+                continue
+            t = at.get((k, "TTM", order[i][2], order[i][3]))
+            vals = [at[key][1] for key in four]
+            if not t or t[2] not in ("ttm", "scale_fixed") or any(x is None for x in vals):
+                continue
+            t[1] = sum(vals) / 4 if avg else sum(vals)
+            upd.append((t[1], t[0]))
+    conn.executemany("UPDATE financials SET value=? WHERE rowid=?", upd)
+    conn.commit()
+    return len(upd)
+
+
 def recalc_if_outdated(say=print):
     """Ratios made by older code (stored version below METRICS_VERSION): recalculate them for every company,
     from the stored financials (no download, also works for starter-pack companies). Takes a few minutes."""
@@ -316,6 +369,8 @@ def recalc_if_outdated(say=print):
                     fill_operating_income(conn, cik)
                 if v < 4:
                     fix_share_units(conn, cik)
+                if v < 5:
+                    fix_derived_counts(conn, cik)
                 compute_metrics(conn, cik)
                 compute_valuation(conn, cik, t)
                 n += 1

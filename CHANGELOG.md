@@ -19,7 +19,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - Copy buttons on the Screener and on Financials copy the table as you see it, to paste into Excel or Sheets.
 - Share counts filed in thousands or millions by mistake are repaired, also in a starter pack: McDonald's showed a
   market value of $191,952 and a P/E of 0.0x, ConocoPhillips, Garmin, W. R. Berkley, Everest and 6 more had years
-  with per-share numbers 1,000x off. The first start after the update recalculates all ratios once (a few minutes).
+  with per-share numbers 1,000x off, and 31 companies had older quarters with a negative share count (McDonald's Q4
+  2021: -2.26 billion shares, which broke that year's EPS). The first start after the update recalculates all ratios
+  once (a few minutes).
 - Mac app: the daily update at 07:00 and the 5-minute earnings watch are now scheduled (they only ran on Windows,
   while Settings said they ran). A Mac that was asleep at 07:00 runs the update when it wakes.
 - Safer: the app's local server answers only the app itself, so a web page you visit cannot read or change your
