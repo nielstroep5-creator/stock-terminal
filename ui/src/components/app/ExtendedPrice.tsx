@@ -27,7 +27,7 @@ export function ExtendedPrice({ ext, compact = false, plain = false }: { ext: Ex
       </span>
       <span className="num font-semibold">{plain ? ext.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : money(ext.price)}</span>
       <span className={cn('num', tone(ext.change_pct))}>
-        {!compact && abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(ext.change_pct).replace(/^[+−]/, '')})` : pctSigned(ext.change_pct)}
+        {!compact && abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(ext.change_pct)})` : pctSigned(ext.change_pct)}
       </span>
       {!compact && when && <span className="text-xs text-muted-foreground">{when}</span>}
     </div>
@@ -37,4 +37,11 @@ export function ExtendedPrice({ ext, compact = false, plain = false }: { ext: Ex
       {line}
     </Hint>
   )
+}
+
+/** New York is outside the regular session (9:30 to 16:00 on weekdays): a before / after hours price may come. */
+export function outsideRegularHours() {
+  const ny = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }))
+  const m = ny.getHours() * 60 + ny.getMinutes()
+  return ny.getDay() === 0 || ny.getDay() === 6 || m < 570 || m >= 960
 }

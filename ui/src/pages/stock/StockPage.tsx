@@ -24,7 +24,7 @@ import { Segments } from '@/pages/stock/Segments'
 import { Valuation } from '@/pages/stock/Valuation'
 import type { CompanyInfo } from '@/pages/stock/types'
 import { Logo } from '@/components/app/Logo'
-import { ExtendedPrice, etDay, etTime } from '@/components/app/ExtendedPrice'
+import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
 
 /** Price-only SEC companies sent to the load page this session (see needs_sec). */
 const secTried = new Set<string>()
@@ -211,17 +211,22 @@ export function StockPage() {
             <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <span className="num text-[26px] leading-8 font-bold tracking-tight">{money(info.price)}</span>
               <ChangePill value={chg}>
-                {abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(chg).replace(/^[+−]/, '')})` : pctSigned(chg)}
+                {abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(chg)})` : pctSigned(chg)}
               </ChangePill>
               <span className="text-xs text-muted-foreground">USD · {when}</span>
             </div>
           ) : null}
-          {info.price && ext ? <ExtendedPrice ext={ext} /> : null}
+          {info.price && ext ? (
+            <ExtendedPrice ext={ext} />
+          ) : info.price && settings.show_extended && !live.data && outsideRegularHours() ? (
+            <div aria-hidden className="mt-1 h-5" /> // room for the before / after hours line, so the page doesn't jump when it comes
+          ) : null}
         </div>
         <div className="grow" />
         <div className="flex flex-col items-end gap-1.5">
           <div className="flex items-center gap-2">
-            {mins !== null && <span className="text-xs text-muted-foreground">{mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>}
+            {/* always there (invisible until the live price came), so the buttons don't move */}
+            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             <Hint label="Refresh: live price, prices, valuation and analyst data">
               <Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}>
                 <RefreshCw className={cn(busy && 'animate-spin')} />

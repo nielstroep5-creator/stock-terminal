@@ -20,7 +20,7 @@ import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
-import { ExtendedPrice, etDay, etTime } from '@/components/app/ExtendedPrice'
+import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
 
 type N = number | null | undefined
@@ -187,16 +187,20 @@ export function EtfPage() {
           {info.price ? (
             <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <span className="num text-[26px] leading-8 font-bold tracking-tight">{money(info.price)}</span>
-              <ChangePill value={info.change}>{abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(info.change).replace(/^[+−]/, '')})` : pctSigned(info.change)}</ChangePill>
+              <ChangePill value={info.change}>{abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(info.change)})` : pctSigned(info.change)}</ChangePill>
               <span className="text-xs text-muted-foreground">USD · {when}</span>
             </div>
           ) : null}
-          {info.price && ext ? <ExtendedPrice ext={ext} /> : null}
+          {info.price && ext ? (
+            <ExtendedPrice ext={ext} />
+          ) : info.price && settings.show_extended && !live.data && outsideRegularHours() ? (
+            <div aria-hidden className="mt-1 h-5" />
+          ) : null}
         </div>
         <div className="grow" />
         <div className="flex flex-col items-end gap-1.5">
           <div className="flex items-center gap-2">
-            {mins !== null && <span className="text-xs text-muted-foreground">{mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>}
+            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             <Hint label="Refresh: live price and prices"><Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}><RefreshCw className={cn(busy && 'animate-spin')} /></Button></Hint>
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} etf />
@@ -278,7 +282,7 @@ function PriceCard({ t }: { t: string }) {
       ...o,
       grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
       xAxis: { ...o.xAxis, type: 'category', data: view.dates, boundaryGap: !!view.ohlc, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(view.dates) } },
-      yAxis: { ...o.yAxis, position: 'right', scale: !!view.ohlc, axisLabel: { ...o.yAxis.axisLabel, formatter: total ? (v: number) => `${v}%` : undefined } },
+      yAxis: { ...o.yAxis, position: 'right', scale: true, axisLabel: { ...o.yAxis.axisLabel, formatter: total ? (v: number) => `${v}%` : undefined } },
       tooltip: view.ohlc
         ? { ...o.tooltip, formatter: (p: { dataIndex: number }[]) => { const d = view.ohlc![p[0].dataIndex]; return `${view.dates[p[0].dataIndex]}<br>Open <b>$${d[0].toFixed(2)}</b> · Close <b>$${d[1].toFixed(2)}</b><br>Low <b>$${d[2].toFixed(2)}</b> · High <b>$${d[3].toFixed(2)}</b>` } }
         : { ...o.tooltip, valueFormatter: (x: number) => (total ? `${x > 0 ? '+' : ''}${x.toFixed(2)}%` : `$${x.toFixed(2)}`) },
@@ -316,7 +320,7 @@ function PriceCard({ t }: { t: string }) {
           </Button>
         </Hint>
       </div>
-      {option ? <EChart option={option} className="h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading…' : 'No prices'}</div>}
+      {option ? <EChart option={option} className="h-auto min-h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading…' : 'No prices'}</div>}
     </Card>
   )
 }

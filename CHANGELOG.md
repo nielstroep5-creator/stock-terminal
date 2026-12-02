@@ -23,6 +23,10 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   history tell pages apart.
 - A day without internet no longer leaves companies without a logo for 30 days: logos that could not be
   downloaded because there was no connection are tried again later.
+- ETF pages: the price chart was missing in windows narrower than about 1,020 px, and it now uses the same
+  scale as a stock's chart (it started at 0, which flattened the line).
+- Stock and ETF pages no longer jump down when the live price and the before / after hours line arrive.
+- The price change shows its sign in both places: "−9.52 (−2.72%)".
 
 ## 1.2.0 (2026-12-02)
 
