@@ -5,6 +5,11 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
 ## 1.3.0 (coming)
 
+- Looking up a ticker that does not exist no longer makes the top bar say "Offline" and stop live prices for a while.
+- Offline, a stock page opens straight away instead of waiting 6 to 11 seconds for Yahoo and the SEC to time out.
+- When Yahoo answers only part of the analyst data, the last full set is kept, so forward P/E, PEG, the price
+  target and the Analysts card no longer go empty for a day.
+
 ## 1.2.0 (2026-12-02)
 
 - The shared company list is gone: companies you add are no longer uploaded to GitHub, and the daily update no

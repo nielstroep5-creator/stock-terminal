@@ -514,6 +514,13 @@ def update_one(ticker: str, force: int = 0):
     try:
         t0 = time.time()
         qt = quote.get_quote(t, refresh=bool(force))
+        if qt is None and quote.status() == "offline":
+            # no internet: each Yahoo / SEC step would wait for its own time-outs (6 to 11 s per page);
+            # say so at once and keep showing the stored data
+            steps = {"prices": dict(ok=False, error="offline", seconds=0.0)}
+            _last_update[t] = dict(ticker=t, steps=steps, seconds=round(time.time() - t0, 2))
+            return dict(ticker=t, steps=steps, seconds=round(time.time() - t0, 2), offline=True,
+                        sec=dict(due=False, reason="offline", **_sec_state(t)))
         conn = up.connect()
         try:
             do_prices = force or up.prices_due(conn, t, qt)

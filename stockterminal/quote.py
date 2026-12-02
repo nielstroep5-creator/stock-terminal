@@ -15,7 +15,7 @@ SESSIONS = {"PRE": "pre", "PREPRE": "pre", "POST": "post", "POSTPOST": "post", "
 _cache = {}         # ticker -> (fetched_at, quote or None)
 _lock = threading.Lock()
 _data = None
-_health = {"ok": 0.0, "fail": 0.0}   # when Yahoo last answered / last gave nothing (top bar: live or offline)
+_health = {"ok": 0.0, "fail": 0.0}   # when Yahoo last answered / last gave no answer (top bar: live or offline)
 
 
 def status():
@@ -41,10 +41,17 @@ def _fetch(symbols, overnight):
     if overnight:
         params["overnightPrice"] = "true"
     r = _yf().get(url=URL, params=params, timeout=10)
-    return {q["symbol"]: q for q in r.json().get("quoteResponse", {}).get("result") or []}
+    body = r.json()
+    if "quoteResponse" not in body:                # an error answer (bad crumb, rate limit): not a quote list
+        raise RuntimeError(f"Yahoo quote error {getattr(r, 'status_code', '')}: {str(body)[:120]}")
+    return {q["symbol"]: q for q in body["quoteResponse"].get("result") or []}
 
 
 def _fetch_many(symbols, overnight, chunk=100):
+    return _fetch_many_ex(symbols, overnight, chunk)[0]
+
+
+def _fetch_many_ex(symbols, overnight, chunk=100):
     """Many symbols (the Screener asks for 500): parallel requests of 100 instead of one huge one, which
     took about 12 seconds. A failed chunk only loses its own symbols."""
     from concurrent.futures import ThreadPoolExecutor
@@ -54,14 +61,16 @@ def _fetch_many(symbols, overnight, chunk=100):
         try:
             return _fetch(part, overnight)
         except Exception:  # noqa: BLE001
-            return {}
+            return None                             # no answer at all (offline, blocked, Yahoo down)
     if len(parts) == 1:
-        return one(parts[0])
-    out = {}
+        got = one(parts[0])
+        return got or {}, got is not None
+    out, answered = {}, False
     with ThreadPoolExecutor(min(6, len(parts))) as ex:
         for got in ex.map(one, parts):
-            out.update(got)
-    return out
+            answered = answered or got is not None
+            out.update(got or {})
+    return out, answered
 
 
 def _build(plain, night):
@@ -115,8 +124,10 @@ def get_quotes(tickers, refresh=False):
         need = []                                  # Yahoo gave nothing seconds ago (offline): don't wait again
     if need:
         syms = {t: yahoo_symbol(t) for t in need}
-        plain = _fetch_many(list(syms.values()), False)
-        _health["ok" if plain else "fail"] = time.time()
+        plain, answered = _fetch_many_ex(list(syms.values()), False)
+        # an unknown ticker (a typo, a delisted company) gets an empty answer: Yahoo is still there, so the
+        # app is not offline (it used to say "Offline" and skip live prices for 20 seconds)
+        _health["ok" if plain or answered else "fail"] = time.time()
         # the overnight call is only needed outside the day sessions (Yahoo reports POSTPOST/PREPRE/CLOSED
         # there without the flag); during pre / regular / post one request is enough
         night = {}

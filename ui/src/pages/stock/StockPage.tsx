@@ -44,7 +44,7 @@ type TabKey = (typeof TABS)[number][0]
 // opening a company checks once per 5 minutes whether its stored data is stale (prices, analyst data, a new filing)
 const autoChecked: Record<string, number> = {}
 
-type UpdateResult = { steps?: Record<string, { ok: boolean; changed?: boolean }>; sec?: { running?: boolean } }
+type UpdateResult = { steps?: Record<string, { ok: boolean; changed?: boolean }>; sec?: { running?: boolean }; offline?: boolean }
 
 function hasTab(info: CompanyInfo, k: TabKey) {
   if (k === 'overview') return true
@@ -102,7 +102,15 @@ export function StockPage() {
         const failed = Object.entries(steps)
           .filter(([, v]) => !v.ok)
           .map(([k]) => k)
-        setNote(failed.length ? { text: `Could not update ${failed.join(' and ')} (Yahoo did not answer). Showing the stored data.` } : null)
+        setNote(
+          r.offline
+            ? force
+              ? { text: 'No internet connection: showing the stored data.' }
+              : null // the top bar already says "Offline"; no extra warning on every page
+            : failed.length
+              ? { text: `Could not update ${failed.join(' and ')} (Yahoo did not answer). Showing the stored data.` }
+              : null,
+        )
         const changed = force || Object.values(steps).some((v) => v.changed)
         await qc.invalidateQueries({ queryKey: changed ? ['company', ticker] : ['company', ticker, 'live'] })
         if (r.sec?.running) watchSec(ticker)

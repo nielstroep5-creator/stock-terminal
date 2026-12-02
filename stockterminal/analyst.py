@@ -115,6 +115,15 @@ def _prefetch(yt):
     return len(have)
 
 
+def _thin(conn, t, snap, rows, days=30):
+    """True when this answer has less than half the values of the newest snapshot of the last `days`
+    days (another day's, or today's own earlier one): a partial answer, not a change in coverage."""
+    since = (dt.date.fromisoformat(snap) - dt.timedelta(days=days)).isoformat()
+    prev = conn.execute("SELECT snapshot_date, COUNT(*) FROM analyst_estimates WHERE ticker=? AND snapshot_date>=? "
+                        "GROUP BY snapshot_date ORDER BY snapshot_date DESC LIMIT 1", (t, since)).fetchone()
+    return bool(prev) and prev[1] >= 20 and len(rows) < prev[1] / 2
+
+
 def load_analyst(conn, ticker: str, info=None, batched=True) -> int:
     """Pull every analyst dataset Yahoo has for one ticker. Returns stored snapshot rows (0 = no coverage)."""
     t = ticker.upper()
@@ -140,6 +149,15 @@ def load_analyst(conn, ticker: str, info=None, batched=True) -> int:
     rows += _dict_rows(info, "summary", set(SUMMARY_FIELDS))
 
     snap = dt.date.today().isoformat()
+    if _thin(conn, t, snap, rows):
+        # Yahoo sometimes answers only part of the data (7 values instead of ~170). Saving that as today's
+        # snapshot would hide the full one of yesterday (forward P/E, targets and the Analysts card went
+        # empty). Keep the last full snapshot and try again at the next update.
+        db.log(conn, t, "yahoo_analyst", "partial", len(rows),
+               f"kept the previous snapshot: only {len(rows)} values this time" +
+               (" | missing: " + "; ".join(errors) if errors else ""))
+        conn.commit()
+        return 0
     conn.execute("DELETE FROM analyst_estimates WHERE ticker=? AND snapshot_date=?", (t, snap))
     conn.executemany("INSERT OR REPLACE INTO analyst_estimates (ticker, snapshot_date, section, period, field, "
                      "value, text) VALUES (?,?,?,?,?,?,?)", [(t, snap, *r) for r in rows])
