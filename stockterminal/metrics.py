@@ -179,7 +179,7 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
 # copy): at the next start every company's ratios and valuation are recalculated once, in the background.
 # 2 = the 3/5/10-year growth (CAGR) and ROE/ROA averages fix of 2026-11-16.
 # 3 = operating income from the stored lines. 4 = share counts filed in millions (McDonald's), a share count of 0.
-METRICS_VERSION = 5
+METRICS_VERSION = 6
 
 
 RECALC = {"done": 0, "total": 0}     # progress of recalc_if_outdated, shown in the top bar while it runs
@@ -291,46 +291,78 @@ def fix_share_units(conn, cik):
 
 
 def fix_derived_counts(conn, cik):
-    """A Q4 share count worked out as 4 x the year's average - Q1 - Q2 - Q3 by older code, from a year in another
-    unit than its quarters (McDonald's 2021: 4 x 751.8 - 2,255,700,000 = -2.26 billion shares), stays in stored
-    data and in a starter pack. Such a Q4 (below zero, or not within half to twice the other quarters) is worked
-    out again from the repaired year, else set to the year's average (or Q1-Q3's when the year is off too); its EPS (net income / count) and the TTM
-    figures over it (shares: the average of 4 quarters, EPS: their sum) follow. Returns rows changed."""
+    """Quarterly share counts in another unit than their year, left in stored data and in a starter pack by older
+    code. A quarter filed in millions (Coca-Cola 2017: 4,334 for 4,334 million) is scaled when the year's count is
+    confirmed by net income / EPS; a Q4 worked out as 4 x the year's average - Q1 - Q2 - Q3 from such a mix
+    (McDonald's 2021: 4 x 751.8 - 2,255,700,000 = -2.26 billion shares) is set to net income / its filed EPS
+    when there is one (a merger quarter can rightly differ from Q1-Q3); without one, when it falls outside half to
+    twice Q1-Q3, it is worked out again from the repaired figures, else the year's average (or Q1-Q3's). The EPS made from
+    a repaired count (net income / count) and the TTM figures over it (shares: the average of 4 quarters, EPS:
+    their sum) follow. Returns rows changed; a second run changes nothing."""
     rows = conn.execute("""SELECT rowid, item, period_type, fiscal_year, fiscal_quarter, end_date, value, method
                            FROM financials WHERE cik=? AND item IN ('shares_diluted','shares_basic','eps_diluted',
                            'eps_basic','net_income_common','net_income') AND period_type IN ('FY','Q','TTM')""",
                         (cik,)).fetchall()
     at = {(item, pt, fy, fq or 0): [rid, v, m, end] for rid, item, pt, fy, fq, end, v, m in rows}
-    changed, upd = set(), []
+
+    def val(*key):
+        return (at.get(key) or [None, None])[1]
+
+    def near(x, ref):
+        return x is not None and 0.5 * ref <= x <= 2 * ref
+
+    changed, upd = set(), []                    # changed: (item, fiscal year, quarter)
     for k in ("shares_diluted", "shares_basic"):
-        for (item, pt, fy, fq), (rid, v, m, _) in list(at.items()):
-            if item != k or pt != "Q" or fq != 4 or m != "fy_avg_minus_q" or v is None:
+        e_item = "eps_" + k[7:]
+        for fy in sorted({key[2] for key in at if key[0] == k and key[1] == "Q"}):
+            year = val(k, "FY", fy, 0)
+            ni = val("net_income_common", "FY", fy, 0) or val("net_income", "FY", fy, 0)
+            eps = val(e_item, "FY", fy, 0)
+            sure = bool(year and year > 0 and ni and eps and ni / eps > 0 and 0.8 <= year / (ni / eps) <= 1.25)
+            q = {i: at.get((k, "Q", fy, i)) for i in (1, 2, 3, 4)}
+            if sure:                            # a quarter in another unit than its confirmed year: scaled
+                for i, r in q.items():
+                    if not r or r[1] is None or r[1] <= 0 or near(r[1], year) or (i == 4 and r[2] == "fy_avg_minus_q"):
+                        continue
+                    f = next((f for f in (1e3, 1e6) if near(r[1] * f, year)), None)
+                    if f:
+                        r[1] *= f
+                        upd.append((r[1], r[0]))
+                        changed.add((k, fy, i))
+            r4 = q[4]
+            q123 = [q[i][1] if q[i] else None for i in (1, 2, 3)]
+            if not r4 or r4[2] != "fy_avg_minus_q" or r4[1] is None or not year or year <= 0 \
+                    or not all(x and x > 0 for x in q123):
                 continue
-            year = (at.get((k, "FY", fy, 0)) or [None, None])[1]
-            q123 = [(at.get((k, "Q", fy, i)) or [None, None])[1] for i in (1, 2, 3)]
-            if not year or year <= 0 or not all(q and q > 0 for q in q123):
+            ref = sum(q123) / 3                 # a year of mergers or a split basis can differ: the quarters lead
+            e4 = at.get((e_item, "Q", fy, 4))   # a Q4 EPS that was filed gives the real count (net income / EPS)
+            ni4 = val("net_income_common", "Q", fy, 4) or val("net_income", "Q", fy, 4)
+            real = ni4 / e4[1] if e4 and e4[2] == "reported" and e4[1] and abs(e4[1]) >= 0.05 and ni4 else None
+            real = real if real and real > 0 else None
+            if (r4[1] > 0 and real and 0.7 <= r4[1] / real <= 1.4) or (not real and near(r4[1], ref)):
                 continue
-            avg = sum(q123) / 3
-            if 0.5 * avg <= v <= 2 * avg:
+            # the filed EPS's count; from the year again; else the year's average; else Q1-Q3's average
+            new = real or next((x for x in (4 * year - sum(q123), year, sum(q123) / 3) if near(x, ref)), None)
+            if new is None:
                 continue
-            # from the year again; else the year's average; else (the year in another unit too) Q1-Q3's average
-            new = next(x for x in (4 * year - sum(q123), year, avg) if 0.5 * avg <= x <= 2 * avg)
-            at[(item, pt, fy, fq)][1] = new
-            upd.append((new, rid))
-            changed.add(fy)
-            e = at.get(("eps_" + k[7:], "Q", fy, 4))
-            ni = (at.get(("net_income_common", "Q", fy, 4)) or at.get(("net_income", "Q", fy, 4)) or [None, None])[1]
-            if e and e[2] == "derived" and ni is not None:
-                e[1] = ni / new
-                upd.append((e[1], e[0]))
+            r4[1] = new
+            upd.append((new, r4[0]))
+            changed.add((k, fy, 4))
     if not changed:
         return 0
+    for k, fy, i in changed:                    # EPS that was net income / the repaired count
+        e = at.get(("eps_" + k[7:], "Q", fy, i))
+        ni = val("net_income_common", "Q", fy, i) or val("net_income", "Q", fy, i)
+        if e and e[2] == "derived" and ni is not None:
+            e[1] = ni / at[(k, "Q", fy, i)][1]
+            upd.append((e[1], e[0]))
+    hit = {(fy, i) for _, fy, i in changed}
     for k, avg in (("shares_diluted", True), ("shares_basic", True), ("eps_diluted", False), ("eps_basic", False)):
         qs = sorted(((v[3], key) for key, v in at.items() if key[0] == k and key[1] == "Q" and v[3]), key=lambda x: x[0])
         order = [key for _, key in qs]
         for i in range(3, len(order)):
             four = order[i - 3:i + 1]
-            if not any(key[2] in changed and key[3] == 4 for key in four):
+            if not any((key[2], key[3]) in hit for key in four):
                 continue
             t = at.get((k, "TTM", order[i][2], order[i][3]))
             vals = [at[key][1] for key in four]
@@ -369,7 +401,7 @@ def recalc_if_outdated(say=print):
                     fill_operating_income(conn, cik)
                 if v < 4:
                     fix_share_units(conn, cik)
-                if v < 5:
+                if v < 6:
                     fix_derived_counts(conn, cik)
                 compute_metrics(conn, cik)
                 compute_valuation(conn, cik, t)

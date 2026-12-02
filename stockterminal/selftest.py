@@ -728,7 +728,33 @@ def share_units():
     assert got[("shares_diluted", "Q", 2021, 4)] == 716e6 and got[("shares_diluted", "TTM", 2022, 1)] == 716e6, got
     assert abs(got[("eps_diluted", "TTM", 2022, 1)] - 4 * 2000 / 716) < 1e-6, got
     assert metrics.fix_derived_counts(c, 1) == 0, "repaired twice"
-    return "share counts filed in millions (raw facts and stored lines), derived Q4 and TTM, Q4 from mixed units"
+    # quarters filed in millions under a year in units (a Q4 made from that mix): the quarters are scaled and
+    # Q4 worked out again, never brought down to the quarters' wrong unit
+    c.execute("DELETE FROM financials")
+    for item, v in (("shares_diluted", 4324e6), ("net_income", 1248e6), ("eps_diluted", 0.29)):
+        c.execute(ins, (item, "FY", 2017, None, "2017-12-31", v, "reported"))
+    for q, end, sh, ni in ((1, "2017-03-31", 4334, 1182e6), (2, "2017-06-30", 4327, 1371e6),
+                           (3, "2017-09-30", 4320, 1447e6), (4, "2017-12-31", 4 * 4324e6 - 12981, -2752e6)):
+        c.execute(ins, ("shares_diluted", "Q", 2017, q, end, sh, "fy_avg_minus_q" if q == 4 else "reported"))
+        c.execute(ins, ("net_income", "Q", 2017, q, end, ni, "reported"))
+        c.execute(ins, ("eps_diluted", "Q", 2017, q, end, ni / sh if q == 4 else round(ni / sh / 1e6, 2),
+                        "derived" if q == 4 else "reported"))
+    c.execute(ins, ("shares_diluted", "TTM", 2017, 4, "2017-12-31", (12981 + 4 * 4324e6 - 12981) / 4, "ttm"))
+    assert metrics.fix_derived_counts(c, 1) > 0
+    got = {(i, p, q): v for i, p, q, v in c.execute(
+        "SELECT item, period_type, fiscal_quarter, value FROM financials WHERE fiscal_year = 2017")}
+    assert got[("shares_diluted", "Q", 1)] == 4334e6 and got[("shares_diluted", "Q", 4)] == 4315e6, got
+    assert abs(got[("eps_diluted", "Q", 4)] + 0.638) < 0.001 and got[("shares_diluted", "TTM", 4)] == 4324e6, got
+    assert metrics.fix_derived_counts(c, 1) == 0, "repaired twice"
+    # a merger quarter: Q4 twice Q1-Q3 and confirmed by its filed EPS stays as it is
+    c.execute("DELETE FROM financials")
+    c.execute(ins, ("shares_diluted", "FY", 2012, None, "2012-12-31", 125e6, "reported"))
+    for q, sh in ((1, 100e6), (2, 100e6), (3, 100e6), (4, 200e6)):
+        c.execute(ins, ("shares_diluted", "Q", 2012, q, f"2012-{3 * q:02d}-28", sh, "fy_avg_minus_q" if q == 4 else "reported"))
+        c.execute(ins, ("net_income", "Q", 2012, q, f"2012-{3 * q:02d}-28", 100e6, "reported"))
+        c.execute(ins, ("eps_diluted", "Q", 2012, q, f"2012-{3 * q:02d}-28", 100e6 / sh, "reported"))
+    assert metrics.fix_derived_counts(c, 1) == 0, "merger quarter changed"
+    return "share counts filed in millions (raw facts and stored lines), derived Q4 and TTM, quarters in other units"
 
 
 _DATA_SWAP = r"""
