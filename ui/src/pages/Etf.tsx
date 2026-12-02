@@ -228,7 +228,8 @@ export function EtfPage() {
             <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <span className="num text-[26px] leading-8 font-bold tracking-tight">{money(info.price)}</span>
               <ChangePill value={info.change}>{abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(info.change)})` : pctSigned(info.change)}</ChangePill>
-              <span className="text-xs text-muted-foreground">USD · {when}</span>
+              {/* on its own line at every width: inline, the longer live text ("Close Dec 1, 4:00 PM ET") wrapped and pushed the page down */}
+              <span className="basis-full text-xs text-muted-foreground">USD · {when}</span>
             </div>
           ) : null}
           {info.price && ext ? (

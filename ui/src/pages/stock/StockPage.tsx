@@ -216,7 +216,8 @@ export function StockPage() {
               <ChangePill value={chg}>
                 {abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(chg)})` : pctSigned(chg)}
               </ChangePill>
-              <span className="text-xs text-muted-foreground">USD · {when}</span>
+              {/* on its own line at every width: inline, the longer live text ("Close Dec 1, 4:00 PM ET") wrapped and pushed the page down */}
+              <span className="basis-full text-xs text-muted-foreground">USD · {when}</span>
             </div>
           ) : null}
           {info.price && ext ? (
