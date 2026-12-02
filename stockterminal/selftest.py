@@ -193,6 +193,11 @@ def server():
         for r in refs:
             get(r)
         get("/api/settings")
+        for bad in ({"Host": "evil.example"}, {"Origin": "https://evil.example"}):    # a web page elsewhere gets nothing
+            if requests.get(base + "/api/settings", headers=bad, timeout=10).status_code != 403:
+                raise RuntimeError(f"the server answered a call from another site ({bad})")
+        if requests.get(base + "/api/settings", headers={"Origin": "http://localhost:5173"}, timeout=10).status_code != 200:
+            raise RuntimeError("the server refused the screen's own development server")
         get("/api/about")                    # Settings > About: version
         get("/api/t212/sync")                # its sync status (also no internet)
         pf = get("/api/portfolio").json()    # Portfolio page from the database (live=0: no internet)

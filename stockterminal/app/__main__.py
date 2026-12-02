@@ -5,6 +5,7 @@
     python -m stockterminal.app --serve --port 8799    # a second copy next to an open app (testing)
     python -m stockterminal.app --after PID            # used by 'Update now': open once process PID has closed
 """
+import os
 import socket
 import sys
 import threading
@@ -21,6 +22,27 @@ def free_port(preferred=8765):
                 return s.getsockname()[1]
             except OSError:
                 continue
+
+
+def _lock_file():
+    from ..config import DATA_DIR
+    return DATA_DIR / "app.lock"
+
+
+def already_open():
+    """True when another app window on the same data folder is open: it is asked to come to the front, so a second
+    start never runs a second server on the same database (two writers, two daily updates)."""
+    import json
+    import urllib.request
+    try:
+        pid, port = _lock_file().read_text().split()[:2]
+        req = urllib.request.Request(f"http://127.0.0.1:{int(port)}/api/app/focus", method="POST", data=b"")
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=2) as r:   # never via a proxy
+            from ..config import DATA_DIR
+            got = json.loads(r.read() or b"{}")
+            return got.get("data") == str(DATA_DIR) and bool(got.get("window"))
+    except Exception:  # noqa: BLE001  no lock file, an old one, or the other copy does not answer: start normally
+        return False
 
 
 def serve(port):
@@ -44,6 +66,9 @@ def main():
         wait_for_exit(sys.argv[sys.argv.index("--after") + 1])
 
     import webview  # pywebview: native window using Edge WebView2
+
+    if already_open():                         # started twice: the open window came to the front, nothing more to do
+        return
 
     if sys.stderr is None:                     # started without a console (pythonw): keep errors in a log file
         from ..config import DATA_DIR
@@ -83,8 +108,29 @@ def main():
             return None
         return got[0] if isinstance(got, (list, tuple)) else got
     srv.pick_path = pick
-    webview.start()
-    server.should_exit = True
+
+    def focus():                               # a second start brings this window to the front instead
+        for step in ("restore", "show"):
+            try:
+                getattr(window, step)()
+            except Exception:  # noqa: BLE001  older pywebview: at least the second copy did not start
+                pass
+    srv.focus_window = focus
+    lock = _lock_file()
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(f"{os.getpid()} {port}")
+    except OSError:
+        lock = None
+    try:
+        webview.start()
+    finally:
+        server.should_exit = True
+        try:
+            if lock and lock.read_text().split()[0] == str(os.getpid()):
+                lock.unlink()
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

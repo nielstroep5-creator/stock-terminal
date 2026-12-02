@@ -108,6 +108,10 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   the same over it. A pop-up only comes when downloaded data is ready and you are on another page.
 - Stock and ETF pages: a long name wraps next to the logo instead of pushing the buttons under it (SPY's buttons sat
   below its name), and on a phone the buttons line up on the left.
+- Safer: the app's local server answers only the app itself, so a web page you visit cannot read or change your
+  portfolio through it.
+- Starting the app a second time brings the open window to the front instead of starting a second copy on the same
+  data.
 
 ## 1.2.0 (2026-12-02)
 

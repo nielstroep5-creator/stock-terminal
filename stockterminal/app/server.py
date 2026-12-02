@@ -25,6 +25,27 @@ from . import estimates
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="Stock Terminal")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+_LOCAL = {"127.0.0.1", "localhost", "::1", "testserver"}       # testserver: FastAPI's test client
+
+
+def _host_of(value):
+    from urllib.parse import urlsplit
+    try:
+        return (urlsplit(value if "//" in value else "//" + value).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+@app.middleware("http")
+async def only_this_app(request, call_next):
+    """The server answers only the app itself: a web page elsewhere that calls http://127.0.0.1:8765 (from your browser,
+    or through a DNS name that points at your computer) gets nothing, so it cannot read your portfolio or change it."""
+    host = request.headers.get("host")
+    origin = request.headers.get("origin")
+    if (host and _host_of(host) not in _LOCAL) or (origin and origin != "null" and _host_of(origin) not in _LOCAL):
+        return Response("Only the Stock Terminal app itself can use this server.", status_code=403)
+    return await call_next(request)
 db.connect().close()  # apply schema migrations / name cleanup once at startup
 try:
     alerts.migrate_settings()  # per-stock alert settings of before 2026-11-18 -> one key per stock (alerts.py)
@@ -1551,6 +1572,18 @@ def app_restart():
     appupdate.restart_later()
     threading.Timer(0.5, close_window).start()
     return dict(restarted=True)
+
+
+focus_window = None   # set by app/__main__.py: brings the app window to the front
+
+
+@app.post("/api/app/focus")
+def app_focus():
+    """A second start of the app asks the open one to come to the front (app/__main__.py already_open); data says which
+    data folder this copy uses, so a test copy next to the installed app still starts."""
+    if focus_window is not None:
+        threading.Thread(target=focus_window, daemon=True).start()
+    return dict(data=str(DATA_DIR), window=focus_window is not None)
 
 
 pick_path = None      # set by app/__main__.py: opens the window's own folder / file chooser
