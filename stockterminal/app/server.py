@@ -67,6 +67,11 @@ def _ensure_ticker_list():
 
 @app.on_event("startup")
 def _start_catch_up():
+    if os.environ.get("STOCKTERMINAL_SELFTEST"):
+        # the self-test starts this server on the real data folder only to check that pages answer. It must not
+        # start the daily update or the ratio recalculation there: the recalculation made /api/screener too slow,
+        # the self-test failed, the app update rolled back, and the next update tried again, without end
+        return
     threading.Thread(target=_ensure_ticker_list, daemon=True).start()
     threading.Thread(target=_catch_up, daemon=True).start()
     threading.Thread(target=_ratios_upgrade, daemon=True).start()

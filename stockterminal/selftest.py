@@ -16,6 +16,7 @@ import importlib
 import json
 import pkgutil
 import py_compile
+import os
 import re
 import shutil
 import socket
@@ -155,6 +156,7 @@ def server():
     import requests
     import uvicorn
 
+    os.environ["STOCKTERMINAL_SELFTEST"] = "1"     # no daily update or ratio recalculation from this test server
     from .app.server import app
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

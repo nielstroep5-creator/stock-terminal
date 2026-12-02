@@ -5,6 +5,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
 ## 1.2.0 (coming)
 
+- Updating a git copy no longer fails over and over when its ratios still need recalculating: the update's
+  self-test no longer starts that recalculation (or the daily update) on your data.
 - First start: one pop-up at a time (the data download comes before the update question), the Home page offers
   the S&P 500 download right there, the starter pack shows the date of its numbers, and the folder example fits
   your computer (Windows or Mac).
