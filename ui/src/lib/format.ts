@@ -23,13 +23,14 @@ export function fmt(v: number | null | undefined, f: Fmt | string = 'num', opts:
   const a = Math.abs(v)
   switch (f) {
     case 'pct':
-      return (v * 100).toFixed(1) + '%'
     case 'pct2':
-      return (v * 100).toFixed(2) + '%'
+      // 1,016% rather than 1016.0%: past 1,000% decimals add nothing
+      if (a >= 10) return Math.round(v * 100).toLocaleString('en-US') + '%'
+      return (v * 100).toFixed(f === 'pct2' ? 2 : 1) + '%'
     case 'x':
       return v.toFixed(a >= 100 ? 0 : 1) + (opts.noX ? '' : 'x')
     case 'usdps':
-      return v.toFixed(2)
+      return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     case 'shares':
     case 'usd':
       if (opts.unit === 'M') return (v / 1e6).toLocaleString('en-US', { maximumFractionDigits: a < 1e8 ? 1 : 0 })
@@ -43,10 +44,11 @@ export function fmt(v: number | null | undefined, f: Fmt | string = 'num', opts:
 /** +1.17% / −0.40% */
 export function pctSigned(v: number | null | undefined, digits = 2): string {
   if (!isNum(v)) return DASH
-  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(digits)}%`
+  const a = Math.abs(v * 100)
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${a >= 1000 ? Math.round(a).toLocaleString('en-US') : a.toFixed(digits)}%`
 }
 
-export const money = (v: number | null | undefined) => (isNum(v) ? '$' + v.toFixed(2) : DASH)
+export const money = (v: number | null | undefined) => (isNum(v) ? '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : DASH)
 
 /** Text colour for a number where up is good and down is bad. */
 export const tone = (v: number | null | undefined) => (!isNum(v) || v === 0 ? '' : v > 0 ? 'text-up' : 'text-down')

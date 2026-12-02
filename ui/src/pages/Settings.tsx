@@ -1,4 +1,4 @@
-import { Bell, ChartLine, Database, Info, Monitor, Moon, PanelTop, RectangleHorizontal, Search, Sun, Table2 } from 'lucide-react'
+import { Bell, ChartLine, Database, Info, Monitor, Moon, Search, Sun, Table2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -77,7 +77,7 @@ function OptionCards<T extends string>({ value, onChange, options, label }: { va
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'flex min-w-[92px] flex-col items-center gap-1.5 rounded-lg border bg-card px-3.5 py-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60',
+            'flex min-w-[92px] flex-col items-center gap-1.5 rounded-lg border bg-card px-3.5 py-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
             value === o.value && 'border-primary bg-accent font-semibold text-accent-foreground hover:text-accent-foreground',
           )}
         >
@@ -171,6 +171,11 @@ function T212Field() {
         <Input value={secret} onChange={(e) => setSecret(e.target.value)} type="password" placeholder="API secret" spellCheck={false} autoComplete="new-password" aria-label="Trading 212 API secret" />
         <Button type="submit" variant="default" disabled={busy || !key || !secret} className="self-start">{busy ? 'Checking…' : 'Connect'}</Button>
         {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
+        <p className="text-xs text-muted-foreground">
+          Make a key in the Trading 212 app or website under Settings, API (Beta): give it only read permissions. While it is
+          connected the Portfolio shows your Trading 212 account instead of the trades you typed in or imported under My trades
+          (those stay saved on this computer).
+        </p>
       </form>
     )
   const sy = sync.data
@@ -252,13 +257,13 @@ function Control({ id }: { id: string }) {
       )
     case 'page_width':
       return (
-        <OptionCards
+        <Segmented
           label="Page width"
           value={settings.page_width}
           onChange={set('page_width')}
           options={[
-            { value: 'full', label: 'Full', icon: RectangleHorizontal },
-            { value: 'centered', label: 'Centered', icon: PanelTop },
+            { value: 'full', label: 'Full' },
+            { value: 'centered', label: 'Centered' },
           ]}
         />
       )

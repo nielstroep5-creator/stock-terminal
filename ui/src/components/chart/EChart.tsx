@@ -1,12 +1,12 @@
 import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts'
-import { DataZoomSliderComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, TitleComponent, TooltipComponent } from 'echarts/components'
+import { AriaComponent, DataZoomSliderComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, TitleComponent, TooltipComponent } from 'echarts/components'
 import * as echarts from 'echarts/core'
 import type { EChartsCoreOption } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 
-echarts.use([LineChart, BarChart, CustomChart, ScatterChart, GridComponent, TooltipComponent, MarkPointComponent, MarkLineComponent, MarkAreaComponent, DataZoomSliderComponent, LegendComponent, TitleComponent, CanvasRenderer])
+echarts.use([AriaComponent, LineChart, BarChart, CustomChart, ScatterChart, GridComponent, TooltipComponent, MarkPointComponent, MarkLineComponent, MarkAreaComponent, DataZoomSliderComponent, LegendComponent, TitleComponent, CanvasRenderer])
 
 export { echarts }
 export type ChartOption = EChartsCoreOption
@@ -54,6 +54,8 @@ export function baseOption(c: ChartColors) {
   return {
     color: c.series,
     animation: false,
+    // a short spoken summary of the chart for screen readers (series names, first values); no patterns on the bars
+    aria: { enabled: true, decal: { show: false } },
     textStyle: { fontFamily: "'Inter Variable', system-ui, sans-serif", color: c.muted },
     grid: { left: 8, right: 12, top: 16, bottom: 4, containLabel: true },
     tooltip: {

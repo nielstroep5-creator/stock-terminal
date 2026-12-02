@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, ChartLine, Loader2, Plus, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { TrackRecent } from '@/lib/recent'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { Card } from '@/components/app/Page'
+import { Card, Title } from '@/components/app/Page'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
 import { StockNote, StockNoteLine } from '@/components/app/StockNote'
@@ -25,7 +26,8 @@ import { Segments } from '@/pages/stock/Segments'
 import { Valuation } from '@/pages/stock/Valuation'
 import type { CompanyInfo } from '@/pages/stock/types'
 import { Logo } from '@/components/app/Logo'
-import { ExtendedPrice, etDay, etTime } from '@/components/app/ExtendedPrice'
+import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
+import { StockSkeleton } from '@/components/app/Skeleton'
 
 /** Price-only SEC companies sent to the load page this session (see needs_sec). */
 const secTried = new Set<string>()
@@ -46,7 +48,7 @@ type TabKey = (typeof TABS)[number][0]
 // opening a company checks once per 5 minutes whether its stored data is stale (prices, analyst data, a new filing)
 const autoChecked: Record<string, number> = {}
 
-type UpdateResult = { steps?: Record<string, { ok: boolean; changed?: boolean }>; sec?: { running?: boolean } }
+type UpdateResult = { steps?: Record<string, { ok: boolean; changed?: boolean }>; sec?: { running?: boolean }; offline?: boolean }
 
 function hasTab(info: CompanyInfo, k: TabKey) {
   if (k === 'overview') return true
@@ -105,7 +107,15 @@ export function StockPage() {
         const failed = Object.entries(steps)
           .filter(([, v]) => !v.ok)
           .map(([k]) => k)
-        setNote(failed.length ? { text: `Could not update ${failed.join(' and ')} (Yahoo did not answer). Showing the stored data.` } : null)
+        setNote(
+          r.offline
+            ? force
+              ? { text: 'No internet connection: showing the stored data.' }
+              : null // the top bar already says "Offline"; no extra warning on every page
+            : failed.length
+              ? { text: `Could not update ${failed.join(' and ')} (Yahoo did not answer). Showing the stored data.` }
+              : null,
+        )
         const changed = force || Object.values(steps).some((v) => v.changed)
         await qc.invalidateQueries({ queryKey: changed ? ['company', ticker] : ['company', ticker, 'live'] })
         if (r.sec?.running) watchSec(ticker)
@@ -157,7 +167,7 @@ export function StockPage() {
         </Card>
       </main>
     )
-  if (!info) return <main className="p-6 text-muted-foreground">Loading {t}…</main>
+  if (!info) return <StockSkeleton label={`Loading ${t}…`} />
   if (info.is_etf) return <Navigate to={`/etf/${t}`} replace />
   if (info.needs_sec && !info.has_financials && !secTried.has(t)) {
     secTried.add(t)               // once per session: if the SEC still can't be reached, show what is stored
@@ -184,7 +194,7 @@ export function StockPage() {
 
   return (
     <main className={cn('flex flex-col gap-5 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
-      <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
+      <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Logo
           t={t}
           size={44}
@@ -192,6 +202,8 @@ export function StockPage() {
         />
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <Title text={`${t} · ${name}`} />
+            <TrackRecent t={t} kind="stock" name={name} />
             <h1 className="text-[22px] leading-7 font-bold tracking-tight">{name}</h1>
             <span className="text-muted-foreground">{[t, c.exchange, c.sector].filter(Boolean).join(' · ')}</span>
             {a?.earnings_upcoming && a.earnings_date && (
@@ -205,17 +217,22 @@ export function StockPage() {
             <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <span className="num text-[26px] leading-8 font-bold tracking-tight">{money(info.price)}</span>
               <ChangePill value={chg}>
-                {abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(chg).replace(/^[+−]/, '')})` : pctSigned(chg)}
+                {abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(chg)})` : pctSigned(chg)}
               </ChangePill>
-              <span className="text-xs text-muted-foreground">USD · {when}</span>
+              {/* on its own line at every width: inline, the longer live text ("Close Dec 1, 4:00 PM ET") wrapped and pushed the page down */}
+              <span className="basis-full text-xs text-muted-foreground">USD · {when}</span>
             </div>
           ) : null}
-          {info.price && ext ? <ExtendedPrice ext={ext} /> : null}
+          {info.price && ext ? (
+            <ExtendedPrice ext={ext} />
+          ) : info.price && settings.show_extended && !live.data && outsideRegularHours() ? (
+            <div aria-hidden className="mt-1 h-5" /> // room for the before / after hours line, so the page doesn't jump when it comes
+          ) : null}
         </div>
-        <div className="grow" />
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex items-center gap-2">
-            {mins !== null && <span className="text-xs text-muted-foreground">{mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>}
+        <div className="flex flex-col items-end gap-1.5 max-sm:col-span-2 max-sm:items-start">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* always there (invisible until the live price came), so the buttons don't move */}
+            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-sm:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             <Hint label="Refresh: live price, prices, valuation and analyst data">
               <Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}>
                 <RefreshCw className={cn(busy && 'animate-spin')} />

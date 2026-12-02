@@ -10,10 +10,153 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   EPS history from Yahoo in one request per company; revenue surprises build up from the estimates the app
   saves every day. Companies that report in another currency are shown in US dollars.
 
+## 1.3.0 (2026-12-02)
+
+### Highlights
+- Recently viewed: the stocks and ETFs you opened last are on Home (with today's change) and at the top of the
+  search when you have not typed yet.
+- Search finds numbers too: "dividend yield" or "roic" opens the Screener sorted by it, with the column added.
+- My trades: a trade can be changed (the pencil next to it) and given a note, instead of deleted and typed again.
+- With Trading 212: a Trades tab lists every synced trade (per year, with a search, the totals bought and sold, fees
+  and realised gains).
+- A holding without prices, or with the wrong listing, can get its Yahoo symbol by hand on its page ("Choose one",
+  e.g. VUSA.L); "Automatic again" undoes it.
+- Phone alerts say more: today's move with a price limit, and for a holding how many shares you hold and what they
+  are worth. Tapping the message opens the stock on Yahoo Finance.
+- Copy buttons on the Screener and on Financials copy the table as you see it, to paste into Excel or Sheets.
+- Share counts filed in thousands or millions by mistake are repaired, also in a starter pack: McDonald's showed a
+  market value of $191,952 and a P/E of 0.0x, ConocoPhillips, Garmin, W. R. Berkley, Everest and 6 more had years
+  with per-share numbers 1,000x off, and about 100 companies had older quarters with a share count in another unit
+  or below zero (McDonald's Q4 2021: -2.26 billion shares, Coca-Cola 2017: 4,334 shares), which broke those
+  quarters' EPS and TTM figures. The first start after the update recalculates all ratios once (a few minutes).
+- Mac app: the daily update at 07:00 and the 5-minute earnings watch are now scheduled (they only ran on Windows,
+  while Settings said they ran). A Mac that was asleep at 07:00 runs the update when it wakes.
+- Safer: the app's local server answers only the app itself, so a web page you visit cannot read or change your
+  portfolio through it.
+
+### Improved
+- Similar companies on the Overview use live prices, like the price at the top (market cap and P/E agreed
+  with the header only after the daily update).
+- One way of writing percentages: growth and payout with one decimal on the Dividends tab too (it used two),
+  yields with two decimals on the Valuation tab too (it showed 0.3%), and very large changes as "+1,016%"
+  instead of "+1016.0%".
+- The window title names the page ("AAPL · Apple Inc. · Stock Terminal"), so the taskbar and the browser's
+  history tell pages apart.
+- Stock and ETF pages no longer jump down when the live price and the before / after hours line arrive.
+- Search: a word such as "dividend", "dark" or "pe ratio" shows the matching pages and settings first, above
+  companies that are not in the app; every page can be found by more words ("holdings", "box 3", "funds").
+- Keyboard: the alert bell and the Alerts menu can be used with the keyboard; the row or card that has focus is
+  clearly outlined; "Skip to content" as the first Tab; after opening a page with the keyboard the next Tab starts
+  on that page; explanations behind dotted labels open on focus; wide tables scroll with the arrow keys; a focused
+  element is no longer hidden under the top bar.
+- Mac: shortcuts read ⌘K and ⌥←, and Option+arrow inside a text box moves the cursor again instead of leaving
+  the page (the same for Alt+arrow on Windows).
+- The Screener's Columns and Add filter menus fit on a laptop screen (they ran off the bottom).
+- Clearer colours in light mode (orange warnings, focus rings, faint icons, links in text), screen-reader names for
+  buttons, charts and table headers, and less motion for people who turned on "reduce motion" on their computer.
+- A table is one Tab stop (it was one per row, 100 in the Screener): Tab moves past it, the arrow keys move
+  inside. Watchlist rows move up and down with Alt+arrow, like dragging.
+- Data health lists more numbers that cannot be right: a P/E below 1, a market value below 1% of revenue or of
+  zero, and an insurer earning more than its revenue (MetLife, Hartford: revenue without the premiums).
+- DEGIRO's export imports with its fees ("Transactiekosten en/of") and currencies (in unnamed columns); a fee in
+  another currency than the share is left out, as before.
+- Tax: holdings that are not counted (no prices or exchange rate from Yahoo) are listed above the year instead of
+  silently making the box 3 values too low.
+- The morning summary is not sent twice when you sent one by hand ("Send one now"), and never at night when quiet
+  hours are off.
+- Errors in plain words ("no internet connection, or the site did not answer") instead of a library's text in the
+  Allocation footer and the alerts feed. With your own trades the "Trading 212 says 0" warning is gone.
+- Keys: 1 to 9 open a page's tabs (Overview, Financials, ...), J and K move through table rows (see the ? list).
+- Financials: the row of years stays in view while you scroll down a long table.
+- The top bar fits a phone-sized window (search shrinks to its icon), and a stock's buttons wrap instead of running
+  off the side.
+- Settings: Page width is a row of buttons like the other choices.
+- Prices over 1,000 have a thousands separator ($1,234.56), like the other numbers.
+- The ETF list can be sorted by any column and shows 1, 3 and 5-year returns; its yield is the same as on the ETF's
+  own page (it used another definition).
+- The Earnings page works offline: dates and past results come from what the app stored, instead of an empty page.
+- The Overview's net cash explains that the Screener and Compare call it "Net cash (debt)".
+- While a page loads it shows grey blocks in its own shape instead of the word "Loading", so nothing jumps when the
+  numbers arrive.
+- When adding a stock or ETF fails, the message says why (the SEC refused, asked too often, no internet, or no such
+  ticker) and a Back button returns to where you were.
+- An ETF's Overview takes its top 10, number of holdings and sectors from the same holdings report as the Holdings tab,
+  and says so (SPY showed Apple at 7.7% on one and 7.90% on the other, 504 and 503 holdings, and "Financials" next to
+  "Financial Services"). Money market funds are no longer counted as a holding.
+- The "past year" change on a stock's chart ends at the live price, like the header and the Screener's 1-year return
+  (they could differ by several percent during the day).
+- Screen readers: the add boxes on the Watchlist and Compare announce their suggestions, and Financials, the Screener
+  and the Portfolio tabs have headings to jump to.
+- The Screener no longer shows numbers that cannot be right at the top of a sort: a market value of zero or below 1% of
+  revenue (a share count in the wrong unit) hides that company's market value and ratios, and a P/E below 1 hides the
+  P/E, with a warning sign next to the name. Data health still lists them.
+- First start: the company data is offered in one place, the Get started card on Home, instead of a pop-up that said
+  the same over it. A pop-up only comes when downloaded data is ready and you are on another page.
+- Stock and ETF pages: a long name wraps next to the logo instead of pushing the buttons under it (SPY's buttons sat
+  below its name), and on a phone the buttons line up on the left.
+- Starting the app a second time brings the open window to the front instead of starting a second copy on the same
+  data.
+- The update pop-up lists the new version's highlights as plain text with a link to all notes (it showed raw markdown,
+  cut off halfway), and the release page has each note on one line.
+- When the app window cannot start, a message says why and where the details are, instead of nothing happening.
+- Code copies: "Start Stock Terminal" makes its Python environment the first time, or says that Python 3.12 is missing
+  (the window closed without a word); the Windows and Mac start files follow the branch the copy is on.
+- Every release lists SHA-256 checksums of its downloads, and the installed app is built from fixed package versions,
+  so two builds of one version are the same program.
+- README and download page: what the Mac app needs (Apple chip) and the "Open Anyway" step of macOS 15, how updates
+  work on each system, where your data lives, how to uninstall, and a few questions; SECURITY.md lists every site the
+  app talks to and what each receives.
+- Portfolio: the € / $ switch is called "Show in" and explains that it converts at today's rate (returns and the
+  currency effect stay those of your account's currency). The holdings list says when hidden holdings are left out
+  (its weights then add up to less than 100%).
+- The Costs tab names holdings Yahoo has no fund data for, instead of saying "You hold no ETFs".
+- My trades: a price far from that day's close (a typo, another currency, a date before a split) gets a warning.
+- Connecting Trading 212 explains how to make a read-only key, and that your own trades stay saved meanwhile.
+- Free cash flow explains how it is counted (equipment sold is not counted back, so it can be lower than the company's
+  own figure). Every dotted label and tile with an explanation opens it from the keyboard too, and long explanations
+  wrap at a readable width.
+- The box 3 overview (PDF and CSV) writes every number the Dutch way, also the ones inside its labels ("€57.684,00").
+- The Earnings page asks Yahoo again only when its stored dates are more than 20 hours old (it asked twice on every
+  open).
+
+### Fixed
+- Looking up a ticker that does not exist no longer makes the top bar say "Offline" and stop live prices for a while.
+- Offline, a stock page opens straight away instead of waiting 6 to 11 seconds for Yahoo and the SEC to time out.
+- When Yahoo answers only part of the analyst data, the last full set is kept, so forward P/E, PEG, the price
+  target and the Analysts card no longer go empty for a day.
+- The Screener and the top bar say which day the prices are from correctly: "Prices of the Nov 13 close" no longer
+  shows next to today's prices, and "Live, history to <day>" replaces "Old prices" when prices are live but the
+  daily update has not run.
+- Tables that open scrolled to the newest year (Financials, Segments, Compare's "Numbers in this chart") no
+  longer show a column half hidden under the names ("85.1B" for 385.1B).
+- A day without internet no longer leaves companies without a logo for 30 days: logos that could not be
+  downloaded because there was no connection are tried again later.
+- ETF pages: the price chart was missing in windows narrower than about 1,020 px, and it now uses the same
+  scale as a stock's chart (it started at 0, which flattened the line).
+- The price change shows its sign in both places: "−9.52 (−2.72%)".
+- A company with a share count of 0 in its filings shows no market value instead of $0 (Honeywell Aerospace).
+- Dividend streaks: a switch from yearly to quarterly payments no longer counts as a special dividend and a cut
+  (McDonald's 18 years of growth is now 50), a payment Yahoo halved around a split no longer breaks the streak
+  (Procter & Gamble), and a streak that reaches back to the start of the payment history shows as "63+".
+- My trades: a sale of more shares than you held that day is refused (it booked the whole sale as profit), and the
+  warnings under the trades are those of the trade you just added (they were one step behind).
+- Quarterly payers no longer show "5 times a year" in the dividend calendar, also with dates stored before the update.
+- Dividends in the Portfolio calendar say "Raised", "Same" or "Cut" compared with the one before, instead of "Neutral
+  result". With your own trades a holding's dividend list says "Ex-date" (it said "Paid", while they are booked on the
+  ex-date).
+- Sells on a holding's page show the shares and amount without a minus sign, like My trades and the Trades tab
+  (Trading 212's sells had one, your own trades' did not).
+- Home no longer says "All 0 companies" before there is company data, and the starter pack offer is two plain sentences.
+- A buy-below price alert says how far the price has to fall (14.8%) instead of "4217.8%".
+- A price alert of 0 or below says it is not saved instead of quietly being ignored.
+- A typo such as "appel" no longer offers to load a company called APPEL: it shows Apple.
+- Small screens and windows: the year on the Overview's Free cash flow tile is no longer cut off, the Alerts rules show
+  their full text, the quiet hours stay on one line, and Compare's chart buttons wrap as one group.
+
 ## 1.2.0 (2026-12-02)
 
-- The shared company list is gone: companies you add are no longer uploaded to GitHub, and the daily update no
-  longer loads companies someone else added. Each copy keeps its own companies.
+- Each copy keeps its own list of companies: the list that copies shared through this repository is gone, so the
+  daily update only loads the companies you added yourself.
 - A second copy on the same PC (such as a test copy next to the installed app) now notices results too while it is
   open: the 5-minute earnings watch only ran for one copy, so the other never showed the "reported" bar.
 - ETFs from other fund companies than SPDR (QQQ, SMH, ...) get their full holdings list and Holdings tab again:

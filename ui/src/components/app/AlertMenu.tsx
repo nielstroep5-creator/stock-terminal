@@ -2,7 +2,7 @@ import { Bell, CheckCheck, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { focusPanel, Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Hint } from '@/components/ui/tooltip'
 import { alertLink, kindIcon, useLatestAlerts, useMarkRead, when } from '@/lib/alerts'
 import type { AlertItem } from '@/lib/alerts'
@@ -76,7 +76,7 @@ export function AlertMenu() {
           </Hint>
         </span>
       </PopoverAnchor>
-      <PopoverContent className="w-[380px] p-0" onOpenAutoFocus={(e) => e.preventDefault()}>
+      <PopoverContent className="w-[380px] p-0 outline-none" onOpenAutoFocus={focusPanel}>
         <div className="flex items-center gap-2 border-b px-4 py-2.5">
           <span className="text-[13.5px] font-semibold">Alerts</span>
           {unread > 0 && <span className="text-xs text-muted-foreground">{unread} unread</span>}

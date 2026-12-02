@@ -1,1 +1,8 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/nielstroep5-creator/stock-terminal/security/advisories/new
+    about: Please report security problems privately, not as a public issue.
+  - name: Download page and install help
+    url: https://nielstroep5-creator.github.io/stock-terminal/
+    about: How to install on Windows and Mac, and the newest version.

@@ -10,12 +10,13 @@ export function IconToggle({ on, onChange, label, children, className, text }: {
     <Hint label={label}>
       <button
         type="button"
-        aria-label={label}
+        // with a visible word, that word is the name (voice control: "click Labels"); the tooltip still explains
+        aria-label={text ? undefined : label}
         aria-pressed={on}
         onClick={() => onChange(!on)}
         className={cn(
           text ? 'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium' : 'inline-flex size-8 shrink-0 items-center justify-center rounded-md border',
-          'text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 [&_svg]:size-4',
+          'text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4',
           on ? 'border-primary/40 bg-accent text-accent-foreground hover:text-accent-foreground' : 'bg-card hover:bg-secondary',
           className,
         )}

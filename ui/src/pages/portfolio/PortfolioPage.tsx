@@ -12,9 +12,11 @@ import { CurrencySwitch, pctTxt, qty, sharePrice, t212Symbol, useMoney, usePortf
 import type { Portfolio, Position } from './common'
 import { HoldingPage } from './Holding'
 import { OwnTrades } from './OwnTrades'
+import { TradesTab } from './Trades'
 import { Performance } from './Performance'
 import { AllocationTab, AnalysisTab, CalendarTab, CostsTab, XrayTab } from './Tabs'
 import { Logo } from '@/components/app/Logo'
+import { TableSkeleton } from '@/components/app/Skeleton'
 
 // The tabs are addresses (/portfolio/xray); the last one is remembered with the old screen's key (state.pfTab).
 const TABS = [
@@ -25,6 +27,7 @@ const TABS = [
   { id: 'analysis', old: 'analysis', label: 'Analysis' },
   { id: 'costs', old: 'costs', label: 'Costs' },
   { id: 'trades', old: 'trades', label: 'My trades' }, // only without Trading 212: your own trades (own.py)
+  { id: 'history', old: 'history', label: 'Trades' }, // only with Trading 212: every synced trade
 ]
 
 /** /portfolio, /portfolio/<tab> or /portfolio/<Trading 212 code> (one holding, as in the old screen). */
@@ -45,14 +48,14 @@ function PortfolioPage({ tab }: { tab: string }) {
   const old = TABS.find((t) => t.id === tab)!.old
   if (pref<string>('state', 'pfTab', '') !== old) queueMicrotask(() => setPref('state', 'pfTab', old))
 
-  if (loading || !d) return <Page title="Portfolio"><Card><Empty>Loading…</Empty></Card></Page>
+  if (loading || !d) return <TableSkeleton title="Portfolio" label="Loading your portfolio…" />
   if (!d.connected && !d.positions) {
     // nothing yet: the "My trades" tab is where you start without Trading 212
     if (tab === 'trades') return <Page title="Portfolio"><OwnTrades /></Page>
     return <NotConnected />
   }
   const own = d.source === 'own'
-  const tabs = TABS.filter((t) => t.id !== 'trades' || own || !d.connected)
+  const tabs = TABS.filter((t) => (t.id !== 'trades' || own || !d.connected) && (t.id !== 'history' || (!own && d.connected)))
   const refreshLabel = own ? 'Update prices from Yahoo' : 'Refresh from Trading 212'
   const actions = (
     <>
@@ -68,12 +71,14 @@ function PortfolioPage({ tab }: { tab: string }) {
       <Totals d={d} />
       <PerformanceWith d={d} />
       <TabLinks label="Portfolio views" tabs={tabs.map((t) => ({ to: `/portfolio/${t.id}`, label: t.label }))} />
+      <h2 className="sr-only">{tabs.find((x) => x.id === tab)?.label}</h2>
       {tab === 'holdings' && <Holdings d={d} />}
       {tab === 'allocation' && <AllocationTab />}
       {tab === 'xray' && <XrayTab />}
       {tab === 'calendar' && <CalendarTab />}
       {tab === 'analysis' && <AnalysisTab />}
       {tab === 'costs' && <CostsTab />}
+      {tab === 'history' && <TradesTab />}
       {tab === 'trades' && (own || !d.connected ? <OwnTrades /> : <Card><Empty>Trading 212 is connected, so the portfolio shows your Trading 212 account.</Empty></Card>)}
     </Page>
   )
@@ -209,6 +214,7 @@ function Holdings({ d }: { d: Portfolio }) {
       <p className="text-xs text-muted-foreground">
         {cur !== d.account_currency && d.fx?.rate ? `Amounts converted from ${d.account_currency} at today's rate (${d.fx.pair} ${d.fx.rate.toFixed(4)}, ${d.fx.source}). ` : ''}
         Prices per share in the currency the share trades in. Click a holding for its own page: your trades, its chart and company details.
+        {d.hidden_count ? ` ${d.hidden_count === 1 ? '1 hidden holding is' : `${d.hidden_count} hidden holdings are`} left out of this list, so the weights add up to less than 100% (show it again under Settings, Hidden holdings).` : ''}
       </p>
     </div>
   )

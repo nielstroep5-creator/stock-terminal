@@ -19,7 +19,7 @@ against Trading 212's positions; a holding that does not add up is named in the 
 import threading
 import time
 
-from . import db, portfolio, trading212
+from . import config, db, portfolio, trading212
 
 BENCHMARKS = [("sp500", "S&P 500", "SPY", "USD"), ("ftse", "FTSE All-World", "VWCE.DE", "EUR")]
 REFRESH_HOURS = 3          # Yahoo history is fetched again at most this often per symbol
@@ -64,7 +64,7 @@ def refresh_prices(conn, symbols, start, errors, download=_download):
             conn.commit()
             fetched[s] = now
         except Exception as e:  # noqa: BLE001  shown as a warning; the chart uses what it has
-            errors.append(f"{s}: {e}")
+            errors.append(f"{s}: {config.plain_error(e)}")
     trading212._set_meta(conn, prices_fetched=fetched)
 
 
@@ -79,10 +79,14 @@ def _symbols(conn, instruments, errors, download=_download):
     Yahoo and a close within 6% of the trade price on the trade day."""
     from .quote import yahoo_symbol
     known = dict(conn.execute("SELECT t212_ticker, yahoo FROM pf_symbols WHERE yahoo IS NOT NULL"))
+    manual = {t for t, in conn.execute("SELECT t212_ticker FROM pf_symbols WHERE checked=? AND yahoo IS NOT NULL",
+                                       (portfolio.MANUAL,))}
     out = {}
     for t, inst in instruments.items():
         us = portfolio.app_ticker(t, inst["isin"])
-        if us:
+        if t in manual:
+            out[t] = known[t]
+        elif us:
             out[t] = yahoo_symbol(us)
         elif t in known:
             out[t] = known[t]
@@ -248,8 +252,10 @@ def _build(conn, refresh, download, pd, snapshots=()):
         holdings_on[snap] = sorted(rows_on, key=lambda x: -(x["value"] or 0))
 
     # check the final quantities against Trading 212's open positions
+    # (only for Trading 212: with your own trades the positions come from these same trades)
     pos = dict(conn.execute("SELECT t212_ticker, quantity FROM pf_positions"))
-    for t, inst in instruments.items():
+    own_trades = trading212.meta(conn).get("source") == "own"
+    for t, inst in () if own_trades else instruments.items():
         s = symbols.get(t)
         if s in held:
             have, want = qty[s].iloc[-1], pos.get(t, 0) or 0

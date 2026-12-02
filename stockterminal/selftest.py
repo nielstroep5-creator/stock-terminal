@@ -54,6 +54,11 @@ def version_notes():
         raise RuntimeError(f"CHANGELOG.md has no '## {m.group(1)}' section")
     if not (ROOT / "LICENSE").exists():
         raise RuntimeError("LICENSE file missing")
+    from . import release_notes                       # the GitHub release and the update pop-up read the same notes
+    body = release_notes.release_body(v)
+    top, total = release_notes.highlights(body)
+    if not top or total < len(top) or any(line.startswith("  ") for line in body.splitlines()):
+        raise RuntimeError("the release notes of this version cannot be read back (release_notes.py)")
     return v
 
 
@@ -193,6 +198,11 @@ def server():
         for r in refs:
             get(r)
         get("/api/settings")
+        for bad in ({"Host": "evil.example"}, {"Origin": "https://evil.example"}):    # a web page elsewhere gets nothing
+            if requests.get(base + "/api/settings", headers=bad, timeout=10).status_code != 403:
+                raise RuntimeError(f"the server answered a call from another site ({bad})")
+        if requests.get(base + "/api/settings", headers={"Origin": "http://localhost:5173"}, timeout=10).status_code != 200:
+            raise RuntimeError("the server refused the screen's own development server")
         get("/api/about")                    # Settings > About: version
         get("/api/t212/sync")                # its sync status (also no internet)
         pf = get("/api/portfolio").json()    # Portfolio page from the database (live=0: no internet)
@@ -246,6 +256,9 @@ def exports():
     doc.table([("A", 100, "l"), ("B", 50, "r")], [["x", "1"]] * 80, bold_rows={0})
     raw = doc.output()
     assert raw.startswith(b"%PDF-") and raw.rstrip().endswith(b"%%EOF") and raw.count(b"/Type /Page ") >= 2, "PDF writer output is broken"
+    # the page's own words in the box 3 overview are written the Dutch way, like its amounts
+    got = tax._nl_text("Tax-free (2 × €57,684.00), 6.04% on average, 1 Jan 2026, version 1.3.0")
+    assert got == "Tax-free (2 × €57.684,00), 6,04% on average, 1 Jan 2026, version 1.3.0", got
     d = tax.build()
     if d.get("empty"):
         return "PDF writer ok, no Trading 212 data: box 3 export skipped"
@@ -293,10 +306,11 @@ def alert_checks():
     new = []
     add = al._adder(conn, per, now, new)
     t = dict(t212_ticker="NVDA_US_EQ", sid="NVDA", ticker="NVDA", name="NVIDIA", yahoo="NVDA", currency="USD", price=120, etf=False,
-             origin="portfolio", live=dict(price=95, change=-0.07, day="2026-11-18", state="REGULAR", at="15:39"))
+             origin="portfolio", held=12, live=dict(price=95, change=-0.07, day="2026-11-18", state="REGULAR", at="15:39"))
     al._limits(conn, t, rules, per, now, add)
     al._limits(conn, t, rules, per, now + dt.timedelta(minutes=5), add)
-    assert [n["kind"] for n in new] == ["limit"] and "$95.00 at 15:39" in new[0]["body"], new
+    assert [n["kind"] for n in new] == ["limit"] and "$95.00 at 15:39, −7.0% today" in new[0]["body"] \
+        and "You hold 12 shares ($1,140.00)." in new[0]["body"], new
     t["live"]["price"] = 101                          # back, but not 2% past the limit: still not armed
     al._limits(conn, t, rules, per, now + dt.timedelta(minutes=10), add)
     t["live"]["price"] = 103                          # armed again
@@ -324,14 +338,16 @@ def alert_checks():
         and not al._quiet(r, dt.datetime(2026, 1, 1, 7, 0)), "quiet hours across midnight"
     sent = []
     real_push = al.push
-    al.push = lambda rules, title, body, **k: sent.append(title)
+    links = []
+    al.push = lambda rules, title, body, **k: (sent.append(title), links.append(k.get("click")))
     try:
         conn.execute("UPDATE pf_alerts SET pushed='2026-11-18 09:00' WHERE kind='limit'")   # one message today already
-        conn.execute("""INSERT INTO pf_alerts (key, created, kind, t212_ticker, name, title, body, level, push) VALUES
-                        ('earnings|NVDA_US_EQ|2026-11-18','2026-11-18 22:10','earnings','NVDA_US_EQ','NVIDIA','NVIDIA results: beat','x',2,1)""")
+        conn.execute("""INSERT INTO pf_alerts (key, created, kind, t212_ticker, ticker, name, title, body, level, push) VALUES
+                        ('earnings|NVDA_US_EQ|2026-11-18','2026-11-18 22:10','earnings','NVDA_US_EQ','NVDA','NVIDIA','NVIDIA results: beat','x',2,1)""")
         conn.execute("UPDATE pf_alerts SET pushed=NULL WHERE kind='move'")
         al.send_pending(conn, rules, dt.datetime(2026, 11, 18, 22, 15), [])
         assert "NVIDIA results: beat" in sent and not any(x.startswith("NVIDIA −") for x in sent), f"phone cap: {sent}"
+        assert links[sent.index("NVIDIA results: beat")] == "https://finance.yahoo.com/quote/NVDA", f"phone link: {links}"
         assert conn.execute("SELECT pushed FROM pf_alerts WHERE kind='move' AND t212_ticker='NVDA_US_EQ'").fetchone()[0] == "no"
     finally:
         al.push = real_push
@@ -343,6 +359,7 @@ def alert_checks():
     r = dict(rules, sum_daily=True, sum_weekly=True, sum_weekday=0, quiet_on=True, quiet_from="22:00", quiet_to="07:00")
     mon = dt.datetime(2026, 11, 23, 7, 5)
     assert summary.due(conn, r, mon) == "weekly" and summary.due(conn, r, mon.replace(hour=6)) is None, "summary: weekly / quiet hours"
+    assert summary.due(conn, dict(r, quiet_on=False), mon.replace(hour=2)) is None, "summary at night (quiet hours off)"
     al._set_state(conn, "summary_week", "2026-W48")
     assert summary.due(conn, r, mon) == "daily", "summary: daily after the weekly"
     al._set_state(conn, "summary_day", "2026-11-23")
@@ -377,12 +394,30 @@ def own_trades():
         own.add(conn, "2024-03-01", None, "buy", 2, 600, None, info=info["ASML.AS"], download=download)
         r = own.rebuild(conn, download=download, div_download=lambda s: divs[s])
         assert r["trades"] == 3 and r["positions"] == 2 and r["dividends"] == 2, r
+        assert not any("far from" in w for w in r["warnings"]), r["warnings"]
+        typo = own.add(conn, "2024-03-01", None, "buy", 1, 1100, None, info=info["AAPL"], download=download)   # 110 meant
+        assert any("far from" in w for w in own.rebuild(conn, refresh=False)["warnings"]), "a price 10x the close"
+        own.delete(conn, typo)
+        own.rebuild(conn, refresh=False)
         pos = {p[0]: p for p in conn.execute("SELECT * FROM pf_positions")}
         a, e = pos["AAPL_US_EQ"], pos["ASML.AS"]
         assert abs(a[4] - 16) < 1e-9 and abs(a[8] - 1120) < 0.01 and abs(a[9] - 800.8) < 0.01, f"split / average cost: {a[:12]}"
         assert abs(e[8] - 1400 / 0.92) < 0.01 and abs(e[9] - 1200 / 0.9) < 0.01, f"euro share: {e[:12]}"
         realised = conn.execute("SELECT realised_pl FROM pf_trades WHERE side='SELL'").fetchone()[0]
         assert abs(realised - 39.8) < 0.01, f"realised {realised}"
+        try:                                    # selling more than you have booked the whole sale as profit
+            own.add(conn, "2024-08-12", None, "sell", 100, 65, None, info=info["AAPL"], download=download)
+            raise AssertionError("a sale of more shares than held was accepted")
+        except own.OwnError as e:
+            assert "you held" in str(e).lower(), e
+        sid = conn.execute("SELECT id FROM pf_own_trades WHERE side='SELL'").fetchone()[0]
+        try:                                    # a change that is refused leaves the trade as it was
+            own.update(conn, sid, "2024-07-01", "AAPL", "sell", 50, 60, None, download=download)
+            raise AssertionError("an edit to an oversell was accepted")
+        except own.OwnError:
+            pass
+        assert own.update(conn, sid, "2024-07-01", "AAPL", "sell", 4, 60, None, "taken profit", download=download) == sid
+        assert conn.execute("SELECT quantity, note FROM pf_own_trades WHERE id=?", (sid,)).fetchone() == (4, "taken profit")
         assert [round(x, 2) for x, in conn.execute("SELECT amount FROM pf_dividends ORDER BY paid_on")] == [5.0, 4.0], "dividends"
         assert trading212.meta(conn)["source"] == "own" and conn.execute("SELECT yahoo FROM pf_symbols WHERE t212_ticker='ASML.AS'").fetchone()
         # the box 3 page on these trades: in euros (the portfolio is in dollars), no cash, Yahoo's gross dividends
@@ -554,6 +589,17 @@ def data_rules():
     assert not sec._plausible(2, "7370", "6141"), "predecessor from another industry accepted"
     assert sec._plausible(2, "2810", "2810") and sec._plausible(4, "7370", "6141")
     assert not sec._plausible(3, "", "7370"), "predecessor accepted without industry code"
+    import plistlib                                   # the Mac app's LaunchAgents (schedule.py) are valid plists
+    from . import schedule
+    for label, (module, when) in schedule.MAC_JOBS.items():
+        pl = plistlib.loads(plistlib.dumps(schedule.mac_plist(label, module, when, "/tmp")))
+        assert pl["Label"] == label and module in pl["ProgramArguments"] and ("StartInterval" in pl or pl["StartCalendarInterval"]["Hour"] == 7)
+    from . import health, screener                    # impossible numbers: hidden in the Screener, listed in Data health
+    r = dict(market_cap=191952.0, revenue=26e9, pe=0.0001, ps=1e-5, price=300, _bases={})
+    screener._price_fields(r, 300)
+    assert r["market_cap"] is None and r["pe"] is None and r.get("hidden"), "impossible market value shown in the Screener"
+    assert {p["field"] for p in health.scan([dict(r, ticker="X", kind="")])[0]["problems"]} >= {"pe", "market_cap"}, \
+        "Data health lost the hidden numbers"
     # ratios on a negative base mean nothing: blank, not -150% (negative equity, a loss, a pre-tax loss)
     import pandas as pd
     from . import metrics
@@ -593,7 +639,122 @@ def data_rules():
     from .db import readable_name as rn
     assert rn("COCA-COLA EUROPACIFIC PARTNERS plc") == "Coca-Cola Europacific Partners plc" and rn("NVIDIA Corp") == "NVIDIA Corp" \
         and rn("BANK OF AMERICA CORP /DE/") == "Bank of America Corp" and rn("JPMORGAN CHASE & CO") == "JPMorgan Chase & Co", "names"
-    return "predecessor, negative bases, search, names, operating income from stored lines, margins above 100%"
+    # dividends: a switch from yearly to quarterly payments is no special dividend and no cut; a payment Yahoo
+    # divided by a split twice is put back; a payment a week after a regular one stays a double entry
+    import datetime as dt
+    from . import dividends as dv
+    D = dt.date
+    yearly = [(D(y, 11, 10), a) for y, a in ((2004, 0.55), (2005, 0.67), (2006, 1.0), (2007, 1.5))]
+    quarterly = [(D(2008, m, 28), 0.375) for m in (2, 5, 8)] + [(D(2008, 11, 26), 0.5)]
+    assert not any(s for _, _, s in dv.mark_special(yearly + quarterly)), "frequency switch taken for a special"
+    assert dv._rate_at(yearly + quarterly, D(2007, 12, 31)) == 1.5 and dv._rate_at(yearly + quarterly, D(2008, 12, 31)) == 1.625
+    semi = [(D(1999, 5, 27), 0.05), (D(1999, 11, 29), 0.05), (D(2000, 11, 13), 0.215), (D(2001, 11, 13), 0.225)]
+    assert dv._rate_at(semi, D(2000, 12, 31)) == 0.215, "switch to yearly payments counted as two payments"
+    pg = [(D(1982, m, 18), 0.0328) for m in (4, 7, 10)] + [(D(1983, 1, 17), 0.01875)] + [(D(1983, m, 18), 0.0375) for m in (4, 7, 10)]
+    fixed = dv.fix_split_slips(pg, [(D(1983, 2, 22), 2.0)])
+    assert fixed[3][1] == 0.0375 and fixed[2][1] == 0.0328, "payment halved by a split twice"
+    ko = [(D(2001, 3, 13), 0.09), (D(2001, 6, 13), 0.09), (D(2001, 9, 10), 0.18), (D(2001, 9, 17), 0.09), (D(2001, 11, 28), 0.09), (D(2002, 3, 13), 0.1)]
+    assert [d for d, _, s in dv.clean_rows(ko)] == [d for d, _ in ko if d != D(2001, 9, 10)], "double entry kept"
+    return "predecessor, negative bases, search, names, operating income from stored lines, margins above 100%, dividend streaks"
+
+
+def share_units():
+    """Made-up company that files its share counts in millions in every filing (like McDonald's): every
+    count, the derived Q4 and the TTM come out in shares, and EPS stays dollars."""
+    import sqlite3
+    from . import db as dbm, standardize
+    c = sqlite3.connect(":memory:")
+    c.executescript(dbm.SCHEMA)
+    c.execute("INSERT INTO companies (cik, ticker, name, sic) VALUES (1, 'ZZMC', 'Made Up Burgers', '5812')")
+    rows = []
+    for y in (2023, 2024, 2025):
+        per = [(f"{y}-01-01", f"{y}-03-31", "Q1", "10-Q", f"{y}-05-05", 1),
+               (f"{y}-04-01", f"{y}-06-30", "Q2", "10-Q", f"{y}-08-05", 1),
+               (f"{y}-07-01", f"{y}-09-30", "Q3", "10-Q", f"{y}-11-05", 1),
+               (f"{y}-01-01", f"{y}-12-31", "FY", "10-K", f"{y + 1}-02-20", 4)]
+        for i, (s, e, fp, form, filed, n) in enumerate(per):
+            acc = f"0000000001-{y - 2000}-00000{i}"
+            for tag, unit, v in (("Revenues", "USD", 6500e6), ("OperatingIncomeLoss", "USD", 3000e6),
+                                 ("CostOfRevenue", "USD", 3000e6), ("NetIncomeLoss", "USD", 2000e6),
+                                 ("EarningsPerShareDiluted", "USD/shares", 2.79 if n == 1 else 11.17),
+                                 ("WeightedAverageNumberOfDilutedSharesOutstanding", "shares", 716.0)):
+                rows.append(("us-gaap", tag, unit, v * n if unit == "USD" else v, s, e, y, fp, form, filed, acc))
+            rows.append(("us-gaap", "CommonStockSharesOutstanding", "shares", 712.0, "", e, y, fp, form, filed, acc))
+    c.executemany("INSERT INTO xbrl_facts (cik, taxonomy, tag, label, unit, value, start_date, end_date, fy, fp, "
+                  "form, filed, accn) VALUES (1,?,?,'',?,?,?,?,?,?,?,?,?)", rows)
+    standardize.standardize_company(c, 1, "ZZMC")
+    got = {(i, p): v for i, p, v in c.execute("SELECT item, period_type, value FROM financials WHERE cik=1 AND "
+                                               "end_date='2025-12-31'")}
+    for k in (("shares_diluted", "Q"), ("shares_diluted", "TTM"), ("shares_diluted", "FY"), ("shares_outstanding", "Q")):
+        assert 7e8 < got.get(k, 0) < 7.3e8, f"{k} = {got.get(k)} (should be about 716 million)"
+    assert 2.7 < got[("eps_diluted", "Q")] < 2.9 and 11 < got[("eps_diluted", "TTM")] < 11.3, "EPS in millions"
+    # the same slip in stored lines (a starter pack without the raw SEC data): repaired by metrics
+    from . import metrics
+    c.execute("DELETE FROM financials")
+    ins = "INSERT INTO financials (cik, item, period_type, fiscal_year, end_date, value) VALUES (1,?,?,?,?,?)"
+    for y in (2018, 2019):         # earlier years were right
+        for item, v in (("shares_diluted", 780e6), ("eps_diluted", 7.7), ("net_income", 6000e6)):
+            c.execute(ins, (item, "FY", y, f"{y}-12-31", v))
+    for y in (2023, 2024, 2025):
+        for item, v in (("shares_diluted", 716.0), ("shares_outstanding", 712.0), ("eps_diluted", 11.17), ("net_income", 8000e6)):
+            c.execute(ins, (item, "FY", y, f"{y}-12-31", v))
+        for item, v in (("shares_diluted", 716.0), ("eps_diluted", 2000e6 / 716), ("net_income", 2000e6)):
+            c.execute(ins, (item, "Q", y, f"{y}-12-31", v))
+        for item, v in (("shares_diluted", 716.0), ("eps_diluted", 8.4 + 2000e6 / 716), ("net_income", 8000e6)):
+            c.execute(ins, (item, "TTM", y, f"{y}-12-31", v))
+    assert metrics.fix_share_units(c, 1) > 0
+    got = {(i, p, e[:4]): v for i, p, e, v in c.execute("SELECT item, period_type, end_date, value FROM financials")}
+    assert got[("shares_diluted", "FY", "2018")] == 780e6 and got[("shares_outstanding", "FY", "2025")] == 712e6
+    assert abs(got[("eps_diluted", "Q", "2025")] - 2.79) < 0.01 and abs(got[("eps_diluted", "TTM", "2025")] - 11.17) < 0.01
+    assert metrics.fix_share_units(c, 1) == 0, "repaired twice"
+    # a Q4 count made by older code from a year in millions and quarters in units: 4 x 716 - 3 x 716 million
+    c.execute("DELETE FROM financials")
+    ins = ("INSERT INTO financials (cik, item, period_type, fiscal_year, fiscal_quarter, end_date, value, method) "
+           "VALUES (1,?,?,?,?,?,?,?)")
+    c.execute(ins, ("shares_diluted", "FY", 2021, None, "2021-12-31", 716e6, "scale_fixed"))
+    for q, end in ((1, "2021-03-31"), (2, "2021-06-30"), (3, "2021-09-30"), (4, "2021-12-31"), (1, "2022-03-31")):
+        y = 2022 if end.startswith("2022") else 2021
+        derived = q == 4
+        c.execute(ins, ("shares_diluted", "Q", y, q, end, 4 * 716 - 3 * 716e6 if derived else 716e6,
+                        "fy_avg_minus_q" if derived else "reported"))
+        c.execute(ins, ("net_income", "Q", y, q, end, 2000e6, "reported"))
+        c.execute(ins, ("eps_diluted", "Q", y, q, end, 2000e6 / (4 * 716 - 3 * 716e6) if derived else 2000e6 / 716e6,
+                        "derived" if derived else "reported"))
+    c.execute(ins, ("shares_diluted", "TTM", 2022, 1, "2022-03-31", (4 * 716 - 3 * 716e6 + 3 * 716e6) / 4, "ttm"))
+    c.execute(ins, ("eps_diluted", "TTM", 2022, 1, "2022-03-31", 3 * 2000e6 / 716e6 + 2000e6 / (4 * 716 - 3 * 716e6), "ttm"))
+    assert metrics.fix_derived_counts(c, 1) > 0
+    got = {(i, p, y, q): v for i, p, y, q, v in c.execute(
+        "SELECT item, period_type, fiscal_year, fiscal_quarter, value FROM financials")}
+    assert got[("shares_diluted", "Q", 2021, 4)] == 716e6 and got[("shares_diluted", "TTM", 2022, 1)] == 716e6, got
+    assert abs(got[("eps_diluted", "TTM", 2022, 1)] - 4 * 2000 / 716) < 1e-6, got
+    assert metrics.fix_derived_counts(c, 1) == 0, "repaired twice"
+    # quarters filed in millions under a year in units (a Q4 made from that mix): the quarters are scaled and
+    # Q4 worked out again, never brought down to the quarters' wrong unit
+    c.execute("DELETE FROM financials")
+    for item, v in (("shares_diluted", 4324e6), ("net_income", 1248e6), ("eps_diluted", 0.29)):
+        c.execute(ins, (item, "FY", 2017, None, "2017-12-31", v, "reported"))
+    for q, end, sh, ni in ((1, "2017-03-31", 4334, 1182e6), (2, "2017-06-30", 4327, 1371e6),
+                           (3, "2017-09-30", 4320, 1447e6), (4, "2017-12-31", 4 * 4324e6 - 12981, -2752e6)):
+        c.execute(ins, ("shares_diluted", "Q", 2017, q, end, sh, "fy_avg_minus_q" if q == 4 else "reported"))
+        c.execute(ins, ("net_income", "Q", 2017, q, end, ni, "reported"))
+        c.execute(ins, ("eps_diluted", "Q", 2017, q, end, ni / sh if q == 4 else round(ni / sh / 1e6, 2),
+                        "derived" if q == 4 else "reported"))
+    c.execute(ins, ("shares_diluted", "TTM", 2017, 4, "2017-12-31", (12981 + 4 * 4324e6 - 12981) / 4, "ttm"))
+    assert metrics.fix_derived_counts(c, 1) > 0
+    got = {(i, p, q): v for i, p, q, v in c.execute(
+        "SELECT item, period_type, fiscal_quarter, value FROM financials WHERE fiscal_year = 2017")}
+    assert got[("shares_diluted", "Q", 1)] == 4334e6 and got[("shares_diluted", "Q", 4)] == 4315e6, got
+    assert abs(got[("eps_diluted", "Q", 4)] + 0.638) < 0.001 and got[("shares_diluted", "TTM", 4)] == 4324e6, got
+    assert metrics.fix_derived_counts(c, 1) == 0, "repaired twice"
+    # a merger quarter: Q4 twice Q1-Q3 and confirmed by its filed EPS stays as it is
+    c.execute("DELETE FROM financials")
+    c.execute(ins, ("shares_diluted", "FY", 2012, None, "2012-12-31", 125e6, "reported"))
+    for q, sh in ((1, 100e6), (2, 100e6), (3, 100e6), (4, 200e6)):
+        c.execute(ins, ("shares_diluted", "Q", 2012, q, f"2012-{3 * q:02d}-28", sh, "fy_avg_minus_q" if q == 4 else "reported"))
+        c.execute(ins, ("net_income", "Q", 2012, q, f"2012-{3 * q:02d}-28", 100e6, "reported"))
+        c.execute(ins, ("eps_diluted", "Q", 2012, q, f"2012-{3 * q:02d}-28", 100e6 / sh, "reported"))
+    assert metrics.fix_derived_counts(c, 1) == 0, "merger quarter changed"
+    return "share counts filed in millions (raw facts and stored lines), derived Q4 and TTM, quarters in other units"
 
 
 _DATA_SWAP = r"""
@@ -736,6 +897,7 @@ def main():
     check("earnings watch (press release, alert text)", earnings)
     check("company logos (names, light-background version)", logos)
     check("data rules (bugs fixed before)", data_rules)
+    check("share counts filed in millions (made-up facts)", share_units)
     check("alert checks (made-up prices)", alert_checks)
     check("news per stock (Yahoo shapes)", news_items)
     check("insider trades and big investors (made-up filings)", ownership)

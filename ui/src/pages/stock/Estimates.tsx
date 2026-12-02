@@ -317,7 +317,7 @@ export function Estimates({ t }: { t: string }) {
               </div>
               <table className="tbl mt-1">
                 <thead>
-                  <tr><th /><th>Low</th><th>Median</th><th>Average</th><th>High</th></tr>
+                  <tr><th><span className="sr-only">Name</span></th><th>Low</th><th>Median</th><th>Average</th><th>High</th></tr>
                 </thead>
                 <tbody>
                   <tr><td className="text-muted-foreground">Target</td><td>{eps(pt.low)}</td><td>{eps(pt.median)}</td><td>{eps(pt.mean)}</td><td>{eps(pt.high)}</td></tr>

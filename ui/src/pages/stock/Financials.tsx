@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChartColumn, ChartLine, Download, FolderOpen, Hash, Percent } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChartColumn, ChartLine, Copy, Download, FolderOpen, Hash, Percent } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
@@ -13,7 +13,8 @@ import { big, fmt, pctSigned, tone } from '@/lib/format'
 import type { Unit } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
-import { cn } from '@/lib/utils'
+import { cn, copyRows } from '@/lib/utils'
+import { useToast } from '@/lib/toast'
 import { yearBefore } from '@/pages/stock/types'
 import type { Cell, Period, Row, Statements } from '@/pages/stock/types'
 
@@ -68,9 +69,26 @@ export function Ratios(props: { t: string; name: string }) {
   return <Board {...props} mode="rat" />
 }
 
-/** A table with the oldest year on the left opens scrolled to the right end, where the newest years are. */
+/** A table with the oldest year on the left opens scrolled to the right end, where the newest years are.
+ *  The first column stays in view (sticky); the column that would sit half under it ("85.1B" for 385.1B)
+ *  is scrolled fully out of sight instead, with a little room added after the newest column for that. */
 export function scrollToNewest(el: HTMLDivElement | null) {
-  if (el) requestAnimationFrame(() => (el.scrollLeft = el.scrollWidth))
+  if (!el) return
+  requestAnimationFrame(() => {
+    const table = el.querySelector('table')
+    const row = table?.querySelector('tr')
+    if (!table || !row) return
+    table.style.marginRight = ''
+    el.scrollLeft = el.scrollWidth
+    const cells = [...row.children] as HTMLElement[]
+    if (cells.length < 3 || el.scrollLeft <= 0) return
+    const edge = cells[0].offsetWidth + el.scrollLeft // where the sticky names column ends, in table pixels
+    const cut = cells.slice(1).find((c) => c.offsetLeft < edge && c.offsetLeft + c.offsetWidth > edge)
+    if (!cut) return
+    const extra = cut.offsetLeft + cut.offsetWidth - edge
+    table.style.marginRight = `${extra}px`
+    el.scrollLeft = el.scrollWidth
+  })
 }
 
 function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
@@ -88,6 +106,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
   const extra = fin && pref('ui2', 'fin_growth_rows', true)
   const chartedPref = pref<string>('ui2', `${mode}_rows_${statement}`, '')
   const [hidden, setHidden] = useState<Set<string>>(new Set())
+  const toast = useToast()
   const [saved, setSaved] = useState<string | null>(null)
 
   const q = useQuery({ queryKey: ['company', t, fin ? 'statements' : 'metrics', period], queryFn: () => api.get<Statements>(`/api/${fin ? 'statements' : 'metrics'}/${t}?period=${period}`), placeholderData: (prev) => prev })
@@ -177,6 +196,12 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
     if (tip?.row !== row || tip.p !== p) setTip({ row, cell, p, g: growth(data.periods, row, p) })
   }
 
+  const copyTable = async () => {
+    if (!data) return
+    const cols = newest ? [...periods].reverse() : periods
+    const ok = await copyRows([[`${name} (${t}), USD`, ...cols.map((p) => p.label)], ...rows.map((r) => [r.label, ...cols.map((p) => val(r.values[p.key]) ?? '')])])
+    toast(ok ? 'Table copied: paste it into a spreadsheet' : 'Could not copy to the clipboard')
+  }
   const saveCsv = async () => {
     if (!data) return
     const cols = newest ? [...periods].reverse() : periods
@@ -227,6 +252,11 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
             {newest ? <ArrowDownWideNarrow /> : <ArrowUpNarrowWide />}
           </Button>
         </Hint>
+        <Hint label="Copy this table to paste into Excel or another spreadsheet">
+          <Button size="icon" aria-label="Copy this table" onClick={() => void copyTable()}>
+            <Copy />
+          </Button>
+        </Hint>
         <Hint label="Save this table as a spreadsheet (CSV)">
           <Button size="icon" aria-label="Save this table as a spreadsheet" onClick={() => void saveCsv()}>
             <Download />
@@ -267,7 +297,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                   type="button"
                   aria-pressed={!off}
                   onClick={() => setHidden((h) => { const n = new Set(h); if (off) n.delete(r.key); else n.add(r.key); return n })}
-                  className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60', off && 'text-muted-foreground line-through opacity-60')}
+                  className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', off && 'text-muted-foreground line-through opacity-60')}
                 >
                   <span className="size-2.5 rounded-[3px]" style={{ background: colorOf(r.key) }} />
                   {r.label}
@@ -295,8 +325,9 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         </div>
         <div className="px-4 pt-2 pb-3">{option ? <EChart option={option} hoverTip className="h-[280px]" /> : <div className="h-10" />}</div>
 
-        <div ref={newest ? undefined : scrollToNewest} className="overflow-x-auto border-t" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
-          <table className="tbl sticky-first edge">
+        <div ref={newest ? undefined : scrollToNewest} className="max-h-[calc(100vh-9rem)] overflow-auto border-t outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Table (scrolls sideways and down)" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
+          <h2 className="sr-only">{fin ? (data.statements[statement] ?? 'Financial statements') : 'Ratios'}, {period === 'FY' ? 'per year' : 'per quarter'}</h2>
+          <table className="tbl sticky-first sticky-head edge">
             <thead>
               <tr>
                 <th className="min-w-56">{fin ? `In ${cur} ${unitWord}, except per share` : `Ratio (amounts in ${cur} ${unitWord})`}</th>
@@ -337,7 +368,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                           aria-pressed={on}
                           title={on ? 'Remove from the chart' : 'Show in the chart'}
                           onClick={() => toggleRow(r.key)}
-                          className={cn('inline-flex size-6 items-center justify-center rounded-md align-middle outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60', !on && 'text-muted-foreground/50 hover:text-foreground')}
+                          className={cn('inline-flex size-6 items-center justify-center rounded-md align-middle outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', !on && 'text-muted-foreground/80 hover:text-foreground')}
                           style={on ? { color: colorOf(r.key) } : undefined}
                         >
                           <ChartColumn className="size-3.5" />

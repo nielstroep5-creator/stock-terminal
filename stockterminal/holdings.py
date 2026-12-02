@@ -270,7 +270,8 @@ def load(conn, ticker):
           r["weight"], r.get("asset"), r.get("country")) for i, r in enumerate(rows)])
     conn.execute("UPDATE etfs SET holdings_as_of=?, holdings_source=?, holdings_count=?, countries=?, "
                  "asset_mix=?, holdings_checked=? WHERE ticker=?",
-                 (as_of, source, len(rows), json.dumps(countries) if countries else None,
+                 (as_of, source, sum(r.get("asset") != "STIV" for r in rows) or len(rows),   # cash funds are no holding
+                  json.dumps(countries) if countries else None,
                   json.dumps(assets) if assets else None, _now(), t))
     conn.commit()
     db.log(conn, t, "etf_holdings", "ok", len(rows), f"{source} as of {as_of}")

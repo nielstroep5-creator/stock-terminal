@@ -41,15 +41,16 @@ function sinceDate(range: Range, lastDate: string) {
   return new Date(last.getTime() - days * 864e5).toISOString().slice(0, 10)
 }
 
-/** Change over a range: last close against the last close on or before the start of the range. */
-function rangeChange(px: Prices, range: Range): number | null {
+/** Change over a range: the latest price (the live one when there is one, like the header and the Screener) against
+    the last close on or before the start of the range, counted back from the last close. */
+function rangeChange(px: Prices, range: Range, live?: number | null): number | null {
   const n = px.close.length
   if (n < 2 || !px.close[n - 1]) return null
   const since = sinceDate(range, px.dates[n - 1])
   if (range !== 'Max' && px.dates[0] > since) return null
   let i = 0
   while (i + 1 < n && px.dates[i + 1] <= since) i++
-  return px.close[i] && i < n - 1 ? px.close[n - 1] / px.close[i] - 1 : null
+  return px.close[i] && i < n - 1 ? (live || px.close[n - 1]) / px.close[i] - 1 : null
 }
 
 function H2({ children }: { children: ReactNode }) {
@@ -57,7 +58,7 @@ function H2({ children }: { children: ReactNode }) {
 }
 
 /* ------------------------------------------------------------------ price chart */
-function PriceCard({ t }: { t: string }) {
+function PriceCard({ t, live }: { t: string; live?: number | null }) {
   const { settings, pref, setPref } = useSettings()
   const c = useChartColors()
   const candles = settings.chart_style === 'candles'
@@ -70,7 +71,7 @@ function PriceCard({ t }: { t: string }) {
   const vsPx = useQuery({ queryKey: ['company', vs, 'prices'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vs !== 'none' && vs !== t, retry: false })
   const [hover, setHover] = useState(false)
 
-  const change = px.data ? rangeChange(px.data, range) : null
+  const change = px.data ? rangeChange(px.data, range, live) : null
   const hasEvents = !!ev.data && (ev.data.earnings.length > 0 || ev.data.dividends.length > 0)
 
   const option = useMemo(() => {
@@ -244,7 +245,7 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   const netCash = (x: number | null | undefined): Stat =>
     x === undefined || x === null
       ? ['Net cash', '–']
-      : [<Hint key="n" label="Cash and short-term investments minus all debt."><span className="underline decoration-dotted underline-offset-2">{x >= 0 ? 'Net cash' : 'Net debt'}</span></Hint>, <span className={x >= 0 ? 'text-up' : ''}>{big(Math.abs(x))}</span>]
+      : [<Hint key="n" label="Cash and short-term investments minus all debt. The Screener and Compare call it Net cash (debt), with net debt as a negative number."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">{x >= 0 ? 'Net cash' : 'Net debt'}</span></Hint>, <span className={x >= 0 ? 'text-up' : ''}>{big(Math.abs(x))}</span>]
   const warn = mcapWarnText(info.mcap_check ?? null)
   const mcap: Stat = [
     'Market cap',
@@ -264,7 +265,7 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   ]
   const divYield: Stat = [
     <Hint key="dy" label={`Forward: the latest regular dividend x payments a year / price.${v.dividend_yield_ttm ? ` Last 12 months: ${fmt(v.dividend_yield_ttm, 'pct2')}.` : ''}`}>
-      <span className="underline decoration-dotted underline-offset-2">Dividend yield (fwd)</span>
+      <span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Dividend yield (fwd)</span>
     </Hint>,
     v.dividend_yield === 0 || v.dividend_yield == null ? <span className="text-muted-foreground">No dividend</span> : fmt(v.dividend_yield, 'pct2'),
   ]
@@ -288,14 +289,14 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
       ['Valuation', [mcap, ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/B', fmt(v.pb, 'x')], ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['Book value per share', fmt(m.book_value_per_share, 'usdps')]]],
       ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ['Premiums earned (TTM)', ttm.premiums_earned ? big(ttm.premiums_earned) : '–'], ['Investment income (TTM)', ttm.net_investment_income ? big(ttm.net_investment_income) : '–'], ...common, ['ROE', fmt(m.roe, 'pct')],
         // the loss ratio only means something for property & casualty insurers (SEC industry 633x / 635x)
-        ...(/^63[35]/.test(String(c.sic ?? '')) ? [[<Hint key="l" label="Claims and losses divided by premiums earned. Lower is better."><span className="underline decoration-dotted underline-offset-2">Loss ratio</span></Hint>, fmt(m.loss_ratio, 'pct')] as Stat] : [])]],
+        ...(/^63[35]/.test(String(c.sic ?? '')) ? [[<Hint key="l" label="Claims and losses divided by premiums earned. Lower is better."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Loss ratio</span></Hint>, fmt(m.loss_ratio, 'pct')] as Stat] : [])]],
       ['Growth', [revGrowth, ['Premium growth (TTM)', col(m.premiums_earned_yoy, fmt(m.premiums_earned_yoy, 'pct'))], ...estGrowth]],
       ['Balance and dividend', [divYield, beta]],
     ]
   } else {
     groups = [
       ['Valuation', [mcap, ['Enterprise value', v.enterprise_value ? big(v.enterprise_value) : '–'], ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['P/FCF (TTM)', fmt(v.pfcf_ttm, 'x')], ['EV/EBITDA', fmt(v.ev_ebitda_ttm, 'x')], ['P/B', fmt(v.pb, 'x')]]],
-      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, ['Free cash flow (TTM)', ttm.fcf ? big(ttm.fcf) : '–'], ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
+      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, [<Hint key="fcf" label="Cash from operations minus what was spent on property and equipment, last 12 months. Money from selling equipment is not counted back, so it can be lower than the company's own free cash flow."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Free cash flow (TTM)</span></Hint>, ttm.fcf ? big(ttm.fcf) : '–'] as Stat, ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
       ['Growth', [revGrowth, ['EPS growth (TTM)', col(m.eps_diluted_yoy, fmt(m.eps_diluted_yoy, 'pct'))], ...estGrowth]],
       ['Balance and dividend', [netCash(m.net_cash), divYield, beta]],
     ]
@@ -355,8 +356,9 @@ function Tiles({ st }: { st: Statements }) {
         return (
           <Card key={r.key} className="flex items-end justify-between gap-3 p-4">
             <div className="min-w-0">
-              <div className="truncate text-xs text-muted-foreground">
-                {r.label} · {periods[periods.length - 1].label}
+              <div className="flex min-w-0 gap-1 text-xs text-muted-foreground" title={`${r.label} · ${periods[periods.length - 1].label}`}>
+                <span className="truncate">{r.label}</span>
+                <span className="shrink-0">· {periods[periods.length - 1].label}</span>
               </div>
               <div className="num mt-0.5 text-xl font-bold tracking-tight">{r.fmt === 'usdps' ? money(last) : '$' + big(last)}</div>
               <div className={cn('num text-xs font-medium', tone(g))}>{g === null ? ' ' : `${pctSigned(g, 1)} vs. ${periods[periods.length - 2]?.label ?? 'a year earlier'}`}</div>
@@ -509,7 +511,7 @@ function About({ info }: { info: CompanyInfo }) {
 
 function PeersCard({ t }: { t: string }) {
   const nav = useNavigate()
-  const q = useQuery({ queryKey: ['company', t, 'peers'], queryFn: () => api.get<Peers>(`/api/peers/${t}`), retry: false })
+  const q = useQuery({ queryKey: ['company', t, 'peers'], queryFn: () => api.get<Peers>(`/api/peers/${t}?live=1`), retry: false })
   const d = q.data
   if (!d?.peers.length) return null
   const all = [d.me, ...d.peers]
@@ -739,7 +741,7 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
   return (
     <>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {info.has_prices ? <PriceCard t={t} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
+        {info.has_prices ? <PriceCard t={t} live={info.price_live ? info.price : null} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
         <KeyNumbers info={info} />
       </div>
       {st.data && <Tiles st={st.data} />}

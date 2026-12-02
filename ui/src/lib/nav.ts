@@ -6,16 +6,16 @@ export type NavItem = { to: string; label: string; icon: LucideIcon; /** other p
 // The main pages, in the order of the sidebar. Also offered in the search palette.
 export const NAV: NavItem[] = [
   { to: '/', label: 'Home', icon: Home },
-  { to: '/portfolio', label: 'Portfolio', icon: Briefcase },
-  { to: '/tax', label: 'Tax', icon: Receipt, sub: true },
-  { to: '/watchlist', label: 'Watchlist', icon: Star },
+  { to: '/portfolio', label: 'Portfolio', icon: Briefcase, words: 'holdings positions trades buys sells broker import csv degiro trading 212 dividends received allocation' },
+  { to: '/tax', label: 'Tax', icon: Receipt, sub: true, words: 'box 3 tax return 1 january wealth' },
+  { to: '/watchlist', label: 'Watchlist', icon: Star, words: 'favourites favorites lists follow' },
   { to: '/earnings', label: 'Earnings', icon: CalendarDays, sub: true, words: 'earnings calendar results dates surprises beat miss estimates reporting' },
   // the Screener is also the list of all companies (the old Companies page)
-  { to: '/screener', label: 'Screener', icon: ListFilter, also: ['/stock', '/load', '/companies'] },
+  { to: '/screener', label: 'Screener', icon: ListFilter, also: ['/stock', '/load', '/companies'], words: 'find filter screen all companies p/e pe ratio valuation cheap dividend yield growth margin roic return export' },
   { to: '/sectors', label: 'Sectors', icon: Shapes, sub: true, words: 'sector industry industries median margins valuation rank peers groups' },
-  { to: '/data-health', label: 'Data health', icon: HeartPulse, sub: true },
-  { to: '/etfs', label: 'ETFs', icon: Layers, also: ['/etf'] },
-  { to: '/compare', label: 'Compare', icon: ChartLine },
+  { to: '/data-health', label: 'Data health', icon: HeartPulse, sub: true, words: 'data quality checks warnings missing numbers' },
+  { to: '/etfs', label: 'ETFs', icon: Layers, also: ['/etf'], words: 'funds index trackers etf holdings expense ratio' },
+  { to: '/compare', label: 'Compare', icon: ChartLine, words: 'chart side by side companies metrics revenue growth versus vs' },
 ]
 
 // Pages that are not in the sidebar but that the search palette finds (the bell in the top bar opens Alerts).

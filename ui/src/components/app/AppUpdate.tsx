@@ -16,6 +16,7 @@ export type UpdateInfo = {
   target: string
   changes?: string[]
   behind?: number
+  more?: number
   notes?: string | null
   url?: string
   setup_url?: string | null
@@ -59,9 +60,14 @@ export function UpdateBody({ info, onDone }: { info: UpdateInfo; onDone?: () => 
           <ul className="max-h-48 list-disc overflow-y-auto pl-5 text-[13px] leading-relaxed">
             {info.changes.map((c, i) => <li key={i}>{c}</li>)}
           </ul>
+          {!!info.more && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              And {info.more} more.{' '}
+              {info.url && <a href={info.url} target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">All release notes</a>}
+            </p>
+          )}
         </div>
       )}
-      {info.notes && <pre className="max-h-48 overflow-y-auto font-sans text-[13px] leading-relaxed whitespace-pre-wrap">{info.notes}</pre>}
 
       {install.isPending && (
         <p className="flex items-center gap-2 text-[13px] text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Downloading and testing the new version. This takes about half a minute.</p>

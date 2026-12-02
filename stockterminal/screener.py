@@ -30,7 +30,7 @@ FIELDS = [
     ("enterprise_value", "Enterprise value", "Size", "usd", "Market cap + debt - cash"),
     ("revenue", "Revenue", "Size", "usd", "Revenue, last 12 months"),
     ("net_income", "Net income", "Size", "usd", "Net income, last 12 months"),
-    ("fcf", "Free cash flow", "Size", "usd", "Operating cash flow - capex, last 12 months"),
+    ("fcf", "Free cash flow", "Size", "usd", "Operating cash flow - capex (all spending on property and equipment, sales of it not counted back), last 12 months"),
     # price
     ("price", "Price", "Price & returns", "usdps", "Last price (live during market hours)"),
     ("change", "Today", "Price & returns", "pct", "Price change today (live), or of the last session in the database"),
@@ -178,10 +178,13 @@ def _dividend_stats(conn):
     pays = {}
     for t, d, a in conn.execute("SELECT ticker, date, amount FROM dividends WHERE amount > 0 ORDER BY ticker, date"):
         pays.setdefault(t, []).append((dt.date.fromisoformat(d[:10]), a))
+    splits = {}
+    for t, d, r in conn.execute("SELECT ticker, date, ratio FROM splits WHERE ratio > 0"):
+        splits.setdefault(t, []).append((dt.date.fromisoformat(d[:10]), r))
     today = dt.date.today()
     out = {}
     for t, raw in pays.items():
-        regular = [(d, a) for d, a, s in dividends.clean_rows(raw) if not s]
+        regular = [(d, a) for d, a, s in dividends.clean_rows(raw, splits.get(t, ())) if not s]
         if not regular or (today - raw[-1][0]).days > 400:
             out[t] = dict(div_years_growth=0, div_years_paid=0, div_annual=0.0)
             continue
@@ -303,6 +306,29 @@ def build(conn=None):
             conn.close()
 
 
+SHARE_BASED = ("market_cap", "enterprise_value", "pe", "ps", "pfcf", "pb", "p_ffo", "ev_ebitda", "ev_sales",
+               "earnings_yield", "fcf_yield")
+
+
+def _hide_impossible(r):
+    """Numbers that cannot be right are not shown (they would top every sort): a market value of zero or below 1% of a
+    year's revenue means the share count is in the wrong unit, so everything built on it goes; a P/E below 1 alone
+    hides the P/E. The values move to _impossible (Data health still lists them) and `hidden` says why."""
+    mc, rev = r.get("market_cap"), r.get("revenue")
+    if mc is not None and (mc <= 0 or (rev and rev > 0 and mc < rev / 100)):
+        keys, why = SHARE_BASED, "Market value and ratios hidden: the share count in the filings looks wrong"
+    elif r.get("pe") is not None and 0 < r["pe"] < 1:
+        keys, why = ("pe", "earnings_yield"), "P/E hidden: below 1, so the earnings or share count look wrong"
+    else:
+        return
+    gone = r.setdefault("_impossible", {})
+    for k in keys:
+        if r.get(k) is not None:
+            gone[k] = r[k]
+            r[k] = None
+    r["hidden"] = why
+
+
 def _price_fields(r, px):
     """Everything that follows from the price: returns, 52-week distance, target upside, days to earnings."""
     b = r.get("_bases") or {}
@@ -314,19 +340,23 @@ def _price_fields(r, px):
     r["target_upside"] = r["target"] / px - 1 if r.get("target") and px else None
     d = r.get("earnings_date")
     r["earnings_in"] = (dt.date.fromisoformat(d[:10]) - dt.date.today()).days if d else None
+    _hide_impossible(r)
 
 
 SCALE = ("market_cap", "pe", "ps", "pfcf", "pb", "p_ffo", "fwd_pe", "peg")
 INVERSE = ("earnings_yield", "fcf_yield", "div_yield", "div_yield_ttm")
 
 
-def reprice(r, price, change=None, live=True):
-    """A row re-priced at a live price: every price-based number scales (the denominators stay)."""
+def reprice(r, price, change=None, live=True, as_of=None):
+    """A row re-priced at a live price: every price-based number scales (the denominators stay).
+    as_of: the day of that price (the page says "Prices of the <day> close" outside market hours)."""
     old = r.get("price")
     if not old or not price:
         return r
     f = price / old
     out = dict(r, price=price, change=change, live=live)
+    if as_of and (not r.get("as_of") or str(as_of) > str(r["as_of"])):
+        out["as_of"] = str(as_of)
     for k in SCALE:
         if out.get(k) is not None:
             out[k] *= f

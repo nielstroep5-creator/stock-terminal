@@ -17,10 +17,12 @@ import type { SearchHit } from '@/lib/api'
 import { big, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
-import { cn, rowKeys } from '@/lib/utils'
+import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { useStockNote } from '@/components/app/StockNote'
 import { Spark } from '@/pages/Home'
 import { Logo } from '@/components/app/Logo'
+import { TableSkeleton } from '@/components/app/Skeleton'
+import { useCombo } from '@/lib/combo'
 
 type N = number | null | undefined
 type Row = {
@@ -111,12 +113,13 @@ function AddBox({ list, onAdd }: { list: WatchList; onAdd: (hit: SearchHit) => v
   const [at, setAt] = useState(0)
   const { data: hits = [] } = useQuery({ queryKey: ['find', q], queryFn: () => api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(q)}&limit=8`), enabled: q.trim().length > 0, placeholderData: keepPreviousData })
   const shown = q.trim() ? hits : []
+  const combo = useCombo(open, at, shown.length)
   const pick = (h: SearchHit) => { onAdd(h); setQ(''); setOpen(false) }
   return (
     <div className="relative w-80 max-w-full">
       <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
-        value={q} placeholder={`Add a stock or ETF to ${list.name}`} spellCheck={false} autoComplete="off" aria-label="Add a stock or ETF" className="pl-8"
+        value={q} placeholder={`Add a stock or ETF to ${list.name}`} spellCheck={false} autoComplete="off" {...combo.input} aria-label="Add a stock or ETF" className="pl-8"
         onChange={(e) => { setQ(e.target.value); setOpen(true); setAt(0) }}
         onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
@@ -127,11 +130,11 @@ function AddBox({ list, onAdd }: { list: WatchList; onAdd: (hit: SearchHit) => v
         }}
       />
       {open && shown.length > 0 && (
-        <div className="absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover p-1 shadow-lg">
+        <div {...combo.list} className="absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover p-1 shadow-lg">
           {shown.map((h, i) => {
             const on = list.tickers.includes(h.ticker)
             return (
-              <button key={h.ticker} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]', i === at && 'bg-secondary')}>
+              <button key={h.ticker} type="button" {...combo.option(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]', i === at && 'bg-secondary')}>
                 <span className="w-14 shrink-0 font-semibold">{h.ticker}</span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(h.name)}</span>
                 {on ? <span className="text-xs text-muted-foreground">On the list</span> : !h.loaded ? <span className="text-xs text-muted-foreground">New</span> : <Plus className="size-3.5 text-muted-foreground" />}
@@ -313,6 +316,20 @@ export function WatchlistPage() {
     if (order) await api.put(`/api/watchlists/${lid}/order`, { tickers: order })
     refresh()
   })
+  const moveRow = (t: string, by: -1 | 1) => act(async () => {
+    const cur = sorted.map((r) => r.ticker)
+    const i = cur.indexOf(t)
+    const j = i + by
+    if (i < 0 || j < 0 || j >= cur.length) return
+    ;[cur[i], cur[j]] = [cur[j], cur[i]]
+    setOrder(cur)
+    await api.put(`/api/watchlists/${lid}/order`, { tickers: cur })
+    refresh()
+    window.setTimeout(() => {
+      setOrder(null)
+      ;(document.querySelector(`tr[data-t="${CSS.escape(t)}"]`) as HTMLElement | null)?.focus()
+    }, 300)
+  })
   const overRow = (t: string) => {
     if (!drag || drag === t) return
     const cur = order ?? sorted.map((r) => r.ticker)
@@ -353,7 +370,7 @@ export function WatchlistPage() {
     }
   }
 
-  if (!lists) return <Page title="Watchlist"><Card className="p-4 text-muted-foreground">Loading…</Card></Page>
+  if (!lists) return <TableSkeleton title="Watchlist" label="Loading your watchlists…" />
   if (!list) {
     const make = () => act(async () => { const j = await api.post<Lists>('/api/watchlists', { name: first.trim() || 'My watchlist' }); setLists(j); nav(`/watchlist/${j.id}`) })
     return (
@@ -436,7 +453,7 @@ export function WatchlistPage() {
           <thead>
             <tr>
               <th>
-                <Hint label={sk ? 'Back to your own order (drag rows to change it)' : 'Your own order: drag a row to move it'}>
+                <Hint label={sk ? 'Back to your own order (drag rows to change it)' : 'Your own order: drag a row, or Alt+up / down on a row, to move it'}>
                   <button type="button" onClick={() => sortBy('')} className={cn('hover:text-foreground', own && 'font-semibold text-foreground')}>{rows.length} {rows.length === 1 ? 'ticker' : 'tickers'}</button>
                 </Hint>
               </th>
@@ -452,21 +469,33 @@ export function WatchlistPage() {
                   ) : c.label}
                 </th>
               ))}
-              <th />
+              <th><span className="sr-only">Name</span></th>
             </tr>
           </thead>
-          <tbody onKeyDown={(e) => rowKeys(e, (row) => row.dataset.href && nav(row.dataset.href))}>
+          <tbody
+            onFocus={rowFocus}
+            onKeyDown={(e) => {
+              // Alt+up / down moves the focused row in your own order (the keyboard twin of dragging)
+              const row = (e.target as HTMLElement).closest('tr')
+              if (own && e.altKey && row?.dataset.t && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                e.preventDefault()
+                void moveRow(row.dataset.t, e.key === 'ArrowUp' ? -1 : 1)
+                return
+              }
+              rowKeys(e, (r) => r.dataset.href && nav(r.dataset.href))
+            }}
+          >
             {sorted.map((r) => {
               const hit = has(r.to_buy) && r.to_buy <= 0
               const x = settings.show_extended ? r.extended : null
               return (
                 <tr
-                  key={r.ticker} tabIndex={0} data-href={r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`} draggable={own} className={cn('group outline-none focus-visible:bg-panel', hit && 'hit [&>td]:bg-up-bg/60', drag === r.ticker && 'opacity-40')}
+                  key={r.ticker} tabIndex={0} data-t={r.ticker} data-href={r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`} draggable={own} className={cn('group outline-none focus-visible:bg-panel', hit && 'hit [&>td]:bg-up-bg/60', drag === r.ticker && 'opacity-40')}
                   onDragStart={(e) => { setDrag(r.ticker); e.dataTransfer.effectAllowed = 'move' }} onDragOver={(e) => { if (drag) { e.preventDefault(); overRow(r.ticker) } }} onDrop={(e) => { e.preventDefault(); void dropRow() }} onDragEnd={() => { setDrag(null); setOrder(null) }}
                 >
                   <td>
                     <div className="flex items-center gap-2">
-                      {own && <GripVertical className="-ml-1.5 size-3.5 shrink-0 cursor-grab text-muted-foreground/50" aria-label="Drag to move" />}
+                      {own && <GripVertical className="-ml-1.5 size-3.5 shrink-0 cursor-grab text-muted-foreground" aria-label="Drag to move" />}
                       <Logo t={r.ticker} size={18} keep />
                       <Link to={r.etf ? `/etf/${r.ticker}` : `/stock/${r.ticker}`} className="w-14 shrink-0 font-semibold hover:text-primary hover:underline">{r.ticker}</Link>
                       <span className="max-w-40 truncate text-muted-foreground" title={niceName(r.name)}>{r.name && r.name !== r.ticker ? niceName(r.name) : ''}</span>

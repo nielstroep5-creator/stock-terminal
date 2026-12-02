@@ -31,17 +31,56 @@ def mark_special(rows):
     1.5x the regular payments on both sides of it (the median of the 2 before and of the 2 after, the larger
     of the two), so a raised dividend, which the payments after it repeat, is never taken for a special one.
     The latest payment has nothing after it: then it needs 3x the ones before. A payment under 0.4x the ones
-    on both sides is an odd one too (a small extra payment), kept out of the regular dividend."""
+    on both sides is an odd one too (a small extra payment), kept out of the regular dividend.
+    A payment that covers a longer period than its neighbours (the last yearly one before a company starts
+    paying every quarter: McDonald's 1.50 in 2007, then 0.375 a quarter) is compared per period covered,
+    so a change of payment frequency is not taken for a special dividend."""
     out = []
     amts = [a for _, a in rows]
+    days = [d for d, _ in rows]
+
+    def gap(j):                    # days since the payment before payment j
+        return (days[j] - days[j - 1]).days if 0 < j < len(days) else None
+
     for i, (d, a) in enumerate(rows):
-        before = [x for x in amts[max(0, i - 2):i] if x > 0]
-        after = [x for x in amts[i + 1:i + 3] if x > 0]
-        sides = [statistics.median(x) for x in (before, after) if x]
+        own = gap(i) or gap(i + 1)
+        sides = []
+        for idx in (range(max(0, i - 2), i), range(i + 1, min(len(rows), i + 3))):
+            xs = [amts[j] for j in idx if amts[j] > 0]
+            if not xs:
+                continue
+            m = statistics.median(xs)
+            gaps = [g for g in (gap(j) for j in idx) if g and g >= 25]     # not a double entry days apart
+            if own and gaps and own > 1.8 * statistics.median(gaps):
+                m *= own / statistics.median(gaps)
+            sides.append(m)
         both = len(sides) == 2
         special = len(rows) >= 4 and bool(sides) and (a > (1.5 if both else 3) * max(sides)
                                                       or (both and a < 0.4 * min(sides)))
         out.append((d, a, special))
+    return out
+
+
+def fix_split_slips(raw, splits):
+    """Yahoo sometimes divides a payment shortly before a split by the split ratio once more (Procter & Gamble
+    Jan 1983: 0.01875 between 0.0328 before and 0.0375 after, split 2:1 in Feb 1983), which broke a streak of
+    some 70 years. Such a payment is put back: one within 120 days before a split that is well below the
+    payments before it and, times the ratio, matches the ones after it. [(date, amount)], splits [(date, ratio)]."""
+    if not splits:
+        return raw
+    out = list(raw)
+    for sd, ratio in splits:
+        if not ratio or ratio <= 1:
+            continue
+        for i, (d, a) in enumerate(out):
+            if not 0 <= (sd - d).days <= 120:
+                continue
+            before = [x for _, x in out[max(0, i - 2):i]]
+            after = [x for _, x in out[i + 1:i + 3]]
+            if len(before) == 2 and len(after) == 2:
+                b, af = statistics.median(before), statistics.median(after)
+                if a < 0.75 * b and 0.8 <= a * ratio / af <= 1.25:
+                    out[i] = (d, a * ratio)
     return out
 
 
@@ -61,6 +100,12 @@ def _rate_at(regular, day):
     if (day - last).days > 400:
         return 0.0
     n = _per_year_n(sum(1 for d, _ in past if d > last - dt.timedelta(days=360)))
+    # the first payment after a switch to fewer payments a year (McDonald's paid twice a year until 1999,
+    # then once a year): the payments of the old pattern still fall in the 360 days, but the latest one
+    # alone covers the whole year
+    if len(past) >= 2:
+        g = (last - past[-2][0]).days
+        n = min(n, 1 if g >= 300 else 2 if g >= 160 else n)
     return sum(a for _, a in past[-n:])
 
 
@@ -81,10 +126,14 @@ def _cagr(now, then, years):
     return (now / then) ** (1 / years) - 1
 
 
-def clean_rows(raw):
+def splits_of(conn, ticker):
+    return [(_d(d), r) for d, r in conn.execute("SELECT date, ratio FROM splits WHERE ticker=? AND ratio > 0", (ticker,))]
+
+
+def clean_rows(raw, splits=()):
     """[(date, amount)] -> [(date, amount, special)] without Yahoo's double entries (a "special" a few days
-    from a regular payment, KO Sept 2001)."""
-    rows = mark_special(raw)
+    from a regular payment, KO Sept 2001) or a payment divided by a split twice (fix_split_slips)."""
+    rows = mark_special(fix_split_slips(raw, splits))
     regs = [d for d, _, s in rows if not s]
     return [(d, a, s) for d, a, s in rows if not (s and any(abs((d - r).days) <= 21 for r in regs))]
 
@@ -122,7 +171,7 @@ def summary(conn, ticker, cik=None, price=None):
     out = dict(ticker=t, price=price, has_dividends=bool(raw))
     if not raw:
         return out
-    rows = clean_rows(raw)
+    rows = clean_rows(raw, splits_of(conn, t))
     regular = [(d, a) for d, a, s in rows if not s]
     today = dt.date.today()
     label, per_year = _frequency(regular)
@@ -187,7 +236,13 @@ def summary(conn, ticker, cik=None, price=None):
             prev = a
     history.reverse()
 
+    # a streak that runs back to the first payment in Yahoo's history, which for older companies starts in the
+    # 1960s-80s (Target 1983, while it paid long before): the real streak is at least this long
+    full = today.year - first_year            # completed years since the first one in the history
+    old_start = since == first_year and first_year <= 1990
     out.update(
+        years_growth_open=bool(old_start and growth_streak and growth_streak >= full - 1),
+        years_paid_open=bool(old_start and paid_streak >= full),
         frequency=label, per_year_count=freq_n,
         annual=annual, ttm=ttm, yield_fwd=annual / price if annual and price else None,
         yield_ttm=ttm / price if ttm and price else None,

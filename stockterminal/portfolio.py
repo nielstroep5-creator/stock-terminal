@@ -113,6 +113,26 @@ def pick(cands, quotes, price, currency, hinted=()):
     return best[1] if best else None
 
 
+MANUAL = "manual"     # pf_symbols.checked of a symbol chosen by hand: kept, never looked up again
+
+
+def set_symbol(conn, t212_ticker, symbol, currency=None):
+    """Choose the Yahoo symbol of a holding by hand (a listing the automatic match misses). symbol empty: back to
+    the automatic match. Returns {symbol, name, currency} or None. Raises own.OwnError when Yahoo doesn't know it."""
+    from . import own
+    if not (symbol or "").strip():
+        conn.execute("DELETE FROM pf_symbols WHERE t212_ticker=?", (t212_ticker,))
+        conn.commit()
+        return None
+    info = own.lookup(symbol, currency)
+    if currency and _major(1, info["currency"])[1] != _major(1, currency)[1]:
+        raise own.OwnError(f"{info['symbol']} trades in {info['currency']}, this holding in {currency}: "
+                           f"choose the listing in {currency}.")
+    conn.execute("INSERT OR REPLACE INTO pf_symbols VALUES (?,?,?)", (t212_ticker, info["symbol"], MANUAL))
+    conn.commit()
+    return info
+
+
 def resolve_symbols(conn, positions):
     """Fill p["yahoo"] for every holding: US ones from their ticker, others from pf_symbols or by looking
     them up (only for holdings not checked in the last RETRY_DAYS)."""
@@ -122,7 +142,9 @@ def resolve_symbols(conn, positions):
     stale = time.strftime("%Y-%m-%d", time.localtime(time.time() - RETRY_DAYS * 86400))
     todo = []
     for p in positions:
-        if p["ticker"]:
+        if known.get(p["t212_ticker"], (None, ""))[1] == MANUAL and known[p["t212_ticker"]][0]:
+            p["yahoo"] = known[p["t212_ticker"]][0]            # chosen by hand on the holding's page
+        elif p["ticker"]:
             p["yahoo"] = yahoo_symbol(p["ticker"])
         elif p["t212_ticker"] in known and (known[p["t212_ticker"]][0] or known[p["t212_ticker"]][1] > stale):
             p["yahoo"] = known[p["t212_ticker"]][0]
@@ -353,7 +375,8 @@ def holding(t212_ticker, live=False):
         currency = (pos or {}).get("currency") or first.get("currency")
         isin = (pos or {}).get("isin") or first.get("isin")
         us = app_ticker(t212_ticker, isin)
-        symbol = (pos or {}).get("yahoo")
+        man = conn.execute("SELECT yahoo FROM pf_symbols WHERE t212_ticker=? AND checked=?", (t212_ticker, MANUAL)).fetchone()
+        symbol = (man and man[0]) or (pos or {}).get("yahoo")
         if not symbol:
             if us:
                 from .quote import yahoo_symbol
@@ -388,10 +411,11 @@ def holding(t212_ticker, live=False):
         if us:
             loaded = "etf" if conn.execute("SELECT 1 FROM etfs WHERE ticker=?", (us,)).fetchone() else \
                 "stock" if conn.execute("SELECT 1 FROM companies WHERE ticker=?", (us,)).fetchone() else "no"
-        return dict(found=True, hidden=t212_ticker in hidden(), t212_ticker=t212_ticker, name=name, isin=isin, currency=currency, symbol=symbol,
+        src = trading212.meta(conn).get("source")      # "own": dividends are booked on the ex-date (own.py)
+        return dict(found=True, hidden=t212_ticker in hidden(), source=src, t212_ticker=t212_ticker, name=name, isin=isin, currency=currency, symbol=symbol,
                     us_ticker=us, loaded=loaded, position=pos, trades=trades, dividends=divs, prices=prices, info=info,
                     account_currency=page.get("account_currency"), other_currency=page.get("other_currency"),
                     fx=page.get("fx"), live=page.get("live"), as_of=page.get("as_of"), errors=page.get("errors") or [],
-                    first_bought=first.get("date"))
+                    first_bought=first.get("date"), symbol_manual=bool(man and man[0]))
     finally:
         conn.close()

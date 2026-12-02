@@ -105,6 +105,7 @@ export function useStockPrefs() {
 /** Percentage away from the nearest limit: 0.04 = 4% before it is reached. null without a limit or price. */
 export function limitDistance(price: number | null, below: number | null, above: number | null) {
   if (!price) return null
-  const d = [below ? price / below - 1 : null, above ? above / price - 1 : null].filter((x): x is number => x !== null)
+  // how far the price has to fall (as a part of today's price, at most 100%) or rise to reach a limit
+  const d = [below ? 1 - below / price : null, above ? above / price - 1 : null].filter((x): x is number => x !== null)
   return d.length ? Math.min(...d) : null
 }

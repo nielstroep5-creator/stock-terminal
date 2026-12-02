@@ -9,11 +9,21 @@ How the code works and how to run it from source. For how to contribute, see [CO
 Everything goes into one SQLite file: `data/terminal.db`. Raw SEC JSON is cached in `data/raw/`.
 
 ## Setup (once)
+Windows:
 ```
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
+git config core.hooksPath .githooks
 ```
-(macOS / Linux: `python3.12 -m venv .venv` and `.venv/bin/python -m pip install -r requirements.txt`.)
+macOS / Linux:
+```
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+git config core.hooksPath .githooks
+```
+"Start Stock Terminal.bat" / ".command" do the first two lines by themselves when `.venv` is missing.
+The commands below are written for Windows (`.venv\Scripts\python`); on macOS / Linux use `.venv/bin/python`, and
+the `.command` file next to each `.bat` file.
 SEC requires a contact email in requests. The app asks for it on first start (and under
 Settings in the left sidebar); it is saved in `data/settings.json` with your other settings (not committed to git).
 
@@ -105,8 +115,9 @@ Tables: `standard_items`, `financials`, `metrics`, `valuation_daily`, `predecess
   (`data/reports/spotcheck.md`).
 - Numbers that failed a check get a warning sign in the Financials tab and a triangle in Compare charts.
 - The daily update logs each updated company's quality score before and after; new warnings are listed
-  in `data/reports/quality_alerts.md`. `Set up daily update.bat` (double-click once) makes Windows run the
-  update every morning at 07:00.
+  in `data/reports/quality_alerts.md`. `Set up daily update.bat` / `.command` (double-click once; the start file
+  does it by itself) makes Windows / macOS run the update every morning at 07:00 and the earnings watch every 5
+  minutes. The installed app sets up the same two jobs itself (`stockterminal/schedule.py`).
 
 ## Analyst expectations (Yahoo)
 `fetch` also stores analyst data; `python -m stockterminal.analyst` (or `Update analyst data.bat`) refreshes
@@ -121,9 +132,11 @@ Nothing beyond next fiscal year exists for free except the long-term growth rate
 ## The app (step 3)
 - `python -m stockterminal.app` opens the window; `python -m stockterminal.app --serve` runs it in a browser
   at http://127.0.0.1:8765 instead.
-- **Screens:** a left sidebar with Home, Portfolio (and Tax), Watchlist, Screener, ETFs, Compare and Data health;
-  search from anywhere with Ctrl+K or `/`; `?` shows the keyboard shortcuts.
-  The stock page has Overview, Financials, Segments, Ratios, Valuation, Dividends and Estimates.
+- **Screens:** a left sidebar with Home, Portfolio (and Tax), Watchlist (and Earnings), Screener (and Sectors, Data
+  health), ETFs and Compare, plus Alerts behind the bell and Settings; search from anywhere with Ctrl+K or `/`
+  (companies, pages, settings and numbers); `?` shows the keyboard shortcuts.
+  The stock page has Overview, Financials, Segments, Ratios, Valuation, Estimates, Dividends and Ownership; an ETF page
+  has Overview and Holdings.
 - Source of the screen: `ui/` (React + TypeScript + Tailwind). It is built into `stockterminal/app/static/new/`,
   which is in git, so nobody needs Node.js to run the app. **Adding something? Read `ui/DESIGN.md` first**, so
   it looks and works like the rest.
@@ -153,18 +166,71 @@ keyed by ticker); fired alerts in `pf_alerts` (`stockterminal/alerts.py`).
 4. Afterwards set `__version__` to the next `-dev` number.
 
 ## Code layout
-- `stockterminal/config.py` – paths and settings
-- `stockterminal/db.py` – database schema and helpers
-- `stockterminal/sec.py` – SEC downloads
-- `stockterminal/prices.py` – Yahoo downloads
-- `stockterminal/mapping.py` – catalog of standard line items and their XBRL tags
-- `stockterminal/standardize.py` – raw facts -> clean financial statements
-- `stockterminal/metrics.py` – growth, margins, returns, valuation
-- `stockterminal/validate.py` – validation report
-- `stockterminal/quality.py` – data quality score per company (runs on every load)
-- `stockterminal/fetch.py` – command line entry point
-- `stockterminal/check.py` – verification report
-- `stockterminal/filings.py` – per-filing XBRL (segments, company-specific tags)
-- `stockterminal/segments.py` – standardized segment / product / geography data
-- `stockterminal/app/` – desktop app (server.py = local API, static/new/ = the built screen from ui/)
-- `ui/` – source of the new design (`DESIGN.md` = how to build in it, `FEATURES.md` = what moved over)
+Every module starts with a docstring that says what it does; the gist of each:
+
+- `stockterminal/accuracy.py`: Accuracy check: our main annual numbers next to Yahoo's, kept per company in the `accuracy_check` table.
+- `stockterminal/alerts.py`: Alerts: a price limit crossed, a big daily move, results coming or out, a dividend cut, analysts changing their mind.
+- `stockterminal/allocation.py`: Portfolio allocation: how your holdings split by sector, country / region and currency, next to the FTSE All-World (the world index), so you see where you are over- ...
+- `stockterminal/analysis.py`: Portfolio analysis: your portfolio seen as one company, and its risk.
+- `stockterminal/analyst.py`: Analyst expectations from Yahoo Finance (via yfinance): free, no key, US and most listed stocks.
+- `stockterminal/appupdate.py`: Updates of the app itself (not of the data): "Check for updates" in Settings > About and the pop-up at start.
+- `stockterminal/baseline.py`: Data-quality baseline: one report on how good the numbers of all loaded companies are.
+- `stockterminal/check.py`: Quick sanity report of what's in the database.
+- `stockterminal/config.py`: Shared paths and settings.
+- `stockterminal/costs.py`: Portfolio costs: what you paid Trading 212 and others on your trades, and what your ETFs cost you each year.
+- `stockterminal/daily.py`: Daily update of every loaded ticker (run by the Windows scheduled task, or by hand)
+- `stockterminal/datasetup.py`: Company data for a new install, in one click: the S&P 500 starter pack from the download page, or the data of another copy on this computer (for example the code ...
+- `stockterminal/db.py`: SQLite database: schema and small helpers.
+- `stockterminal/diffcheck.py`: Before/after check for data fixes: which numbers did a change move, for every company?
+- `stockterminal/dividends.py`: Everything for the Dividends tab of a stock page: yield, annual dividend, frequency, growth, streaks, payout ratios and the full payment history.
+- `stockterminal/earnings_cal.py`: The Earnings page: when the companies you watch (and hold) report next, what analysts expect, and how their last results compared with the estimate (the surprise) ...
+- `stockterminal/earnings_watch.py`: Earnings watch: notice a company's results within minutes, load the official numbers as soon as they are filed, and alert you with the numbers against what analysts ...
+- `stockterminal/etf.py`: ETFs: fund profile from Yahoo (costs, size, yield, top holdings, sector and asset mix) plus returns, dividends and risk calculated from the stored daily prices.
+- `stockterminal/events.py`: Upcoming company events from Yahoo: earnings dates (with the analysts' expected EPS and revenue), ex-dividend and dividend payment dates, plus the last dividend per ...
+- `stockterminal/fetch.py`: Fetch everything for one or more tickers.
+- `stockterminal/filings.py`: Read each 10-K / 10-Q's own XBRL files for data that SEC companyfacts leaves out.
+- `stockterminal/health.py`: Data health: every company with a number that cannot be right, for the Data health page.
+- `stockterminal/holdings.py`: Full ETF holdings.
+- `stockterminal/insiders.py`: Insider trades (SEC Form 4): what directors, officers and 10% owners bought and sold, for the stock page's Ownership tab and the "insider bought" alert.
+- `stockterminal/investors.py`: Big investors of a stock, for the stock page's Ownership tab
+- `stockterminal/load_index.py`: Load a whole index (or any list of tickers) in one go: resumable, one company at a time.
+- `stockterminal/logos.py`: Company logos: downloaded once per company, kept in data/logos/ (each install its own, never in git).
+- `stockterminal/mapping.py`: Catalog of standard line items and how to find them in SEC XBRL data.
+- `stockterminal/market.py`: Market overview for the home screen: the main US indexes, live quote plus a small chart.
+- `stockterminal/mcapcheck.py`: Market cap checks, so a wrong market cap shows up as a warning instead of going unnoticed.
+- `stockterminal/metrics.py`: Ratios, growth rates and daily valuation computed from the standardized financials.
+- `stockterminal/news.py`: News per stock from Yahoo (yfinance), for the stock and holding pages: title, source, time, a short summary and the link.
+- `stockterminal/own.py`: Your own trades: a portfolio without Trading 212.
+- `stockterminal/pdf.py`: A small PDF writer for reports (A4, Helvetica, text and tables), so the app needs no extra package.
+- `stockterminal/pf_history.py`: Portfolio over time: value and return of your Trading 212 holdings, next to the S&P 500 and the FTSE All-World.
+- `stockterminal/portfolio.py`: Portfolio page: your Trading 212 positions with totals (see trading212.py for the link and the sync).
+- `stockterminal/prices.py`: Free price data and profile info from Yahoo Finance (via yfinance).
+- `stockterminal/quality.py`: Data-quality score per company, refreshed on every load.
+- `stockterminal/quality_report.py`: Data-quality report for many companies at once (written at the end of every batch load).
+- `stockterminal/quote.py`: Live quotes incl. pre-market, after-hours and overnight (24-hour session) prices from Yahoo.
+- `stockterminal/release_notes.py`: Release notes: from CHANGELOG.md to the GitHub release, and from the release back to the update pop-up.
+- `stockterminal/report.py`: Problem reports (Settings > About > Report a problem, and "Report this" on an error page).
+- `stockterminal/schedule.py`: Scheduled jobs of the installed app: the daily update at 07:00 and the earnings watch every 5 minutes.
+- `stockterminal/screener.py`: The Screener page: one row per loaded company with ~70 numbers, so the page can filter, sort and rank all of them at once (the filtering itself happens in the app ...
+- `stockterminal/sec.py`: Free SEC EDGAR data: ticker list, company profile/filings, and all XBRL facts.
+- `stockterminal/sectors.py`: Sector and industry pages: every sector and industry with its companies, the median margins, growth and valuation of the group, and where each company ranks inside ...
+- `stockterminal/segments.py`: Standardized revenue / operating income by business segment, product and geography.
+- `stockterminal/selftest.py`: Quick self-test: does the app still start and answer? Run before every push.
+- `stockterminal/settings.py`: Per-user settings, saved in data/settings.json (each install keeps its own; data/ is not in git).
+- `stockterminal/splitbasis.py`: Real stock splits vs spin-offs.
+- `stockterminal/spotcheck.py`: Spot-check: compare the most-used numbers of random loaded companies with Yahoo Finance.
+- `stockterminal/standardize.py`: Turn raw XBRL facts into clean, comparable financial statements.
+- `stockterminal/starter.py`: Starter pack: everything the app shows for every loaded company, in one compressed file, so a new user doesn't have to download the S&P 500 from scratch (hours).
+- `stockterminal/summary.py`: Morning summary to your phone (ntfy): one message with how your holdings did, the biggest movers, what is coming up this week and how many alerts wait in the app.
+- `stockterminal/tax.py`: Dutch box 3 overview per year for your portfolio (Trading 212, or your own trades from own.py): an aid with your own numbers, not tax advice.
+- `stockterminal/trading212.py`: Trading 212 link: read-only access to your own account through the Trading 212 Public API (beta).
+- `stockterminal/update.py`: Keep one ticker (or all) up to date: prices + daily valuation, analyst snapshot, and new SEC filings.
+- `stockterminal/validate.py`: Validation report for the standardized financials.
+- `stockterminal/watchlist.py`: Watchlists: your own named lists of stocks and ETFs (the Watchlist page and the star on every stock page).
+- `stockterminal/xray.py`: ETF X-ray: look through your ETFs to the companies inside and add them to the shares you hold yourself, so you see where your money really is.
+- `stockterminal/app/`: the desktop app (`__main__.py` = the window and the single-instance check, `server.py` = the
+  local API, `static/new/` = the built screen from `ui/`, never edited by hand)
+- `ui/`: source of the screen (React + TypeScript + Tailwind); `ui/DESIGN.md` = how to build in it
+- `packaging/`: the installed app (PyInstaller recipe, launcher, background-job helper, Windows installer,
+  `build-constraints.txt` = the exact package versions of a build)
+- `docs/`: the download page (GitHub Pages) and the screenshots

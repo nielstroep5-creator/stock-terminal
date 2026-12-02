@@ -1,0 +1,18 @@
+# Exact versions for the installed app (.github/workflows/build-app.yml: pip install -r requirements.txt -c this file),
+# so two builds of one tag are the same program. A code copy keeps following requirements.txt (newest allowed).
+# Raise a version here on purpose, in its own commit, after the self-test passed with it.
+requests==2.34.2
+yfinance==1.8.0
+curl_cffi==0.17.0
+pandas==3.1.2
+numpy==2.5.5
+tabulate==0.10.0
+fastapi==0.165.0
+starlette==1.10.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+uvicorn==0.55.0
+pywebview==6.2.1
+pillow==13.0.0
+lxml==6.2.1
+pyinstaller==6.22.3

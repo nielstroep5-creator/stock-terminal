@@ -14,12 +14,27 @@ if not "%~1"=="updated" (
   set "ST_BEFORE="
   where git >nul 2>nul && (
     git config core.hooksPath .githooks
-    git rev-parse --abbrev-ref --symbolic-full-name @{u} >nul 2>nul || git branch --set-upstream-to=origin/master >nul 2>nul
+    rem follow the branch this copy is on (master, or a release/X.Y branch), the same as the Mac start file
+    git rev-parse --abbrev-ref --symbolic-full-name @{u} >nul 2>nul || for /f %%b in ('git branch --show-current 2^>nul') do git branch --set-upstream-to=origin/%%b >nul 2>nul
     for /f %%h in ('git rev-parse HEAD 2^>nul') do set "ST_BEFORE=%%h"
     echo Checking for updates...
     git pull --ff-only --quiet >nul 2>nul || echo Could not get the latest code from GitHub, starting the current version.
   )
   "%~f0" updated
+)
+
+rem no .venv yet (a fresh download): make it with Python 3.12, or say what is missing instead of closing without a word
+if not exist ".venv\Scripts\python.exe" (
+  echo Setting up Python for Stock Terminal, the first time only...
+  py -3.12 -m venv .venv >nul 2>nul || python -m venv .venv >nul 2>nul
+)
+if not exist ".venv\Scripts\python.exe" (
+  echo.
+  echo Stock Terminal needs Python 3.12, which was not found on this PC.
+  echo Install it from https://www.python.org/downloads/ ^(tick "Add python.exe to PATH"^) and double-click this file again.
+  echo Or download the installer instead: https://nielstroep5-creator.github.io/stock-terminal/
+  pause
+  exit /b 1
 )
 
 fc /b requirements.txt ".venv\requirements.installed" >nul 2>nul || (
