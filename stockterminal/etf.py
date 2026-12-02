@@ -214,6 +214,38 @@ def dividends(conn, ticker, price):
                 recent=[dict(date=d, amount=a) for d, a in reversed(rows[-12:])])
 
 
+def sector_weights(rows):
+    """{sector: share} of a holdings list [(weight, company sector)] from the company data, in the same names as
+    Yahoo's fund sectors ("Financials"); None when the companies in the database cover less than 90% of the fund."""
+    from .allocation import _sector
+    w, covered = {}, 0.0
+    for weight, sector in rows:
+        if sector and weight:
+            k = _sector(sector)
+            w[k] = w.get(k, 0) + weight
+            covered += weight
+    return {k: v / covered for k, v in w.items()} if covered > 0.9 else None
+
+
+def _from_report(conn, t, prof):
+    """One source per page: when the fund's own holdings list is stored (SEC report or the issuer's file), the
+    Overview's top 10, count and sectors come from it, like the Holdings tab (Yahoo's top 10 differed: 7.7% vs 7.90%,
+    504 vs 503 holdings, "Financials" vs "Financial Services")."""
+    rows = conn.execute("""SELECT h.ticker, h.name, h.weight, h.asset, c.sector FROM etf_holdings h
+                           LEFT JOIN companies c ON c.ticker=h.ticker WHERE h.etf=? ORDER BY h.rank""", (t,)).fetchall()
+    if not rows:
+        prof["top_source"] = "yahoo"
+        return
+    stocks = [r for r in rows if r[3] != "STIV"]
+    prof["holdings"] = [dict(symbol=r[0] or "", name=db.readable_name(r[1]) if (r[1] or "").isupper() else r[1], weight=r[2])
+                        for r in stocks[:10]]
+    prof["holdings_count"] = len(stocks) or len(rows)
+    prof["top_source"] = "report"
+    sec = sector_weights([(r[2], r[4]) for r in stocks])
+    if sec:
+        prof["sectors"], prof["sectors_source"] = sec, "own"
+
+
 def summary(conn, ticker):
     t = ticker.upper()
     r =conn.execute("SELECT * FROM etfs WHERE ticker=?", (t,)).fetchone()
@@ -236,6 +268,8 @@ def summary(conn, ticker):
                    high_52w=max(close[i1:]), low_52w=min(close[i1:]), first_date=dates[0],
                    returns=returns(dates, close, adj), years=calendar_years(dates, adj), risk=risk(dates, adj),
                    dividends=dividends(conn, t, close[-1]))
+    if prof:
+        _from_report(conn, t, prof)
     # which holdings are also in this database (to link to their stock page)
     if prof and prof.get("holdings"):
         syms = [h["symbol"] for h in prof["holdings"]]

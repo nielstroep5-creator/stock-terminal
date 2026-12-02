@@ -65,8 +65,11 @@ def fetch(symbol):
             out["last_dividend"] = float(divs.iloc[-1])
             out["last_dividend_date"] = _iso(divs.index[-1])
             import pandas as pd
-            year_ago = divs.index[-1] - pd.Timedelta(days=370)
-            out["dividends_per_year"] = int((divs.index > year_ago).sum())
+            from .dividends import _per_year_n
+            # payments in the year up to the last one, as a pattern (12, 4, 2, 1): a window of 370 days caught
+            # the payment of a year earlier too ("5 times a year" for a quarterly payer)
+            year_ago = divs.index[-1] - pd.Timedelta(days=345)
+            out["dividends_per_year"] = _per_year_n(int((divs.index > year_ago).sum()))
             out["dividend_history"] = [[_iso(d), float(v)] for d, v in divs.iloc[-8:].items()]
     except Exception:  # noqa: BLE001  dividends are a nice extra
         pass
@@ -238,6 +241,13 @@ def rate_surprise(est, act):
     return dict(step=step, surprise=s, reasons=[f"EPS {act:.2f} vs {est:.2f} expected ({s * 100:+.1f}%)"])
 
 
+def _pattern(n):
+    """A stored count of payments as the pattern (12, 4, 2, 1): data stored before 1.3 counted 5 for a quarterly
+    payer, and it stays stored for up to a day."""
+    from .dividends import _per_year_n
+    return _per_year_n(n) if isinstance(n, int) and n > 0 else n
+
+
 def rate_dividend(per_share, previous):
     """A dividend that was paid: against the one before it."""
     if not per_share or not previous:
@@ -351,12 +361,12 @@ def portfolio_calendar(refresh=False):
                         if len(done) >= 2 and (kind == "dividend_payment" or done[-1][0] == d):
                             rt = rate_dividend(done[-1][1], done[-2][1])
                     items.append(dict(base, type=kind, date=d, per_share=per * scale if per else None, estimate=est,
-                                      estimate_currency=div_cur, per_year=e.get("dividends_per_year"),
+                                      estimate_currency=div_cur, per_year=_pattern(e.get("dividends_per_year")),
                                       rating=rt, rating_kind="result" if rt else None))
             known = [_day(e.get("ex_dividend"))] if _day(e.get("ex_dividend")) else []
             for d in expected_ex_dividends(e, today, today + dt.timedelta(days=AHEAD_DAYS), known):
                 items.append(dict(base, type="ex_dividend", date=d.isoformat(), expected=True, per_share=per * scale if per else None,
-                                  estimate=est, estimate_currency=div_cur, per_year=e.get("dividends_per_year"),
+                                  estimate=est, estimate_currency=div_cur, per_year=_pattern(e.get("dividends_per_year")),
                                   rating=None, rating_kind=None))
         hidden = portfolio.hidden()                 # holdings you hid: not in the calendar
         for day, tick, name, amount, cur, gross in conn.execute(

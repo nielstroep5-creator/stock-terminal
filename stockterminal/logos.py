@@ -150,6 +150,9 @@ def family_domain(family):
     return None
 
 
+_net = {"answered": False, "offline_until": 0.0}   # did any logo source answer (this fetch); no-network pause
+
+
 def _get(url, why=None):
     import requests
     try:
@@ -158,6 +161,7 @@ def _get(url, why=None):
         if why is not None:
             why.append(f"{url}: {type(e).__name__}")
         return None
+    _net["answered"] = True
     ok = r.status_code == 200 and r.headers.get("content-type", "").startswith("image/") and len(r.content) >= 100
     if why is not None:
         why.append(f"{url}: {r.status_code} {r.headers.get('content-type', '')} {len(r.content)} bytes")
@@ -198,6 +202,9 @@ def fetch(t, say=None, why=None):
     """Download the logo of one ticker. True when one was saved. `why`: a list that gets every try (for -v)."""
     DIR.mkdir(parents=True, exist_ok=True)
     f = _files(t)
+    if time.time() < _net["offline_until"]:
+        return False                                 # no internet a minute ago: don't wait for time-outs again
+    _net["answered"] = False
     if why is not None:
         why.append(f"database: website / fund company = {_info(t)}")
     for where, url, min_px in _candidates(t):
@@ -212,6 +219,13 @@ def fetch(t, say=None, why=None):
             if say:
                 say(f"logo {t}: {where}")
             return True
+    if not _net["answered"]:
+        # nothing answered at all: no internet, not "this company has no logo". Remembering a miss here kept
+        # every logo away for 30 days after a day offline; pause a few minutes instead
+        _net["offline_until"] = time.time() + 300
+        if say:
+            say(f"logo {t}: no connection")
+        return False
     f["miss"].write_text(dt.date.today().isoformat(), encoding="utf-8")
     if say:
         say(f"logo {t}: none found")

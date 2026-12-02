@@ -1,13 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, Eye, EyeOff } from 'lucide-react'
-import { useMemo } from 'react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { AlertBell } from '@/components/app/AlertBell'
 import { Link, useNavigate } from 'react-router-dom'
 import { NewsCard } from '@/components/app/News'
-import { Card, Page } from '@/components/app/Page'
+import { Card, Page, Title } from '@/components/app/Page'
 import { Empty, H2, Kv, Stat, HowToRead } from '@/components/app/bits'
 import { EChart, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { ChangePill } from '@/components/ui/pill'
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
@@ -20,14 +21,15 @@ import { sinceDate } from '@/pages/compare/state'
 import { CUR_SYM, CurrencySwitch, cash, pctTxt, qty, sharePrice, t212Symbol, useMoney } from './common'
 import type { Fx, N, Position } from './common'
 import { Logo } from '@/components/app/Logo'
+import { StockSkeleton } from '@/components/app/Skeleton'
 
 type Trade = { date: string; side: 'BUY' | 'SELL'; type: string; quantity: N; price: N; currency: string; amount: N; fees: N; chart_price?: N }
 type Div = { date: string; quantity: N; amount: N; per_share: N; type: string }
 type Info = Record<string, string | number | undefined>
 type HoldingData = {
-  found: boolean; t212_ticker: string; name: string; isin: string | null; currency: string | null; symbol: string | null; us_ticker: string | null
+  found: boolean; source?: string | null; t212_ticker: string; name: string; isin: string | null; currency: string | null; symbol: string | null; us_ticker: string | null
   loaded: 'etf' | 'stock' | 'no' | null; hidden?: boolean; position: Position | null; trades: Trade[]; dividends: Div[]; prices: { dates: string[]; close: number[] }
-  info: Info; account_currency: string; other_currency: string | null; fx: Fx; live: boolean; as_of: string | null; errors: string[]; first_bought: string | null
+  info: Info; symbol_manual?: boolean; account_currency: string; other_currency: string | null; fx: Fx; live: boolean; as_of: string | null; errors: string[]; first_bought: string | null
 }
 const RANGES = ['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y', '10Y', 'Max']
 const has = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -41,7 +43,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
   const { m, ms } = useMoney(h?.account_currency, h?.other_currency, h?.fx?.rate)
   const back = <Button asChild variant="ghost" size="sm" className="-ml-2 self-start"><Link to="/portfolio"><ArrowLeft /> Portfolio</Link></Button>
 
-  if (stored.isLoading) return <Page title=""><Card><Empty>Loading…</Empty></Card></Page>
+  if (stored.isLoading) return <StockSkeleton label="Loading this holding…" />
   if (!h || !h.found) return <Page title="Holding">{back}<Card><Empty>This holding is not in your portfolio.</Empty></Card></Page>
 
   const p = h.position
@@ -56,8 +58,10 @@ export function HoldingPage({ t212 }: { t212: string }) {
       <div className="flex flex-wrap items-start gap-4">
         <Logo t={h.us_ticker || h.symbol} size={44} />
         <div className="min-w-0">
+          <Title text={sym} />
           <h1 className="text-[22px] font-bold tracking-tight">{h.name} <span className="font-medium text-muted-foreground">({sym})</span></h1>
           <div className="mt-0.5 text-[13px] text-muted-foreground">{sub}</div>
+          {!h.us_ticker && h.t212_ticker.endsWith('_EQ') && <SymbolEdit t212={h.t212_ticker} symbol={h.symbol} manual={!!h.symbol_manual} />}
           {p && (
             <div className="mt-2 flex items-baseline gap-2">
               <span className="num text-[26px] font-bold">{sharePrice(p.current_price, p.currency)}</span>
@@ -107,15 +111,17 @@ export function HoldingPage({ t212 }: { t212: string }) {
           {h.trades.length ? (
             <div className="overflow-x-auto">
               <table className="tbl tight">
-                <thead><tr><th>Date</th><th /><th>Shares</th><th>Price</th><th>Amount</th><th>Fees</th></tr></thead>
+                <thead><tr><th>Date</th><th><span className="sr-only">Name</span></th><th>Shares</th><th>Price</th><th>Amount</th><th>Fees</th></tr></thead>
                 <tbody>
                   {h.trades.map((t, i) => (
                     <tr key={i}>
                       <td>{day(t.date)}</td>
                       <td className={cn('font-medium', t.side === 'BUY' ? 'text-up' : 'text-down')}>{t.type === 'TRADE' ? (t.side === 'BUY' ? 'Buy' : 'Sell') : (t.type || '').replace(/_/g, ' ').toLowerCase()}</td>
-                      <td>{qty(t.quantity)}</td>
+                      {/* "Buy" / "Sell" says the direction: shares and amount without a sign, the same for every source
+                          (Trading 212 books sells as negative numbers, your own trades as positive ones) */}
+                      <td>{qty(has(t.quantity) ? Math.abs(t.quantity) : t.quantity)}</td>
                       <td>{t.price ? sharePrice(t.price, t.currency) : '–'}</td>
-                      <td>{m(t.amount)}</td>
+                      <td>{m(has(t.amount) ? Math.abs(t.amount) : t.amount)}</td>
                       <td className="text-muted-foreground">{t.fees ? m(t.fees) : '–'}</td>
                     </tr>
                   ))}
@@ -131,7 +137,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
           {h.dividends.length ? (
             <div className="overflow-x-auto">
               <table className="tbl tight">
-                <thead><tr><th>Paid</th><th>Shares</th><th>Per share</th><th>Received</th></tr></thead>
+                <thead><tr><th>{h.source === 'own' ? 'Ex-date' : 'Paid'}</th><th>Shares</th><th>Per share</th><th>Received</th></tr></thead>
                 <tbody>
                   {h.dividends.map((d, i) => (
                     <tr key={i}>
@@ -272,5 +278,47 @@ function HideButton({ t212, hidden }: { t212: string; hidden: boolean }) {
         {hidden ? <Eye /> : <EyeOff />}
       </Button>
     </Hint>
+  )
+}
+
+/** The Yahoo symbol behind a non-US holding, with a way to choose it by hand when the automatic match is wrong or
+ *  missing (a listing on another exchange, a renamed fund). */
+function SymbolEdit({ t212, symbol, manual }: { t212: string; symbol: string | null; manual: boolean }) {
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState(symbol ?? '')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async (value: string) => {
+    setBusy(true)
+    setErr('')
+    try {
+      await api.put(`/api/portfolio/holding/${encodeURIComponent(t212)}/symbol`, { symbol: value })
+      setOpen(false)
+      for (const k of ['pf', 'portfolio', 'tax']) void qc.invalidateQueries({ queryKey: [k] })
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save')
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!open)
+    return (
+      <div className="mt-0.5 text-xs text-muted-foreground">
+        {symbol ? <>Prices from Yahoo <span className="font-medium text-foreground">{symbol}</span>{manual ? ' (chosen by you)' : ''}</> : 'No Yahoo symbol found, so no prices or chart'}
+        {' · '}
+        <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => { setText(symbol ?? ''); setOpen(true) }}>{symbol ? 'Change' : 'Choose one'}</button>
+      </div>
+    )
+  return (
+    <form className="mt-1.5 flex flex-wrap items-center gap-2 text-xs" onSubmit={(e) => { e.preventDefault(); void save(text) }}>
+      <label htmlFor="yahoo-symbol" className="text-muted-foreground">Yahoo symbol</label>
+      <Input id="yahoo-symbol" value={text} onChange={(e) => setText(e.target.value)} placeholder="VUSA.L" spellCheck={false} autoFocus className="h-7 w-32 text-xs" />
+      <Button size="sm" variant="default" type="submit" disabled={busy || !text.trim()}>{busy && <Loader2 className="animate-spin" />} Save</Button>
+      {manual && <Button size="sm" type="button" disabled={busy} onClick={() => void save('')}>Automatic again</Button>}
+      <Button size="sm" variant="ghost" type="button" onClick={() => setOpen(false)}>Cancel</Button>
+      <span className="basis-full text-muted-foreground">As on finance.yahoo.com: ASML.AS for Amsterdam, VUSA.L for London, SAP.DE for Xetra. It must trade in the holding's currency.</span>
+      {err && <span className="basis-full text-down">{err}</span>}
+    </form>
   )
 }

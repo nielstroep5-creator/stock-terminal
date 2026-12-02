@@ -3,7 +3,8 @@ import { ArrowDown, ArrowRight, ArrowUp, ChartLine, Info, Plus, RefreshCw, Searc
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { Card, Page } from '@/components/app/Page'
+import { TrackRecent } from '@/lib/recent'
+import { Card, Page, Title } from '@/components/app/Page'
 import { Bars, H2, Kv } from '@/components/app/bits'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
@@ -18,18 +19,20 @@ import { api } from '@/lib/api'
 import { big, dateAxis, day, fmt, money, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
-import { cn } from '@/lib/utils'
+import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
-import { ExtendedPrice, etDay, etTime } from '@/components/app/ExtendedPrice'
+import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
+import { StockSkeleton, TableBones } from '@/components/app/Skeleton'
 
 type N = number | null | undefined
-type EtfRow = { ticker: string; name: string; family?: string; category?: string; expense_ratio: N; total_assets: N; yield: N; close: N; change?: N; live?: boolean; date?: string | null }
+type EtfRow = { ticker: string; name: string; family?: string; category?: string; expense_ratio: N; total_assets: N; yield: N; close: N; change?: N; live?: boolean; date?: string | null; r_1y?: N; r_3y?: N; r_5y?: N }
 type Profile = {
   name: string; family?: string; category?: string; exchange?: string; description?: string; inception?: string
   expense_ratio: N; total_assets: N; pe: N; beta_3y: N; nav: N; turnover: N; avg_volume: N; yield: N
   holdings?: { symbol: string; name: string; weight: number; loaded?: boolean }[]; holdings_count?: number
   sectors?: Record<string, number>; assets?: Record<string, number>
+  top_source?: 'report' | 'yahoo'; sectors_source?: 'own'; holdings_as_of?: string | null; holdings_source?: string | null
 }
 type EtfInfo = {
   ticker: string; profile: Profile | null; has_prices: boolean; price: N; price_date?: string; change: N; high_52w: N; low_52w: N; first_date?: string
@@ -53,34 +56,70 @@ const monthYear = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('e
 const ASSET_WORD: Record<string, string> = { Stocks: 'an equity', Bonds: 'a bond', 'Cash & money market': 'a money market' }
 
 /* ------------------------------------------------------------------ the ETFs page */
+// the ETFs list: sortable by any column (remembered); returns are total returns, 3 and 5 years per year
+const ETF_COLS: { k: keyof EtfRow; label: string; tip?: string; text?: boolean }[] = [
+  { k: 'name', label: 'Fund', text: true }, { k: 'ticker', label: 'Ticker', text: true }, { k: 'category', label: 'Category', text: true },
+  { k: 'close', label: 'Price' }, { k: 'change', label: 'Today' }, { k: 'r_1y', label: '1 year', tip: 'Total return over the past year: price plus dividends, reinvested.' },
+  { k: 'r_3y', label: '3 years', tip: 'Total return per year over the past 3 years, dividends reinvested.' }, { k: 'r_5y', label: '5 years', tip: 'Total return per year over the past 5 years, dividends reinvested.' },
+  { k: 'total_assets', label: 'Assets' }, { k: 'expense_ratio', label: 'Expense ratio', tip: 'Yearly cost of the fund, taken from its value.' },
+  { k: 'yield', label: 'Yield', tip: 'Dividends of the last 12 months divided by the price, as on the fund\'s own page.' },
+]
+
 export function EtfsPage() {
   const nav = useNavigate()
+  const { pref, setPref } = useSettings()
   const stored = useQuery({ queryKey: ['etfs'], queryFn: () => api.get<EtfRow[]>('/api/etfs') })
   const live = useQuery({ queryKey: ['etfs', 'live'], queryFn: () => api.get<EtfRow[]>('/api/etfs?live=1'), refetchInterval: 60_000, retry: false })
   const popular = useQuery({ queryKey: ['etfs', 'popular'], queryFn: () => api.get<{ ticker: string; name: string }[]>('/api/etfs/popular'), retry: false })
-  const rows = live.data ?? stored.data ?? []
+  const [sk, sd] = pref<string>('ui2', 'etfs_sort', 'total_assets:desc').split(':') as [keyof EtfRow, string]
+  const rows = useMemo(() => {
+    const r = [...(live.data ?? stored.data ?? [])]
+    const s = sd === 'asc' ? 1 : -1
+    return r.sort((a, b) => {
+      const x = a[sk], y = b[sk]
+      if (x === null || x === undefined || x === '') return 1
+      if (y === null || y === undefined || y === '') return -1
+      return typeof x === 'string' ? s * x.localeCompare(String(y)) : s * ((x as number) - (y as number))
+    })
+  }, [live.data, stored.data, sk, sd])
+  const sortBy = (k: string, text?: boolean) => setPref('ui2', 'etfs_sort', k === sk ? `${k}:${sd === 'asc' ? 'desc' : 'asc'}` : `${k}:${text ? 'asc' : 'desc'}`)
+  const lastDay = !rows.some((r) => r.live)
   return (
     <Page title="ETFs" actions={<span className="text-[13px] text-muted-foreground">{rows.length} ETFs. Add one with the search (for example VOO, SCHD or XLK).</span>}>
       <Card className="min-w-0 overflow-x-auto">
-        <table className="tbl left-2-4">
+        <table className="tbl sticky-first left-3">
           <thead>
-            <tr><th>Fund</th><th>Ticker</th><th>Category</th><th>Family</th><th>Price</th><th>{rows.some((r) => r.live) ? 'Today' : <Hint label={`No live prices: the change of the last stored day${rows[0]?.date ? ` (${day(rows[0].date)})` : ''}`}><span className="cursor-help">Last day</span></Hint>}</th><th>Assets</th><th>Expense ratio</th><th>Yield</th></tr>
+            <tr>
+              {ETF_COLS.map((c) => {
+                const label = c.k === 'change' && lastDay ? 'Last day' : c.label
+                const tip = c.k === 'change' && lastDay ? `No live prices: the change of the last stored day${rows[0]?.date ? ` (${day(rows[0].date)})` : ''}` : c.tip
+                const btn = (
+                  <button type="button" onClick={() => sortBy(c.k, c.text)} className={cn('inline-flex items-center gap-1 hover:text-foreground', c.k === sk && 'font-semibold text-foreground')}>
+                    {label}
+                    {c.k === sk && (sd === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+                  </button>
+                )
+                return <th key={c.k} aria-sort={c.k === sk ? (sd === 'asc' ? 'ascending' : 'descending') : undefined}>{tip ? <Hint label={tip}>{btn}</Hint> : btn}</th>
+              })}
+            </tr>
           </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.ticker} className="cursor-pointer" onClick={() => nav(`/etf/${r.ticker}`)}>
+          <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
+            {rows.map((r, i) => (
+              <tr key={r.ticker} tabIndex={i === 0 ? 0 : -1} className="cursor-pointer" onClick={() => nav(`/etf/${r.ticker}`)}>
                 <td className="max-w-80 truncate font-medium">{r.name}</td>
                 <td className="font-semibold">{r.ticker}</td>
-                <td className="text-muted-foreground">{r.category || '–'}</td>
-                <td className="max-w-52 truncate text-muted-foreground">{r.family || '–'}</td>
+                <td className="max-w-52 truncate text-muted-foreground" title={r.family || undefined}>{r.category || '–'}</td>
                 <td>{fmt(r.close, 'usdps')}</td>
                 <td className={tone(r.change)}>{has(r.change) ? pctSigned(r.change) : ''}</td>
+                <td className={tone(r.r_1y)}>{has(r.r_1y) ? pctSigned(r.r_1y) : '–'}</td>
+                <td className={tone(r.r_3y)}>{has(r.r_3y) ? pctSigned(r.r_3y) : '–'}</td>
+                <td className={tone(r.r_5y)}>{has(r.r_5y) ? pctSigned(r.r_5y) : '–'}</td>
                 <td>{r.total_assets ? big(r.total_assets) : '–'}</td>
                 <td>{fmt(r.expense_ratio, 'pct2')}</td>
                 <td>{fmt(r.yield, 'pct2')}</td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={9} className="py-10! text-center! text-muted-foreground">{stored.isLoading ? 'Loading…' : 'No ETFs yet. Add one with the search.'}</td></tr>}
+            {!rows.length && <tr><td colSpan={ETF_COLS.length} className="py-10! text-center! text-muted-foreground">{stored.isLoading ? 'Loading…' : 'No ETFs yet. Add one with the search.'}</td></tr>}
           </tbody>
         </table>
       </Card>
@@ -159,7 +198,7 @@ export function EtfPage() {
         </Card>
       </main>
     )
-  if (!info) return <main className="p-6 text-muted-foreground">Loading {t}…</main>
+  if (!info) return <StockSkeleton label={`Loading ${t}…`} />
   const p = info.profile
   // a bare /etf/SPY (search, lists, links) opens on the Overview tab, so the tab is underlined
   if (params.tab !== tab || (tab === 'holdings' && !p?.holdings_count)) return <Navigate to={`/etf/${t}/overview`} replace />
@@ -171,7 +210,7 @@ export function EtfPage() {
 
   return (
     <main className={cn('flex flex-col gap-5 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
-      <header className="flex flex-wrap items-start gap-x-4 gap-y-3">
+      <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Logo
           t={t}
           size={44}
@@ -179,6 +218,8 @@ export function EtfPage() {
         />
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <Title text={t} />
+            <TrackRecent t={t} kind="etf" name={p?.name} />
             <h1 className="text-[22px] leading-7 font-bold tracking-tight">{p?.name ?? t}</h1>
             <span className="self-center rounded bg-secondary px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">ETF</span>
             <span className="text-muted-foreground">{[t, p?.family, p?.category].filter(Boolean).join(' · ')}</span>
@@ -186,22 +227,26 @@ export function EtfPage() {
           {info.price ? (
             <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <span className="num text-[26px] leading-8 font-bold tracking-tight">{money(info.price)}</span>
-              <ChangePill value={info.change}>{abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(info.change).replace(/^[+−]/, '')})` : pctSigned(info.change)}</ChangePill>
-              <span className="text-xs text-muted-foreground">USD · {when}</span>
+              <ChangePill value={info.change}>{abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(info.change)})` : pctSigned(info.change)}</ChangePill>
+              {/* on its own line at every width: inline, the longer live text ("Close Dec 1, 4:00 PM ET") wrapped and pushed the page down */}
+              <span className="basis-full text-xs text-muted-foreground">USD · {when}</span>
             </div>
           ) : null}
-          {info.price && ext ? <ExtendedPrice ext={ext} /> : null}
+          {info.price && ext ? (
+            <ExtendedPrice ext={ext} />
+          ) : info.price && settings.show_extended && !live.data && outsideRegularHours() ? (
+            <div aria-hidden className="mt-1 h-5" />
+          ) : null}
         </div>
-        <div className="grow" />
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex items-center gap-2">
-            {mins !== null && <span className="text-xs text-muted-foreground">{mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>}
+        <div className="flex flex-col items-end gap-1.5 max-sm:col-span-2 max-sm:items-start">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-sm:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             <Hint label="Refresh: live price and prices"><Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}><RefreshCw className={cn(busy && 'animate-spin')} /></Button></Hint>
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} etf />
             <Button asChild><Link to={`/compare?t=${t}&v=price`}><ChartLine /> Compare</Link></Button>
           </div>
-          {note && <span className="max-w-xs text-right text-xs text-muted-foreground">{note}</span>}
+          {note && <span className="max-w-xs text-right text-xs text-muted-foreground max-sm:text-left">{note}</span>}
         </div>
       </header>
       <TabLinks label="Sections of this ETF" tabs={[{ to: `/etf/${t}/overview`, label: 'Overview' }, ...(p?.holdings_count ? [{ to: `/etf/${t}/holdings`, label: 'Holdings' }] : [])]} />
@@ -277,7 +322,7 @@ function PriceCard({ t }: { t: string }) {
       ...o,
       grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
       xAxis: { ...o.xAxis, type: 'category', data: view.dates, boundaryGap: !!view.ohlc, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(view.dates) } },
-      yAxis: { ...o.yAxis, position: 'right', scale: !!view.ohlc, axisLabel: { ...o.yAxis.axisLabel, formatter: total ? (v: number) => `${v}%` : undefined } },
+      yAxis: { ...o.yAxis, position: 'right', scale: true, axisLabel: { ...o.yAxis.axisLabel, formatter: total ? (v: number) => `${v}%` : undefined } },
       tooltip: view.ohlc
         ? { ...o.tooltip, formatter: (p: { dataIndex: number }[]) => { const d = view.ohlc![p[0].dataIndex]; return `${view.dates[p[0].dataIndex]}<br>Open <b>$${d[0].toFixed(2)}</b> · Close <b>$${d[1].toFixed(2)}</b><br>Low <b>$${d[2].toFixed(2)}</b> · High <b>$${d[3].toFixed(2)}</b>` } }
         : { ...o.tooltip, valueFormatter: (x: number) => (total ? `${x > 0 ? '+' : ''}${x.toFixed(2)}%` : `$${x.toFixed(2)}`) },
@@ -315,7 +360,7 @@ function PriceCard({ t }: { t: string }) {
           </Button>
         </Hint>
       </div>
-      {option ? <EChart option={option} className="h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading…' : 'No prices'}</div>}
+      {option ? <EChart option={option} className="h-auto min-h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading…' : 'No prices'}</div>}
     </Card>
   )
 }
@@ -428,13 +473,16 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
                     </button>
                   ))}
                 </div>
-                <p className="mt-2 text-xs text-muted-foreground">The top 10 are {fmt(top10, 'pct')} of the fund.</p>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  The top 10 are {fmt(top10, 'pct')} of the fund. {p.top_source === 'report' ? `From the fund's holdings report${p.holdings_as_of ? ` of ${day(p.holdings_as_of)}` : ''}, like the Holdings tab (which also shows today's weights).` : 'From Yahoo Finance.'}
+                </p>
               </>
             ) : <p className="text-muted-foreground">No holdings published.</p>}
           </Card>
           <Card className="p-4">
             <H2>Sectors</H2>
             {sectors.length ? <Bars items={sectors} color={c.primary} /> : <p className="text-muted-foreground">No sector data.</p>}
+            {sectors.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{p.sectors_source === 'own' ? 'Sectors of the holdings in the report, from the company data in your database.' : 'Sector weights from Yahoo Finance.'}</p>}
             {assets.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t pt-3 text-[13px]">
                 {assets.map(([a, v]) => <span key={a}><b className="num">{fmt(v, 'pct')}</b> <span className="text-muted-foreground">{a}</span></span>)}
@@ -502,7 +550,7 @@ function EtfHoldings({ t }: { t: string }) {
       return dir === 'desc' ? -cmp : cmp
     })
   }, [d, find, sortK, dir])
-  if (!d) return <Card className="p-4 text-muted-foreground">{stored.isError ? 'Could not load the holdings.' : 'Loading holdings…'}</Card>
+  if (!d) return stored.isError ? <Card className="p-4 text-muted-foreground">Could not load the holdings.</Card> : <TableBones rows={12} />
   const assetTop = Object.entries(d.assets ?? {}).sort((a, b) => b[1] - a[1])[0]
   const top5 = d.holdings.filter((h) => h.ticker).slice(0, 5).map((h) => `${niceName(h.name)} at ${fmt(h.weight, 'pct')}`)
   const asOf = d.as_of ? day(d.as_of) : ''

@@ -1323,6 +1323,21 @@ def standardize_company(conn, cik, ticker):
         same = x.orig and x.value and abs(x.orig / x.value - 1) < 0.02     # first version wrong too?
         results[pk][k] = replace(x, value=x.value * fac, orig=x.orig * fac if same else x.orig,
                                  method="scale_fixed", versions=())
+    # A Q4 count derived as 4 x year - 3 quarters was made from the unscaled numbers and has no EPS of its
+    # own to check against, so it stayed 716 next to 716 million (and its EPS, net income / that count,
+    # became millions of dollars). Once counts of an item were scaled, any count still about 1,000x or
+    # 1,000,000x off the item's usual size gets the same treatment.
+    for sk in sorted({k for _, k, _ in fixes if k.startswith("shares_")}):
+        med = _med(sk)
+        for pk, vals in results.items():
+            x = vals.get(sk)
+            if not med or not x or not x.value or 0.2 <= abs(x.value) / med <= 5:
+                continue
+            fac = next((f for f in (1e3, 1e6, 1e-3, 1e-6) if 0.5 <= abs(x.value) / med * f <= 2), None)
+            if fac:
+                same = x.orig and abs(x.orig / x.value - 1) < 0.02
+                results[pk][sk] = replace(x, value=x.value * fac, orig=x.orig * fac if same else x.orig,
+                                          method="scale_fixed", versions=())
 
     # 1b) share count sanity. Filings sometimes contain a scaling mistake (Apple's 10-Q for
     #     March 2014 reports shares outstanding 1000x too small). Compare with the weighted

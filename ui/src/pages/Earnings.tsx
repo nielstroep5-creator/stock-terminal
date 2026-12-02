@@ -27,7 +27,7 @@ type Result = {
   revenue?: N; revenue_est?: N; revenue_pct?: N; press_url?: string | null
 }
 type Co = { ticker: string; name: string; held: boolean; lists: string[]; next: Next | null; results: Result[]; beats: number; counted: number; avg_surprise: N }
-type Cal = { today: string; scope: string; companies: Co[]; missing: string[]; etfs: string[]; held_count: number; lists: { id: number; name: string; count: number }[] }
+type Cal = { today: string; scope: string; companies: Co[]; missing: string[]; stale?: number; etfs: string[]; held_count: number; lists: { id: number; name: string; count: number }[] }
 
 const has = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const eps = (v: N) => (has(v) ? v.toFixed(2) : '–')
@@ -55,7 +55,8 @@ const RATE: Record<string, [string, string, string]> = {
 function useCalendar(scope: string) {
   const url = `/api/earnings-calendar?scope=${encodeURIComponent(scope)}`
   const stored = useQuery({ queryKey: ['earnings-cal', scope, 'stored'], queryFn: () => api.get<Cal>(url) })
-  const fresh = useQuery({ queryKey: ['earnings-cal', scope, 'fresh'], queryFn: () => api.get<Cal>(url + '&refresh=1'), retry: false, staleTime: 10 * 60_000 })
+  // only when something stored is older than 20 hours (or missing): otherwise the stored answer is the answer
+  const fresh = useQuery({ queryKey: ['earnings-cal', scope, 'fresh'], queryFn: () => api.get<Cal>(url + '&refresh=1'), retry: false, staleTime: 10 * 60_000, enabled: !!stored.data && stored.data.stale !== 0 })
   return { data: fresh.data ?? stored.data, loading: stored.isLoading, error: stored.error, updating: fresh.isFetching }
 }
 

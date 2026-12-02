@@ -24,6 +24,7 @@ Your own trades have no account behind them: no cash and no interest, dividends 
 """
 import datetime as dt
 import json
+import re
 
 from . import db, pf_history, portfolio, trading212
 
@@ -229,7 +230,9 @@ def build(conn=None):
         return dict(empty=False, account_currency=box, portfolio_currency=acc, source="own" if own else "t212",
                     rules=RULES, status=STATUS, years=years, today=today, checked=CHECKED, upcoming=UPCOMING,
                     cash_check=dict(rebuilt=cash_now, trading212=summary_cash), value_now=S["value"][-1],
-                    cost_now=eur(cost_now, today), withheld_known=not own)
+                    cost_now=eur(cost_now, today), withheld_known=not own,
+                    # holdings without Yahoo prices (or exchange rate) are not in the values above: say so
+                    left_out=[w for w in h.get("warnings") or [] if "left out" in w.lower()])
     finally:
         if own_conn:
             conn.close()
@@ -283,14 +286,31 @@ def _rule_line(R, money):
     return f"Tax on realised gains, dividend and interest · tax-free result {money(R['exempt_result'])} per person · {br}"
 
 
-def _sections(rep, money, num, qty):
-    """The report as [(title, columns, rows, bold_row_indexes, notes)], shared by CSV and PDF."""
+_EN_NUM = re.compile(r"(?<![\w.,])([-+−]?[€$£]?\s?)(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![.,]\d)(?=%|\b)")
+
+
+def _nl_text(text):
+    """Numbers inside the page's own words ("Tax-free (2 × €57,684.00)", "6.04% on average") written the Dutch
+    way like the amounts beside them: "€57.684,00", "6,04%". Years and plain counts stay as they are."""
+    def one(m):
+        sign, whole, dec = m.group(1), m.group(2), m.group(3) or ""
+        if "," not in whole and not dec:
+            return m.group(0)
+        return sign + whole.replace(",", ".") + dec.replace(".", ",")
+    return _EN_NUM.sub(one, text or "")
+
+
+def _sections(rep, money, num, qty, nl=False):
+    """The report as [(title, columns, rows, bold_row_indexes, notes)], shared by CSV and PDF. nl: the words that
+    came from the page get Dutch number writing too, like the amounts beside them."""
     y, Y, page = rep["year"], rep["Y"], rep["page"]
+    words = _nl_text if nl else (lambda t: t or "")                     # noqa: E731
     out = []
     for block in page.get("blocks") or []:                     # what the page worked out (with your own inputs)
-        rows = [[r[0], money(r[1]) if isinstance(r[1], (int, float)) else (r[1] or "")] for r in block.get("rows", [])]
+        rows = [[words(r[0]), money(r[1]) if isinstance(r[1], (int, float)) else words(r[1])] for r in block.get("rows", [])]
         bold = {i for i, r in enumerate(block.get("rows", [])) if len(r) > 2 and r[2]}
-        out.append((block.get("title", ""), [("", 320, "l"), ("", 140, "r")], rows, bold, block.get("notes", [])))
+        out.append((words(block.get("title", "")), [("", 320, "l"), ("", 140, "r")], rows, bold,
+                    [words(n) for n in block.get("notes", [])]))
     if Y:
         held = rep["held"]
         rows = [[h["name"] or h["symbol"], h["isin"] or h["symbol"] or "", qty(h["quantity"]), num(h["price"]), h["currency"] or "",
@@ -344,11 +364,11 @@ def _csv(rep):
     q = lambda s: f'"{s}"' if any(c in str(s) for c in '";\n') else str(s)  # noqa: E731
     R = rep["rules"]
     lines = [f"Box 3 overview {rep['year']} - {rep['label']}", f"Made on{sep}{rep['made']}",
-             f"Rules{sep}{q(rep['status'] + ': ' + _rule_line(R, lambda v: f'EUR {v:,.0f}'))}",
+             f"Rules{sep}{q(rep['status'] + ': ' + _rule_line(R, lambda v: f'EUR {v:,.0f}'.replace(',', '.')))}",
              f"Rules checked on{sep}{CHECKED}",
              f"Amounts in{sep}{rep['acc']}" + (f" (converted from {rep['pcur']} at each day's rate)" if rep["converted"] else ""),
              "An aid with your own numbers, not tax advice: the Belastingdienst decides.", ""]
-    for title, cols, rows, _bold, notes in _sections(rep, nl, num, num):
+    for title, cols, rows, _bold, notes in _sections(rep, nl, num, num, nl=True):
         lines.append(q(title))
         if any(c[0] for c in cols):
             lines.append(sep.join(q(c[0]) for c in cols))
@@ -384,7 +404,7 @@ def _pdf(rep):
     doc.text(R["note"], size=8.5, color=pdf.GREY)
     doc.text(f"Rules last checked against official sources on {CHECKED}.", size=8.5, color=pdf.GREY)
     doc.text("An aid with your own numbers, not tax advice: the Belastingdienst decides.", size=8.5, color=pdf.GREY)
-    for title, cols, rows, bold, notes in _sections(rep, money, num, qty):
+    for title, cols, rows, bold, notes in _sections(rep, money, num, qty, nl=True):
         doc.section(title)
         signed = title.startswith("Interest") or title.startswith("Actual")      # gains and losses: red when negative
         colors = {(i, j): pdf.NEG for i, r in enumerate(rows) for j, c in enumerate(r) if j and signed and c.startswith("-")}

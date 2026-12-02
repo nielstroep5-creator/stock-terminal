@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
+import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useSettings } from '@/lib/settings'
 
@@ -21,7 +22,7 @@ export type Totals = {
 }
 export type Portfolio = {
   connected: boolean; source?: 'own' | 't212' | null; synced_at?: string | null; live?: boolean; errors?: string[]; as_of?: string | null
-  account_currency: string; other_currency: string | null; positions: Position[]; totals: Totals; fx: Fx
+  account_currency: string; other_currency: string | null; positions: Position[]; totals: Totals; fx: Fx; hidden_count?: number
 }
 
 export const CUR_SYM: Record<string, string> = { EUR: '€', USD: '$', GBP: '£' }
@@ -55,11 +56,20 @@ export function useMoney(acc: string | undefined, other: string | null | undefin
   return { cur, rate: r, m, ms, setCur: (c: string) => setPref('state', 'pfCur', c) }
 }
 
-/** The € / $ switch, shown only when there is another currency to switch to. */
+/** The € / $ switch ("Show in"), shown only when there is another currency to switch to. */
 export function CurrencySwitch({ acc, other, rate }: { acc?: string; other?: string | null; rate: N }) {
   const { cur, setCur } = useMoney(acc, other, rate)
   if (!acc || !other || !has(rate)) return null
-  return <Segmented label="Currency" value={cur} onChange={setCur} options={[acc, other].map((c) => ({ value: c, label: `${CUR_SYM[c] ?? ''} ${c}`.trim() }))} />
+  // only the display changes: amounts are converted at today's rate, so returns and the currency effect stay those
+  // of the account currency (My trades converts each trade at its own day's rate instead)
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Hint label={`Shows the amounts in the other currency at today's rate. Returns and the currency effect are still worked out in ${acc}, your account's currency.`}>
+        <span tabIndex={0} className="cursor-help text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4">Show in</span>
+      </Hint>
+      <Segmented label={`Show amounts in (converted at today's rate)`} value={cur} onChange={setCur} options={[acc, other].map((c) => ({ value: c, label: `${CUR_SYM[c] ?? ''} ${c}`.trim() }))} />
+    </span>
+  )
 }
 
 /** The portfolio: the last sync right away, then live from Trading 212 (or Yahoo, for your own trades) every minute while the page is open. */

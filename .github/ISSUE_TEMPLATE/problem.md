@@ -1,6 +1,7 @@
 ---
 name: Something is wrong
 about: A bug, a crash or a wrong number
+labels: ["bug"]
 ---
 
 **What happened**

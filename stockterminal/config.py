@@ -63,3 +63,23 @@ SEC_MAX_REQUESTS_PER_SEC = 9     # SEC allows 10 per second
 # How long cached raw files are considered fresh (hours).
 CACHE_HOURS_TICKERS = 24 * 7
 CACHE_HOURS_COMPANY = 24
+
+
+def plain_error(e, limit=160):
+    """An error in plain words for the screen and the phone, instead of a library's text such as
+    "HTTPSConnectionPool(host='query2.finance.yahoo.com', port=443): Max retries exceeded ...". """
+    t = str(e) or type(e).__name__
+    low = t.lower()
+    if any(k in low for k in ("connectionpool", "max retries", "name resolution", "failed to establish",
+                              "getaddrinfo", "network is unreachable", "connection aborted", "connection reset",
+                              "temporary failure", "nodename nor servname")):
+        return "no internet connection, or the site did not answer"
+    if "timed out" in low or "timeout" in low:
+        return "the site took too long to answer"
+    if "429" in low or "too many requests" in low:
+        return "too many requests for now: tried again later"
+    if "403" in low or "forbidden" in low:
+        return "the site refused the request"
+    if " 5" in low and any(f" {c}" in low for c in ("500", "502", "503", "504")):
+        return "the site had a problem on its side"
+    return t[:limit]

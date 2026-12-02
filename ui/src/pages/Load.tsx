@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, CircleAlert, Loader2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, CircleAlert, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
@@ -8,7 +8,17 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 type Job = { ticker?: string; state: 'running' | 'done' | 'error' | 'none'; lines: string[] }
-const OFFLINE = /ConnectionError|ProxyError|Max retries|getaddrinfo|timed out|Temporary failure|NameResolution/i
+const OFFLINE = /ConnectionError|Max retries|getaddrinfo|timed out|Temporary failure|NameResolution/i
+
+/** The real reason a load failed, in words, from the log (the top bar can say Live while one site refuses). */
+function reason(log: string, t: string) {
+  const site = /sec\.gov|edgar/i.test(log) ? 'The SEC' : /yahoo/i.test(log) ? 'Yahoo Finance' : 'The data site'
+  if (/\b429\b|Too Many Requests/i.test(log)) return `${site} was asked too often and asks to wait. Try again in a few minutes.`
+  if (/\b403\b|Forbidden/i.test(log)) return `${site} refused the download (error 403). That is usually temporary; try again later. A network that blocks the site (a work network, a VPN) gives the same error.`
+  if (/\b5\d\d\b.*(Server Error|error)|Service Unavailable|Bad Gateway/i.test(log)) return `${site} had a problem of its own. Try again later.`
+  if (OFFLINE.test(log) || /ProxyError/i.test(log)) return "Couldn't reach the SEC or Yahoo Finance. Check your internet connection and try again."
+  return `Couldn't find ${t}. Check the ticker (for example BRK-B, not BRK/B) and try again.`
+}
 
 /** /load/<ticker>: downloads a company or ETF that is not in the database yet, shows the progress, then opens it. */
 export function LoadPage() {
@@ -65,8 +75,11 @@ export function LoadPage() {
           <div className="flex flex-col gap-2">
             {failed ? (
               <>
-                <span>{OFFLINE.test(all) ? "Couldn't reach the SEC or Yahoo Finance. Check your internet connection and try again." : `Couldn't load ${t}. Check the ticker (for example BRK-B, not BRK/B) and try again.`}</span>
-                <Button variant="default" size="sm" className="self-start" onClick={() => setRun((r) => r + 1)}>Try again</Button>
+                <span>{reason(all, t)}</span>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="default" size="sm" onClick={() => setRun((r) => r + 1)}>Try again</Button>
+                  <Button variant="outline" size="sm" onClick={() => (window.history.length > 1 ? nav(-1) : nav('/'))}><ArrowLeft /> Back</Button>
+                </div>
               </>
             ) : (
               <>

@@ -154,7 +154,7 @@ export function XrayTab() {
           <div className="overflow-x-auto">
             <table className="tbl tight [&_td:nth-child(2)]:text-left! [&_th:nth-child(2)]:text-left!">
               <thead>
-                <tr><th /><th>Company</th><th>Total</th><th>Direct</th>{etfs.map((e) => <th key={e.id} title={e.name}>via {short(e)}</th>)}<th className="w-40" /></tr>
+                <tr><th><span className="sr-only">Name</span></th><th>Company</th><th>Total</th><th>Direct</th>{etfs.map((e) => <th key={e.id} title={e.name}>via {short(e)}</th>)}<th className="w-40" /></tr>
               </thead>
               <tbody>
                 {(all ? d.rows : d.rows.slice(0, 25)).map((r, i) => {
@@ -329,12 +329,16 @@ export function CalendarTab() {
 
 function RateBadge({ i }: { i: CalItem }) {
   if (!i.rating) return null
-  const [sym, label, cls] = RATE[String(i.rating.step)] ?? RATE['0']
+  const [sym, word, cls] = RATE[String(i.rating.step)] ?? RATE['0']
+  // a dividend is not a result: it was raised, cut or the same as the one before
+  const div = i.type !== 'earnings'
+  const step = i.rating.step
+  const label = div ? (step > 0 ? 'Raised' : step < 0 ? 'Cut' : 'Same') : word
   return (
     <Hint label={<span className="flex flex-col">{i.rating.reasons.map((r) => <span key={r}>{r}</span>)}</span>}>
-      <span className="flex cursor-help flex-col leading-tight">
+      <span tabIndex={0} className="flex cursor-help flex-col leading-tight">
         <span className={cn('text-xs font-semibold', cls)}>{sym} {label}</span>
-        <span className="text-[11px] text-muted-foreground">{i.rating_kind === 'expected' ? 'expectation' : 'result'}</span>
+        <span className="text-[11px] text-muted-foreground">{div ? 'vs the one before' : i.rating_kind === 'expected' ? 'expectation' : 'result'}</span>
       </span>
     </Hint>
   )
@@ -414,13 +418,13 @@ export function AnalysisTab() {
         <Card className="min-w-0 p-4">
           <H2>Your portfolio as one company</H2>
           <table className="tbl tight">
-            <thead><tr><th /><th>Yours</th><th>{d.bench_label}</th><th>Covers</th></tr></thead>
+            <thead><tr><th><span className="sr-only">Name</span></th><th>Yours</th><th>{d.bench_label}</th><th>Covers</th></tr></thead>
             <tbody>
               {AN_ROWS.map(([k, label, kind, tip]) => {
                 const v = d.company[k] ?? { value: null, world: null, coverage: 0 }
                 return (
                   <tr key={k}>
-                    <td><Hint label={tip}><span className="cursor-help underline decoration-dotted decoration-border underline-offset-4">{label}</span></Hint></td>
+                    <td><Hint label={tip}><span tabIndex={0} className="cursor-help underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">{label}</span></Hint></td>
                     <td className="font-semibold">{anF(v.value, kind)}</td>
                     <td className="text-muted-foreground">{anF(v.world, kind)}</td>
                     <td className="text-muted-foreground">{v.coverage ? Math.round(v.coverage * 100) + '%' : '–'}</td>
@@ -500,7 +504,7 @@ function CorrMatrix({ R }: { R: NonNullable<Analysis['risk']> }) {
     <div className="mt-3">
       <div className="overflow-x-auto">
         <table className="tbl tight">
-          <thead><tr><th />{N.map((n) => <th key={n} title={n} className="text-center!">{short(n)}</th>)}</tr></thead>
+          <thead><tr><th><span className="sr-only">Name</span></th>{N.map((n) => <th key={n} title={n} className="text-center!">{short(n)}</th>)}</tr></thead>
           <tbody>
             {R.corr.matrix.map((row, i) => (
               <tr key={N[i]}>
@@ -529,7 +533,7 @@ type Costs = {
   total: number; trades: number; traded: number; pct_of_traded: N
   by_kind: { name: string; amount: number }[]; by_year: { year: string; amount: number }[]; by_holding: { name: string; amount: number }[]
   other_currency_fees: { amount: number; currency: string }[]; cash_fees: { amount: number; currency: string }[]
-  funds: { name: string; t212_ticker: string; value: number; ter: N; yearly: number }[]; fund_cost: number; fund_cost_pct: N; funds_missing: string[]
+  funds: { name: string; t212_ticker: string; value: number; ter: N; yearly: number }[]; fund_cost: number; fund_cost_pct: N; funds_missing: string[]; no_info?: string[]
 }
 
 export function CostsTab() {
@@ -585,8 +589,13 @@ export function CostsTab() {
               <tr className="font-semibold"><td>Total</td><td>{m(d.funds.reduce((a, f) => a + f.value, 0))}</td><td /><td>{m(d.fund_cost)}</td></tr>
             </tbody>
           </table>
-        ) : (
+        ) : !d.no_info?.length ? (
           <p className="text-[13px] text-muted-foreground">You hold no ETFs.</p>
+        ) : null}
+        {!!d.no_info?.length && (
+          <p className="mt-2 text-[13px] text-muted-foreground">
+            {d.no_info.length === 1 ? '1 holding has' : `${d.no_info.length} holdings have`} no fund data from Yahoo, so whether {d.no_info.length === 1 ? 'it is an ETF' : 'they are ETFs'} and what {d.no_info.length === 1 ? 'it costs' : 'they cost'} is not known: {d.no_info.join(', ')}.
+          </p>
         )}
       </Card>
       <Note>

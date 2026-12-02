@@ -8,7 +8,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { api } from '@/lib/api'
 import { big, fmt } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
-import { cn, rowKeys } from '@/lib/utils'
+import { cn, rowFocus, rowKeys } from '@/lib/utils'
 
 type Problem = { field: string; value: number | null; why: string }
 type Item = { ticker: string; name: string | null; kind: string; sector: string | null; quality: number | null; problems: Problem[] }
@@ -100,7 +100,7 @@ export function DataHealthPage() {
                 <th className="px-4 py-2 text-right font-medium">Checks passed</th>
               </tr>
             </thead>
-            <tbody onKeyDown={(e) => rowKeys(e, (row) => row.dataset.href && nav(row.dataset.href))}>
+            <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e, (row) => row.dataset.href && nav(row.dataset.href))}>
               {items.map((it) => (
                 <tr
                   key={it.ticker}

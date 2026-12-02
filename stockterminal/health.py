@@ -12,7 +12,11 @@ RULES = [
     ("revenue", lambda v: v <= 0, "Revenue is zero or negative", NOT_FIN),
     ("gross_margin", lambda v: v > 1 or v < -1, "Gross margin above 100% or below -100%", NOT_FIN),
     ("operating_margin", lambda v: v > 1 or v < -3, "Operating margin above 100% or below -300%", NOT_FIN),
-    ("net_margin", lambda v: v > 2 or v < -5, "Net margin far outside a normal range", NOT_FIN),
+    ("net_margin", lambda v: v > 1 or v < -5, "Net margin far outside a normal range", ("",)),
+    ("net_margin", lambda v: v > 2 or v < -5, "Net margin far outside a normal range", ("reit",)),
+    ("net_margin", lambda v: v > 1, "Profit above revenue: revenue probably misses the premiums", ("insurer",)),
+    ("pe", lambda v: 0 < v < 1, "P/E below 1: the share count or EPS is probably in the wrong unit", ALL),
+    ("market_cap", lambda v: v <= 0, "Market value is zero", ALL),
     ("fcf_margin", lambda v: v > 1.5 or v < -5, "Free cash flow margin far outside a normal range", NOT_FIN),
     ("revenue_yoy", lambda v: v < -0.5 or v > 5, "Revenue changed by more than -50% or +500% in a year", ALL),
     ("roic", lambda v: v > 1.5, "ROIC above 150%", ALL),
@@ -21,6 +25,11 @@ RULES = [
     ("shares_diluted_yoy", lambda v: v > 1 or v < -0.5, "Share count more than doubled or halved in a year", ALL),
     ("quality", lambda v: v < 0.95, "Fails more than 5% of the data checks", ALL),
     ("yahoo_match", lambda v: v < 0.75, "Fewer than 3 in 4 of its main numbers match Yahoo Finance", ALL),
+]
+# tests on two numbers of the same company: (field shown, test on the row, why, kinds)
+PAIRS = [
+    ("market_cap", lambda r: r.get("revenue") and r["market_cap"] > 0 and r["market_cap"] < r["revenue"] / 100,
+     "Market value below 1% of a year's revenue: the share count is probably in the wrong unit", ALL),
 ]
 MISSING = [   # numbers every ordinary company has; empty means a line item was not found
     ("operating_margin", "No operating income found", ("",)),
@@ -33,6 +42,7 @@ def scan(rows=None):
     """[{ticker, name, kind, quality, problems: [{field, value, why}]}], worst first."""
     out = []
     for r in rows if rows is not None else screener.rows():
+        r = {**r, **(r.get("_impossible") or {})}           # the numbers the Screener hides, as they came out
         kind = r.get("kind") or ""
         probs = []
         for f, test, why, kinds in RULES:
@@ -45,6 +55,15 @@ def scan(rows=None):
                 continue
             if bad:
                 probs.append(dict(field=f, value=v, why=why))
+        for f, test, why, kinds in PAIRS:
+            if r.get(f) is None or (kinds is not None and kind not in kinds) or any(p["field"] == f for p in probs):
+                continue
+            try:
+                bad = test(r)
+            except TypeError:
+                continue
+            if bad:
+                probs.append(dict(field=f, value=r[f], why=why))
         for f, why, kinds in MISSING:
             if r.get(f) is None and (kinds is None or kind in kinds) and not any(p["field"] == f for p in probs):
                 probs.append(dict(field=f, value=None, why=why))

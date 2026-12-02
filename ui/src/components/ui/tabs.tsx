@@ -12,7 +12,7 @@ export function TabLinks({ tabs, label }: { tabs: { to: string; label: string }[
           replace={false}
           className={({ isActive }) =>
             cn(
-              '-mb-px border-b-2 border-transparent px-3 py-2 text-[13.5px] font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60',
+              '-mb-px border-b-2 border-transparent px-3 py-2 text-[13.5px] font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
               isActive && 'border-primary text-foreground',
             )
           }

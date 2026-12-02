@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Bookmark, ChartLine, Check, ChevronDown, Columns3, Download, Plus, Search, Star, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bookmark, ChartLine, Check, ChevronDown, Columns3, Copy, Download, Plus, Search, Star, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { useWatchlists } from '@/components/app/WatchStar'
 import type { WatchList } from '@/components/app/WatchStar'
@@ -15,14 +15,15 @@ import { api } from '@/lib/api'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
-import { cn, rowKeys } from '@/lib/utils'
+import { cn, copyRows, MOD, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
+import { TableSkeleton } from '@/components/app/Skeleton'
 
 // Every loaded company with about 75 numbers (stockterminal/screener.py). Filtering, sorting and ranking happen
 // here: 500 rows are instant. The screen, columns, sort and your saved screens live in the same settings as the
 // old design (prefs "state": scrF, scrCols, scrSort, scrName, scrSaved), so screens saved before the redesign still show.
 type Field = { key: string; label: string; group: string; fmt: string; tip: string }
-type Row = { ticker: string; name: string; sector?: string | null; industry?: string | null; live?: boolean } & Record<string, number | string | boolean | null | undefined>
+type Row = { ticker: string; name: string; sector?: string | null; industry?: string | null; live?: boolean; hidden?: string | null } & Record<string, number | string | boolean | null | undefined>
 type Op = '>' | '<' | 'between'
 type Cond = { k: string; op: Op; a: number | null; b: number | null }
 type Screen = { f: Cond[]; sec: string[]; q: string }
@@ -265,6 +266,17 @@ export function ScreenerPage() {
   const filtered = screen.f.length > 0 || screen.sec.length > 0 || !!screen.q
 
   const sortBy = (k: string) => setPref('state', 'scrSort', sk !== k ? `${k}:${k === 'name' ? 'asc' : 'desc'}` : `${k}:${sd === 'asc' ? 'desc' : 'asc'}`)
+  // /screener?sort=pe (from search: "p/e"): sorted by that number, its column shown, cheapest first for a multiple
+  const [params, setParams] = useSearchParams()
+  const wanted = params.get('sort')
+  useEffect(() => {
+    if (!wanted || !byKey[wanted]) return
+    const low = byKey[wanted].fmt === 'x' || ['debt_to_equity', 'net_debt_ebitda', 'payout_ratio'].includes(wanted)
+    setPref('state', 'scrSort', `${wanted}:${low ? 'asc' : 'desc'}`)
+    if (!ownCols.includes(wanted)) setPref('state', 'scrCols', [...ownCols, wanted].join(','))
+    setParams({}, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, byKey])
   const toggleCol = (k: string) => {
     const on = new Set(ownCols)
     if (on.has(k)) on.delete(k)
@@ -301,6 +313,11 @@ export function ScreenerPage() {
       toast(e instanceof Error ? e.message : 'Could not make the list')
     }
   }
+  const copyTable = async () => {
+    const cell = (f: Field, v: unknown) => (f.fmt === 'text' ? String(v ?? '') : !has(v) ? '' : f.fmt === 'pct' ? +(v * 100).toFixed(4) : +v.toFixed(4))
+    const ok = await copyRows([['Ticker', 'Company', ...cols.map((c) => c.label + (c.fmt === 'pct' ? ' (%)' : ''))], ...hits.map((r) => [r.ticker, niceName(r.name), ...cols.map((c) => cell(c, r[c.key]))])])
+    toast(ok ? `Copied ${hits.length} rows: paste them into a spreadsheet` : 'Could not copy to the clipboard')
+  }
   const exportCsv = async () => {
     const q = (v: unknown) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))
     const cell = (f: Field, v: unknown) => (f.fmt === 'text' ? (v ?? '') : !has(v) ? '' : f.fmt === 'pct' ? +(v * 100).toFixed(4) : +v.toFixed(4))
@@ -313,16 +330,16 @@ export function ScreenerPage() {
     }
   }
 
-  if (stored.isLoading) return <Page title="Screener"><Card className="p-4 text-muted-foreground">Loading companies…</Card></Page>
+  if (stored.isLoading) return <TableSkeleton title="Screener" label="Loading companies…" rows={14} />
   if (!rows.length)
     return (
       <Page title="Screener">
-        <Card className="p-4 text-muted-foreground">{stored.isError ? `Could not load the companies: ${stored.error.message}` : <>No companies in your database yet. Add one with the search box (Ctrl K), or load a first set from <Link to="/" className="font-medium text-primary hover:underline">Home, Get started</Link>.</>}</Card>
+        <Card className="p-4 text-muted-foreground">{stored.isError ? `Could not load the companies: ${stored.error.message}` : <>No companies in your database yet. Add one with the search box ({MOD} K), or load a first set from <Link to="/" className="font-medium text-primary hover:underline">Home, Get started</Link>.</>}</Card>
       </Page>
     )
 
-  const chip = 'inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-2.5 text-[13px] font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60'
-  const presetCls = (on: boolean) => cn('inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60', on ? 'border-primary bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-secondary hover:text-foreground')
+  const chip = 'inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-2.5 text-[13px] font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring'
+  const presetCls = (on: boolean) => cn('inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring', on ? 'border-primary bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-secondary hover:text-foreground')
   return (
     <Page title="Screener" actions={<Ago at={live.dataUpdatedAt} live={rows.some((r) => r.live)} asOf={rows.reduce<string | null>((m, r) => (typeof r.as_of === 'string' && (!m || r.as_of > m) ? r.as_of : m), null)} />}>
       <div className="-mt-2 flex flex-wrap items-center gap-1.5">
@@ -426,6 +443,7 @@ export function ScreenerPage() {
               </div>
             </PopoverContent>
           </Popover>
+          <Hint label="Copy the results to paste into Excel or another spreadsheet"><Button disabled={!hits.length} onClick={() => void copyTable()}><Copy /> Copy</Button></Hint>
           <Hint label="Save the results as a spreadsheet (CSV) in your Downloads folder"><Button disabled={!hits.length} onClick={() => void exportCsv()}><Download /> Export</Button></Hint>
           <Popover>
             <PopoverTrigger asChild><Button><Columns3 /> Columns</Button></PopoverTrigger>
@@ -437,6 +455,7 @@ export function ScreenerPage() {
       </Card>
 
       <Card className="min-w-0 overflow-x-auto">
+        <h2 className="sr-only">Companies that pass the filters</h2>
         <table className="tbl tight sticky-first">
           <thead>
             <tr>
@@ -450,7 +469,7 @@ export function ScreenerPage() {
               ))}
             </tr>
           </thead>
-          <tbody onKeyDown={rowKeys}>
+          <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
             {hits.slice(0, limit).map((r, i) => (
               <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => nav(`/stock/${r.ticker}`)}>
                 <td>
@@ -459,6 +478,11 @@ export function ScreenerPage() {
                     <Logo t={r.ticker} size={18} keep />
                     <span className="w-14 shrink-0 font-semibold">{r.ticker}</span>
                     <span className="max-w-40 truncate text-muted-foreground" title={niceName(r.name)}>{niceName(r.name)}</span>
+                    {r.hidden && (
+                      <Hint label={`${r.hidden}. See Data health.`}>
+                        <span className="inline-flex text-flag" aria-label={r.hidden}><TriangleAlert className="size-3.5" /></span>
+                      </Hint>
+                    )}
                   </div>
                 </td>
                 {cols.map((c) => (

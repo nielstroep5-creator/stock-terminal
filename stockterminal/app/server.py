@@ -25,6 +25,27 @@ from . import estimates
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="Stock Terminal")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+_LOCAL = {"127.0.0.1", "localhost", "::1", "testserver"}       # testserver: FastAPI's test client
+
+
+def _host_of(value):
+    from urllib.parse import urlsplit
+    try:
+        return (urlsplit(value if "//" in value else "//" + value).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+@app.middleware("http")
+async def only_this_app(request, call_next):
+    """The server answers only the app itself: a web page elsewhere that calls http://127.0.0.1:8765 (from your browser,
+    or through a DNS name that points at your computer) gets nothing, so it cannot read your portfolio or change it."""
+    host = request.headers.get("host")
+    origin = request.headers.get("origin")
+    if (host and _host_of(host) not in _LOCAL) or (origin and origin != "null" and _host_of(origin) not in _LOCAL):
+        return Response("Only the Stock Terminal app itself can use this server.", status_code=403)
+    return await call_next(request)
 db.connect().close()  # apply schema migrations / name cleanup once at startup
 try:
     alerts.migrate_settings()  # per-stock alert settings of before 2026-11-18 -> one key per stock (alerts.py)
@@ -378,7 +399,9 @@ def _search(text, limit):
     out = [dict(ticker=r["ticker"], name=r["name"], loaded=r["loaded"], etf=r["etf"]) for _, r in scored[:limit]]
     # offer an unknown ticker only when the text looks like one, not when it is part of a company name
     # (US tickers have at most 5 letters plus a share class: "GOOGLE" is a name, not a ticker)
-    if re.fullmatch(r"[A-Z]{1,5}([.\-][A-Z]{1,2})?", t) and not name_hit and not any(o["ticker"] == t for o in out):
+    # A five-letter word with companies found for it is a typo of a name ("appel"), not a fund (VFIAX)
+    typo = len(t) == 5 and bool(out)
+    if re.fullmatch(r"[A-Z]{1,5}([.\-][A-Z]{1,2})?", t) and not name_hit and not typo and not any(o["ticker"] == t for o in out):
         out.append(dict(ticker=t, name=f"Not found. Load {t} as an ETF or fund (prices only)", loaded=False))
     return out
 
@@ -514,6 +537,13 @@ def update_one(ticker: str, force: int = 0):
     try:
         t0 = time.time()
         qt = quote.get_quote(t, refresh=bool(force))
+        if qt is None and quote.status() == "offline":
+            # no internet: each Yahoo / SEC step would wait for its own time-outs (6 to 11 s per page);
+            # say so at once and keep showing the stored data
+            steps = {"prices": dict(ok=False, error="offline", seconds=0.0)}
+            _last_update[t] = dict(ticker=t, steps=steps, seconds=round(time.time() - t0, 2))
+            return dict(ticker=t, steps=steps, seconds=round(time.time() - t0, 2), offline=True,
+                        sec=dict(due=False, reason="offline", **_sec_state(t)))
         conn = up.connect()
         try:
             do_prices = force or up.prices_due(conn, t, qt)
@@ -687,9 +717,10 @@ def company_info(ticker: str, live: int = 0):
 
 
 @app.get("/api/peers/{ticker}")
-def peers(ticker: str, n: int = 5):
+def peers(ticker: str, n: int = 5, live: int = 0):
     """Similar companies for the Overview: same industry (else same sector), closest in market cap, with a few
-    numbers from the Screener table (kept in memory, so this is instant once the Screener has been built)."""
+    numbers from the Screener table (kept in memory, so this is instant once the Screener has been built).
+    live=1: market cap, P/E and 1-year return at live prices, like the page header."""
     t = ticker.upper()
     rows = screener.rows(DB_PATH.stat().st_mtime)
     me = next((r for r in rows if r["ticker"] == t), None)
@@ -705,6 +736,8 @@ def peers(ticker: str, n: int = 5):
                 out, by = sorted(same, key=size)[:n], key
                 if out:
                     break
+    if live:
+        me, *out = _live_rows([me, *out])
     keep = ("ticker", "name", "market_cap", "pe", "revenue_yoy", "operating_margin", "r_1y", "roe", "pb", "kind")
     return dict(ticker=t, by=by, group=me.get(by) if by else None,
                 me={k: me.get(k) for k in keep}, peers=[{k: r.get(k) for k in keep} for r in out])
@@ -907,18 +940,14 @@ def etf_holdings(ticker: str, live: int = 0):
                     r["weight"] = v / tot_now * scale
                 rows.sort(key=lambda r: -r["weight"])
                 reweighted = True
-    # sectors from our own company data when it covers the fund, otherwise Yahoo's
-    sec_w, covered = {}, 0
-    for r in rows:
-        if r["sector"]:
-            sec_w[r["sector"]] = sec_w.get(r["sector"], 0) + r["weight"]
-            covered += r["weight"]
-    sectors = {k: v / covered for k, v in sec_w.items()} if covered > 0.9 else json.loads(e["sectors"] or "{}")
+    # sectors from our own company data when it covers the fund, otherwise Yahoo's (the same names either way)
     stocks = [r for r in rows if r["asset"] != "STIV"]           # not counted: cash and money market funds
+    own = etf.sector_weights([(r["weight"], r["sector"]) for r in stocks])
+    sectors = own or json.loads(e["sectors"] or "{}")
     return dict(ticker=t, name=e["name"], category=e["category"], total_assets=e["total_assets"], pe=e["pe"],
                 as_of=e["holdings_as_of"], source=e["holdings_source"], reweighted=reweighted,
                 count=len(stocks) or len(rows), top10=sum(r["weight"] for r in rows[:10]),
-                sectors=sectors, sectors_source="own" if covered > 0.9 else "yahoo",
+                sectors=sectors, sectors_source="own" if own else "yahoo",
                 countries=json.loads(e["countries"] or "{}"), assets=json.loads(e["asset_mix"] or "{}"),
                 holdings=rows)
 
@@ -933,6 +962,7 @@ def etf_list(live: int = 0):
     for r in rows:                 # without a live quote: the change of the last stored day (the Today column says which)
         prev = r.pop("prev")
         r["change"] = r["close"] / prev - 1 if r["close"] and prev else None
+    _etf_list_extra(rows)
     if live:
         qs = quote.get_quotes([r["ticker"] for r in rows])
         for r in rows:
@@ -940,6 +970,40 @@ def etf_list(live: int = 0):
             if rp:
                 r.update(close=rp[0], live=rp[2], change=qs[r["ticker"]]["regular"].get("change_pct"))
     return rows
+
+
+_etf_extra_cache = {}
+
+
+def _etf_list_extra(rows):
+    """Per ETF: the dividend yield the way its own page works it out (last 12 months / price; Yahoo's figure
+    differed: 1.00% on the list, 0.92% on the page) and total returns over 1, 3 and 5 years (per year for 3 and 5),
+    for a sortable list. Kept until the database changes."""
+    key = DB_PATH.stat().st_mtime if DB_PATH.exists() else 0
+    if _etf_extra_cache.get("key") != key:
+        out = {}
+        conn = db.connect()
+        try:
+            for r in rows:
+                t = r["ticker"]
+                px = conn.execute("SELECT date, close, adj_close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date",
+                                  (t,)).fetchall()
+                rets = {x["period"]: x for x in etf.returns([d for d, _, _ in px], [c for _, c, _ in px],
+                                                            [a or c for _, c, a in px])} if px else {}
+                div = etf.dividends(conn, t, px[-1][1] if px else None)
+                out[t] = dict(yield_ttm=div.get("ttm_yield"),
+                              r_1y=(rets.get("1Y") or {}).get("total"),
+                              r_3y=(rets.get("3Y") or {}).get("total_ann"),
+                              r_5y=(rets.get("5Y") or {}).get("total_ann"))
+        finally:
+            conn.close()
+        _etf_extra_cache.clear()
+        _etf_extra_cache.update(key=key, data=out)
+    for r in rows:
+        r.update(_etf_extra_cache["data"].get(r["ticker"], {}))
+        if r.get("yield_ttm") is not None or r.get("close"):
+            r["yield"] = r.pop("yield_ttm", None) if r.get("yield_ttm") is not None else r["yield"]
+        r.pop("yield_ttm", None)
 
 
 @app.get("/api/etfs/popular")
@@ -1377,6 +1441,16 @@ def data_health():
     return health.summary(screener.rows(DB_PATH.stat().st_mtime))
 
 
+def _live_rows(rows):
+    """Screener rows re-priced at live (regular-session) prices; rows without a quote stay as stored."""
+    qs = quote.get_quotes([r["ticker"] for r in rows])
+    out = []
+    for r in rows:
+        rp = regular_price(qs.get(r["ticker"]))
+        out.append(screener.reprice(r, rp[0], qs[r["ticker"]]["regular"].get("change_pct"), rp[2], rp[1]) if rp else r)
+    return out
+
+
 @app.get("/api/screener")
 def screener_rows(live: int = 0):
     """Every loaded company with ~75 numbers (database only, kept in memory). live=1: live prices (one
@@ -1384,13 +1458,15 @@ def screener_rows(live: int = 0):
     rows = screener.rows(DB_PATH.stat().st_mtime)
     out = rows
     if live and rows:
-        qs = quote.get_quotes([r["ticker"] for r in rows])
-        out = []
-        for r in rows:
-            rp = regular_price(qs.get(r["ticker"]))
-            out.append(screener.reprice(r, rp[0], qs[r["ticker"]]["regular"].get("change_pct"), rp[2]) if rp else r)
+        out = _live_rows(rows)
     return dict(fields=[dict(key=k, label=l, group=g, fmt=f, tip=t) for k, l, g, f, t in screener.FIELDS],
                 rows=[screener.public(r) for r in out], live=bool(live))
+
+
+@app.get("/api/screener/fields")
+def screener_fields():
+    """The Screener's numbers (key, label, group, explanation) without the rows: what search offers as numbers."""
+    return [dict(key=k, label=l, group=g, fmt=f, tip=t) for k, l, g, f, t in screener.FIELDS if f != "text"]
 
 
 @app.get("/api/sectors")
@@ -1496,6 +1572,18 @@ def app_restart():
     appupdate.restart_later()
     threading.Timer(0.5, close_window).start()
     return dict(restarted=True)
+
+
+focus_window = None   # set by app/__main__.py: brings the app window to the front
+
+
+@app.post("/api/app/focus")
+def app_focus():
+    """A second start of the app asks the open one to come to the front (app/__main__.py already_open); data says which
+    data folder this copy uses, so a test copy next to the installed app still starts."""
+    if focus_window is not None:
+        threading.Thread(target=focus_window, daemon=True).start()
+    return dict(data=str(DATA_DIR), window=focus_window is not None)
 
 
 pick_path = None      # set by app/__main__.py: opens the window's own folder / file chooser
@@ -1610,6 +1698,20 @@ def portfolio_holding(t212_ticker: str, live: int = 0):
     return out
 
 
+@app.put("/api/portfolio/holding/{t212_ticker}/symbol")
+def portfolio_symbol(t212_ticker: str, body: dict):
+    """Choose a holding's Yahoo symbol by hand ({symbol: "VUSA.L"}, empty = automatic again)."""
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT instrument_currency FROM pf_positions WHERE t212_ticker=?", (t212_ticker,)).fetchone()
+        info = portfolio.set_symbol(conn, t212_ticker, body.get("symbol"), row[0] if row else None)
+    except own.OwnError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        conn.close()
+    return dict(ok=True, symbol=info and info["symbol"])
+
+
 @app.get("/api/portfolio/allocation")
 def portfolio_allocation(refresh: int = 0):
     """Sector / country / region / currency split, ETFs looked through, next to the FTSE All-World."""
@@ -1632,6 +1734,26 @@ def portfolio_calendar(refresh: int = 0):
 def portfolio_costs(refresh: int = 0):
     """Trade costs from Trading 212 (by kind, year and holding) and the yearly cost (TER) of your ETFs."""
     return costs.build(refresh=bool(refresh))
+
+
+@app.get("/api/portfolio/trades")
+def portfolio_trades():
+    """Every filled trade of the synced Trading 212 account, newest first (the Trades tab)."""
+    conn = db.connect()
+    try:
+        hide = portfolio.hidden()
+        cols = ("t212_ticker", "name", "side", "fill_type", "quantity", "price", "instrument_currency", "filled_at",
+                "account_currency", "net_value", "realised_pl", "fees")
+        rows = [dict(zip(cols, r)) for r in conn.execute(
+            f"SELECT {', '.join(cols)} FROM pf_trades WHERE fill_id IS NOT NULL AND filled_at IS NOT NULL "
+            "ORDER BY filled_at DESC, id DESC")]
+    finally:
+        conn.close()
+    for r in rows:
+        r["hidden"] = r["t212_ticker"] in hide
+        if r["hidden"]:
+            r["name"] = "Hidden holding"
+    return dict(trades=rows)
 
 
 @app.get("/api/portfolio/analysis")
@@ -1733,6 +1855,8 @@ def alerts_summary(payload: dict):
             sent = True
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, str(e))
+        # one sent by hand counts as today's (or this week's), so the morning check does not send it again
+        summary.mark_sent(weekly=bool(payload.get("weekly")))
     return dict(title=msg[0], body=msg[1], sent=sent)
 
 
@@ -1769,8 +1893,9 @@ def _own(fn):
 
 
 def _own_done(conn, extra=None):
+    rebuilt = own.rebuild(conn)          # first: the state (warnings, positions) is what the rebuild left
     out = own.state(conn)
-    out["rebuild"] = own.rebuild(conn)
+    out["rebuild"] = rebuilt
     out.update(extra or {})
     return out
 
@@ -1785,6 +1910,13 @@ def own_add(body: dict):
     return _own(lambda c: _own_done(c, dict(added=own.add(c, body.get("date"), body.get("symbol"), body.get("side"),
                                                           body.get("quantity"), body.get("price"), body.get("fees"),
                                                           body.get("note")))))
+
+
+@app.put("/api/portfolio/own/trades/{trade_id}")
+def own_update(trade_id: int, body: dict):
+    return _own(lambda c: _own_done(c, dict(updated=own.update(c, trade_id, body.get("date"), body.get("symbol"),
+                                                               body.get("side"), body.get("quantity"), body.get("price"),
+                                                               body.get("fees"), body.get("note")))))
 
 
 @app.delete("/api/portfolio/own/trades/{trade_id}")

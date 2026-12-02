@@ -66,7 +66,7 @@ export function WatchStar({ t, withLabel }: { t: string; withLabel?: boolean }) 
       <PopoverAnchor asChild>
         <span>
           <Hint label={label}>
-            <Button size={withLabel ? 'default' : 'icon'} aria-label={label} aria-pressed={on.length > 0} onClick={() => void click()}>
+            <Button size={withLabel ? 'default' : 'icon'} aria-label={withLabel ? undefined : label} aria-pressed={on.length > 0} onClick={() => void click()}>
               <Star className={cn(on.length > 0 && 'fill-amber-400 text-amber-500')} />
               {withLabel && (on.length ? 'Watching' : 'Watch')}
             </Button>

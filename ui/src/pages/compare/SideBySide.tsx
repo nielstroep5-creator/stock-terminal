@@ -104,7 +104,7 @@ export function SideBySide({ tickers, colors }: { tickers: string[]; colors: str
         <table className="tbl sticky-first">
           <thead>
             <tr>
-              <th />
+              <th><span className="sr-only">Name</span></th>
               {cols.map((c) => (
                 <th key={c.t}><Link to={info?.[c.t]?.is_etf ? `/etf/${c.t}` : `/stock/${c.t}`} className="inline-flex items-center gap-1.5 font-semibold text-foreground hover:underline"><span className="size-2.5 rounded-sm" style={{ background: c.color }} /><Logo t={c.t} size={16} />{c.t}</Link></th>
               ))}

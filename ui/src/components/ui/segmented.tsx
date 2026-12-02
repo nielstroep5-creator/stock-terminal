@@ -42,7 +42,7 @@ function Segmented<T extends string>({
             value={o.value}
             aria-label={o.label ? undefined : o.hint}
             className={cn(
-              'inline-flex h-7 min-w-[30px] items-center justify-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-sm [&_svg]:size-4',
+              'inline-flex h-7 min-w-[30px] items-center justify-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-sm [&_svg]:size-4',
               !o.label && 'px-0',
             )}
           >

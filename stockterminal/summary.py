@@ -4,7 +4,8 @@ coming up this week and how many alerts wait in the app. Every weekday morning, 
 - When: after the alerts check (alerts.check: the 07:00 daily update and "Check now"). Due once per day (daily,
   Monday to Friday: Monday's covers Friday) and once per ISO week on or after the chosen weekday (weekly: a PC
   that was off on that day sends it the next time). On a day both are due, only the weekly one goes. Never in
-  quiet hours: it stays due until the next check outside them.
+  quiet hours, and not before FROM_HOUR (the 5-minute price check runs at night too). One sent by hand ("Send one
+  now") counts as that day's.
 - What it counts: your holdings now, with the stored daily closes (pf_prices, refreshed by the check), so a
   buy or sell in between does not show as a gain or loss. Changes are in each stock's own currency, weighted
   by what the holding is worth now; hidden holdings are left out of the movers.
@@ -17,6 +18,7 @@ from . import alerts, events, portfolio
 AHEAD_DAYS = 7          # "coming up": the next week
 MOVERS = 3              # per direction
 STALE_DAYS = 6          # a holding whose last close is older is left out (delisted, no prices)
+FROM_HOUR = 6           # a morning summary: not sent at night when quiet hours are off
 
 
 def _money(v, cur):
@@ -103,7 +105,7 @@ def build(conn, weekly=False, today=None):
 
 def due(conn, rules, now):
     """'weekly', 'daily' or None."""
-    if alerts._quiet(rules, now):
+    if alerts._quiet(rules, now) or now.hour < FROM_HOUR:
         return None
     today = now.date()
     week = "%d-W%02d" % today.isocalendar()[:2]
@@ -128,8 +130,22 @@ def send_if_due(conn, rules, now, problems):
     except Exception as e:  # noqa: BLE001  tried again at the next check
         problems.append(f"summary: {e}")
         return False
-    alerts._set_state(conn, "summary_day", now.date().isoformat())
-    if kind == "weekly":
-        alerts._set_state(conn, "summary_week", "%d-W%02d" % now.date().isocalendar()[:2])
-    conn.commit()
+    _mark(conn, now.date(), kind == "weekly")
     return bool(msg)
+
+
+def _mark(conn, day, weekly):
+    alerts._set_state(conn, "summary_day", day.isoformat())
+    if weekly:
+        alerts._set_state(conn, "summary_week", "%d-W%02d" % day.isocalendar()[:2])
+    conn.commit()
+
+
+def mark_sent(weekly=False):
+    """A summary sent by hand: today's (and this week's, for the weekly one) is done."""
+    from . import db
+    conn = db.connect()
+    try:
+        _mark(conn, dt.date.today(), weekly)
+    finally:
+        conn.close()

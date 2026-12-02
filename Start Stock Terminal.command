@@ -19,6 +19,20 @@ if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; th
   git pull --ff-only --quiet >/dev/null 2>&1 || echo "Could not get the latest code from GitHub, starting the current version."
 fi
 
+# no .venv yet (a fresh download): make it with Python 3.12, or say what is missing instead of closing without a word
+if [ ! -x "$PY" ]; then
+  echo "Setting up Python for Stock Terminal, the first time only..."
+  for p in python3.12 python3; do command -v "$p" >/dev/null 2>&1 && "$p" -m venv .venv >/dev/null 2>&1 && break; done
+fi
+if [ ! -x "$PY" ]; then
+  echo
+  echo "Stock Terminal needs Python 3.12, which was not found on this Mac."
+  echo "Install it from https://www.python.org/downloads/ and double-click this file again."
+  echo "Or download the app instead: https://nielstroep5-creator.github.io/stock-terminal/"
+  read -r -p "Press Enter to close..." _
+  exit 1
+fi
+
 if ! cmp -s requirements.txt .venv/requirements.installed; then
   echo "Installing new packages..."
   "$PY" -m pip install --quiet --disable-pip-version-check -r requirements.txt && cp requirements.txt .venv/requirements.installed

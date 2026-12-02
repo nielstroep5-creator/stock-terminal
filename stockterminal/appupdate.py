@@ -4,8 +4,10 @@ Two kinds of install:
 - git copy (Niels, TvR, anyone who cloned the code): a new version is a newer commit on GitHub. Update = the same
   steps as "Start Stock Terminal": git pull, new packages when requirements.txt changed, the self-test, and back
   to the previous version when that fails.
-- installed app (the Windows installer / Mac app, coming with v1.0): a new version is a newer release in the public
-  releases of the repository (RELEASES_REPO). Checking works already; installing comes with the installer.
+- installed app (the Windows installer / the Mac app): a new version is a newer release in this repository's
+  Releases (RELEASES_REPO; test versions only for someone who runs one). Windows: "Update now" downloads the new
+  installer and runs it. Mac: the pop-up shows the highlights and links to the release, where you download the new
+  app (release_notes.py turns the release notes into those highlights).
 
     python -m stockterminal.appupdate          # check now and print the result
 """
@@ -130,8 +132,10 @@ def _check_installed():
     setup = next((a["browser_download_url"] for a in rel.get("assets") or []
                   if a.get("name", "").lower().startswith("stock-terminal-setup") and a["name"].lower().endswith(".exe")),
                  None)
-    return dict(available=newer, latest=latest or __version__, target=latest, changes=[],
-                notes=(rel.get("body") or "")[:4000] or None, url=rel.get("html_url"), setup_url=setup,
+    from . import release_notes
+    changes, total = release_notes.highlights(rel.get("body"))     # the highlights as text, not the raw markdown
+    return dict(available=newer, latest=latest or __version__, target=latest, changes=changes,
+                more=max(0, total - len(changes)), notes=None, url=rel.get("html_url"), setup_url=setup,
                 can_install=bool(setup) and sys.platform == "win32")   # Mac: download the new app from the release page
 
 

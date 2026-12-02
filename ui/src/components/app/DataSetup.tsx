@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import { useSettings } from '@/lib/settings'
 import { day } from '@/lib/format'
+import { useLocation } from 'react-router-dom'
 
 /** /api/data/setup (stockterminal/datasetup.py): company data in one click for a new install. */
 type Pack = { name: string; size: number; url: string; date: string }
@@ -107,7 +108,7 @@ export function DataSetupBody({ info, onDone }: { info: DataInfo; onDone?: () =>
         <p className="text-[13px] font-medium">The S&amp;P 500, ready in a few minutes</p>
         <p className="text-[12.5px] text-muted-foreground">
           {info.pack
-            ? `Every S&P 500 company with all its numbers (numbers of ${day(info.pack.date)}, ${mb(info.pack.size)} download). New results and prices come in with the daily update.`
+            ? `Every S&P 500 company with all its numbers, as they were on ${day(info.pack.date)}. The download is ${mb(info.pack.size)}. New results and prices come in with the daily update.`
             : info.pack_error ?? 'There is no starter pack on the download page yet. Use another copy below, or load companies one by one from the search.'}
         </p>
         {info.pack && (
@@ -185,17 +186,19 @@ export function DataField() {
   )
 }
 
-/** Fresh install, after the welcome screen: offer the S&P 500 once. "Not now" is remembered (pref ui2.data_offer_done);
-    it stays in Settings > Data and accounts. */
+/** New data that waits for a restart, shown once on any page but Home. The offer itself has one place: the Get started
+    card on Home of an empty app (a pop-up over that card said the same twice); it stays in Settings > Data and accounts.
+    "Not now" is remembered (pref ui2.data_offer_done). */
 export function DataPrompt() {
   const { settings, pref, setPref } = useSettings()
+  const { pathname } = useLocation()
   const done = pref('ui2', 'data_offer_done', false)
   const ready = !!settings.sec_email && !done
   const q = useDataSetup(ready)
   const [closed, setClosed] = useState(false)
   const info = q.data
   if (!info) return null
-  const open = ready && !closed && (info.waiting || !!info.job || info.companies < 20)
+  const open = ready && !closed && !!info.waiting && pathname !== '/'
   const close = () => {
     setPref('ui2', 'data_offer_done', true)
     setClosed(true)
@@ -204,9 +207,9 @@ export function DataPrompt() {
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent className="max-w-lg p-6">
         <span className="mb-3 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Database className="size-5" /></span>
-        <DialogTitle className="text-lg font-semibold">Get company data</DialogTitle>
+        <DialogTitle className="text-lg font-semibold">New company data ready</DialogTitle>
         <DialogDescription className="mt-1.5 mb-4 text-[13px] leading-relaxed text-muted-foreground">
-          The app starts empty. Get the S&amp;P 500 in one go, or use the data of a copy you already have. You can also do this later in Settings, under Data and accounts.
+          The company data you chose is ready. Restart the app to start using it.
         </DialogDescription>
         <DataSetupBody info={info} onDone={close} />
       </DialogContent>

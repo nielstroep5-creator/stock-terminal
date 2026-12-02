@@ -9,7 +9,7 @@ pull requests. Follow these rules so the app keeps working for everyone who down
 - Urgent fix for a released version while `master` holds unfinished work: branch `release/X.Y` from the tag,
   fix there, tag `vX.Y.Z+1`, and merge the fix back into `master`.
 - Niels decides when a version is released: never tag or publish a release (or bump the version to a final
-  number) unless he says so. Until then `__version__` is the coming version with `-dev` (now `1.2.0-dev`).
+  number) unless he says so. Until then `__version__` is the coming version with `-dev` (now `1.3.0-dev`).
 - Everything here is public: no personal data, emails, portfolios or tokens in code, commits, issues or PRs.
 
 ## Every time
@@ -83,10 +83,13 @@ pull requests. Follow these rules so the app keeps working for everyone who down
   - `datasetup.py`: company data for a new install (Settings > Data, pop-up after the welcome screen): the starter pack
     from this repository's Releases (release asset `stock-terminal-data-*.zip`) or another copy's data, prepared in
     `data/incoming/` and swapped in at the next start (`apply_incoming`, before anything opens the database)
+  - `release_notes.py`: CHANGELOG section -> GitHub release body (one line per note, install help) and the update
+    pop-up's highlights; `schedule.py`: the installed app's daily update / earnings watch (Windows tasks, Mac LaunchAgents)
   - `report.py`: "Report a problem" (Settings > About): version + last errors of `data/logs/app_errors.log` (screen and
     server errors), emails / user names removed, to copy or open as an issue in this repository; never sent by itself
   - `__init__.py`: the app version (`__version__`, shown in Settings > About); change it together with `CHANGELOG.md`
-    (release notes, newest first; add a line under the coming version for every change users notice)
+    (release notes, newest first; add a line under the coming version for every change users notice, in its
+    `### Highlights`, `### Improved` or `### Fixed` group; the update pop-up shows the Highlights)
 - `packaging/`: the installed app (PyInstaller recipe `stock-terminal.spec`, `launcher.py` = the window, `runner.py` =
   background jobs, `installer.iss` = Windows installer, icons); built by `.github/workflows/build-app.yml` (also a clean-PC install test)
 - `docs/`: the download page (GitHub Pages, branch master, folder /docs) and the screenshots of the README

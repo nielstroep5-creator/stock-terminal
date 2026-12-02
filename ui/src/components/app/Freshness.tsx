@@ -53,12 +53,17 @@ export function Freshness() {
       label={
         offline
           ? `Yahoo does not answer (no internet?), so prices are the last stored daily closes. ${dates}`
-          : `The daily update has not run for a few days. ${dates} It runs every morning at 07:00 while the computer is on (Settings > Data and accounts > Daily update).`
+          : `${s.quotes === 'live' ? 'Prices at the top of each page are live, but the' : 'The'} daily update has not run for a few days, so charts and ratios use older closes. ${dates} It runs every morning at 07:00 while the computer is on (Settings > Data and accounts > Daily update).`
       }
     >
       <span className="hidden h-7 cursor-help items-center gap-1.5 rounded-md border border-flag/40 bg-flag/10 px-2 text-xs font-medium whitespace-nowrap text-flag sm:inline-flex">
         <span className="size-1.5 rounded-full bg-flag" />
-        <span>{offline ? 'Offline' : 'Old prices'}<span className="hidden xl:inline">, closes of {day(s.prices_date, false)}</span></span>
+        <span>
+          {offline ? 'Offline' : s.quotes === 'live' ? 'Live' : 'Old prices'}
+          <span className="hidden xl:inline">
+            {s.quotes === 'live' && !offline ? `, history to ${day(s.prices_date, false)}` : `, closes of ${day(s.prices_date, false)}`}
+          </span>
+        </span>
       </span>
     </Hint>
   )

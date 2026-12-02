@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertRow } from '@/components/app/AlertMenu'
-import { Card } from '@/components/app/Page'
+import { Card, Title } from '@/components/app/Page'
 import { alertLink, useLatestAlerts, useMarkRead } from '@/lib/alerts'
 import { useWatchlists } from '@/components/app/WatchStar'
 import { EChart, useChartColors } from '@/components/chart/EChart'
@@ -13,6 +13,7 @@ import { api } from '@/lib/api'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { useSettings } from '@/lib/settings'
+import { useRecent } from '@/lib/recent'
 import { cn } from '@/lib/utils'
 import type { CompanyRow } from '@/lib/api'
 import { Logo } from '@/components/app/Logo'
@@ -106,8 +107,9 @@ function IndexCard({ x }: { x: MarketIndex }) {
     }
   }, [x, r, c])
   return (
-    <Card className="flex cursor-pointer items-stretch gap-4 p-4 transition-colors hover:bg-panel">
-      <button type="button" className="min-w-[120px] text-left outline-none" onClick={() => nav(`/etf/${x.symbol}`)}>
+    // the whole card opens the fund (the chart half did nothing although the pointer said it would)
+    <Card className="relative flex cursor-pointer items-stretch gap-4 p-4 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-panel">
+      <button type="button" className="min-w-[120px] text-left outline-none after:absolute after:inset-0 after:content-['']" onClick={() => nav(`/etf/${x.symbol}`)}>
         <div className="text-[13px] font-semibold">{x.symbol}</div>
         <div className="truncate text-xs text-muted-foreground">{x.name}</div>
         <div className="num mt-1.5 text-xl font-bold tracking-tight">{r ? num2(r.price) : '–'}</div>
@@ -127,7 +129,7 @@ function MoverList({ title, rows }: { title: string; rows: CompanyRow[] }) {
     <Card className="min-w-0 py-1">
       <div className="px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</div>
       {rows.map((r) => (
-        <button key={r.ticker} type="button" onClick={() => nav(`/stock/${r.ticker}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-panel focus-visible:bg-panel">
+        <button key={r.ticker} type="button" onClick={() => nav(`/stock/${r.ticker}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
           <Logo t={r.ticker} size={18} keep />
           <span className="w-14 shrink-0 text-[13px] font-semibold">{r.ticker}</span>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(r.name)}</span>
@@ -206,7 +208,7 @@ function ComingUp() {
         <p className="px-4 py-3 text-muted-foreground">{stored.isLoading || fresh.isLoading ? 'Looking for dates…' : 'No earnings or dividend dates for your companies in the coming 30 days.'}</p>
       ) : (
         ev.slice(0, 10).map((e) => (
-          <button key={`${e.ticker}-${e.type}-${e.date}`} type="button" onClick={() => nav(`/stock/${e.ticker}`)} className="flex w-full items-center gap-3 px-4 py-1.5 text-left outline-none hover:bg-panel focus-visible:bg-panel">
+          <button key={`${e.ticker}-${e.type}-${e.date}`} type="button" onClick={() => nav(`/stock/${e.ticker}`)} className="flex w-full items-center gap-3 px-4 py-1.5 text-left outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
             <span className="num w-14 shrink-0 text-muted-foreground">{day(e.date, false)}</span>
             <Logo t={e.ticker} size={16} keep />
             <span className="w-14 shrink-0 text-[13px] font-semibold">{e.ticker}</span>
@@ -288,6 +290,38 @@ function SessionTag({ session }: { session: 'open' | 'pre' | 'post' | 'overnight
   )
 }
 
+/** The companies and ETFs you opened last: back in one click (N1). */
+function RecentRow({ changes }: { changes?: CompanyRow[] }) {
+  const recent = useRecent().slice(0, 8)
+  const ch = new Map((changes ?? []).map((r) => [r.ticker, r.change]))
+  // ETFs (and anything else outside the company list) get today's change from a live quote
+  const rest = recent.filter((r) => !ch.has(r.t)).map((r) => r.t)
+  const quotes = useQuery({
+    queryKey: ['quotes', rest.join(',')],
+    queryFn: () => api.get<Record<string, IndexQuote | null>>(`/api/quotes?tickers=${encodeURIComponent(rest.join(','))}`),
+    enabled: recent.length >= 2 && rest.length > 0,
+    refetchInterval: 60_000,
+    retry: false,
+  })
+  for (const t of rest) ch.set(t, quotes.data?.[t]?.regular?.change_pct ?? null)
+  if (recent.length < 2) return null
+  return (
+    <nav aria-label="Recently viewed" className="-mt-3 flex flex-wrap items-center gap-2">
+      <span className="mr-1 text-[13px] text-muted-foreground">Recently viewed</span>
+      {recent.map((r) => {
+        const c = ch.get(r.t)
+        return (
+          <Link key={r.t} to={`/${r.kind}/${r.t}`} title={r.name} className="inline-flex items-center gap-1.5 rounded-full border bg-card py-1 pr-2.5 pl-1.5 text-[13px] outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring">
+            <Logo t={r.t} size={18} keep />
+            <span className="font-semibold">{r.t}</span>
+            {c !== null && c !== undefined && <span className={cn('num text-xs', tone(c))}>{pctSigned(c)}</span>}
+          </Link>
+        )
+      })}
+    </nav>
+  )
+}
+
 export function HomePage() {
   const nav = useNavigate()
   const { settings, pref } = useSettings()
@@ -321,7 +355,7 @@ export function HomePage() {
   const empty = companies.data && companies.data.length === 0
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
   const links: [string, string, string, ReactNode][] = [
-    ['/screener', 'Screener', companies.data ? `All ${companies.data.filter((r) => r.in_screener).length} companies: filter, sort and compare` : 'Filter and sort every company in your database', <SlidersHorizontal key="i" />],
+    ['/screener', 'Screener', companies.data?.some((r) => r.in_screener) ? `All ${companies.data.filter((r) => r.in_screener).length} companies: filter, sort and compare` : 'Filter and sort every company in your database', <SlidersHorizontal key="i" />],
     ['/etfs', 'ETFs', 'Index funds: costs, returns, holdings and dividends', <Layers key="i" />],
     ['/watchlist', 'Watchlist', 'Your own lists: live prices, returns, valuation and coming results', <Star key="i" />],
     ['/compare', 'Compare', 'Chart revenue, margins, growth and more side by side', <ChartLine key="i" />],
@@ -330,12 +364,15 @@ export function HomePage() {
   return (
     <main className={cn('flex flex-col gap-7 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <Title text="Home" />
         <h1 className="text-[22px] font-bold tracking-tight">Home</h1>
         <span className="text-muted-foreground">{today}</span>
         {session ? <SessionTag session={session} /> : null}
       </header>
 
       {empty && <GetStarted />}
+
+      <RecentRow changes={companies.data} />
 
       <Section title="Markets">
         {market.data ? (
@@ -367,7 +404,7 @@ export function HomePage() {
                     <th>3 months</th>
                     <th>Price</th>
                     <th>Today</th>
-                    <th>1 month</th>
+                    <th className="max-2xl:hidden">1 month</th>
                     <th>P/E</th>
                     <th>Next earnings</th>
                   </tr>
@@ -385,7 +422,7 @@ export function HomePage() {
                       <td><Spark values={r.spark} /></td>
                       <td>{fmt(r.price, 'usdps')}</td>
                       <td><ChangePill value={r.change} arrow={false}>{pctSigned(r.change)}</ChangePill></td>
-                      <td className={tone(r.r_1m)}>{pctSigned(r.r_1m)}</td>
+                      <td className={cn('max-2xl:hidden', tone(r.r_1m))}>{pctSigned(r.r_1m)}</td>
                       <td>{fmt(r.pe, 'x')}</td>
                       <td className="text-muted-foreground">{r.earnings_date ? day(r.earnings_date, false) : '–'}</td>
                     </tr>

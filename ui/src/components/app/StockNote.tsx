@@ -42,7 +42,7 @@ export function StockNote({ t }: { t: string }) {
           rows={5}
           maxLength={2000}
           placeholder="Why you own or watch it, what to look for at the next results…"
-          className="w-full resize-y rounded-md border bg-background p-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+          className="w-full resize-y rounded-md border bg-background p-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
         <div className="mt-2 flex items-center gap-2">
           <span className="text-xs text-muted-foreground">Saved when you close this.</span>
