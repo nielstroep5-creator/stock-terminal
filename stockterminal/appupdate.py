@@ -130,8 +130,10 @@ def _check_installed():
     setup = next((a["browser_download_url"] for a in rel.get("assets") or []
                   if a.get("name", "").lower().startswith("stock-terminal-setup") and a["name"].lower().endswith(".exe")),
                  None)
-    return dict(available=newer, latest=latest or __version__, target=latest, changes=[],
-                notes=(rel.get("body") or "")[:4000] or None, url=rel.get("html_url"), setup_url=setup,
+    from . import release_notes
+    changes, total = release_notes.highlights(rel.get("body"))     # the highlights as text, not the raw markdown
+    return dict(available=newer, latest=latest or __version__, target=latest, changes=changes,
+                more=max(0, total - len(changes)), notes=None, url=rel.get("html_url"), setup_url=setup,
                 can_install=bool(setup) and sys.platform == "win32")   # Mac: download the new app from the release page
 
 

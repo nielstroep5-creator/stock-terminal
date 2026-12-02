@@ -54,6 +54,11 @@ def version_notes():
         raise RuntimeError(f"CHANGELOG.md has no '## {m.group(1)}' section")
     if not (ROOT / "LICENSE").exists():
         raise RuntimeError("LICENSE file missing")
+    from . import release_notes                       # the GitHub release and the update pop-up read the same notes
+    body = release_notes.release_body(v)
+    top, total = release_notes.highlights(body)
+    if not top or total < len(top) or any(line.startswith("  ") for line in body.splitlines()):
+        raise RuntimeError("the release notes of this version cannot be read back (release_notes.py)")
     return v
 
 

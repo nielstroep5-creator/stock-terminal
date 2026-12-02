@@ -112,6 +112,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   portfolio through it.
 - Starting the app a second time brings the open window to the front instead of starting a second copy on the same
   data.
+- The update pop-up lists the new version's highlights as plain text with a link to all notes (it showed raw markdown,
+  cut off halfway), and the release page has each note on one line.
 
 ## 1.2.0 (2026-12-02)
 
