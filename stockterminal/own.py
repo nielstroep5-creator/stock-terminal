@@ -228,6 +228,28 @@ def add(conn, date, symbol, side, quantity, price=None, fees=None, note=None, do
     return cur_.lastrowid
 
 
+def update(conn, trade_id, date, symbol, side, quantity, price=None, fees=None, note=None, download=None, info=None):
+    """Change a trade: checked like a new one (a sale needs the shares). It keeps its number; when the
+    change is refused, the trade stays as it was. Returns the trade's id."""
+    with _lock:
+        cols = "id, date, symbol, name, currency, side, quantity, price, fees, note, added"
+        old = conn.execute(f"SELECT {cols} FROM pf_own_trades WHERE id=?", (int(trade_id),)).fetchone()
+        if not old:
+            raise OwnError("That trade is no longer there.")
+        if info is None and (symbol or "").strip().upper() in ("", old[2].upper()):
+            info = dict(symbol=old[2], name=old[3], currency=old[4])
+        conn.execute("DELETE FROM pf_own_trades WHERE id=?", (old[0],))
+        try:
+            new = add(conn, date, symbol, side, quantity, price, fees, note, download=download, info=info)
+        except Exception:
+            conn.execute(f"INSERT INTO pf_own_trades ({cols}) VALUES ({','.join('?' * 11)})", old)
+            conn.commit()
+            raise
+        conn.execute("UPDATE pf_own_trades SET id=?, added=? WHERE id=?", (old[0], old[10], new))
+        conn.commit()
+        return old[0]
+
+
 def delete(conn, trade_id):
     with _lock:
         conn.execute("DELETE FROM pf_own_trades WHERE id=?", (int(trade_id),))

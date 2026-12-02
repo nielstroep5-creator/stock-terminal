@@ -389,6 +389,14 @@ def own_trades():
             raise AssertionError("a sale of more shares than held was accepted")
         except own.OwnError as e:
             assert "you held" in str(e).lower(), e
+        sid = conn.execute("SELECT id FROM pf_own_trades WHERE side='SELL'").fetchone()[0]
+        try:                                    # a change that is refused leaves the trade as it was
+            own.update(conn, sid, "2024-07-01", "AAPL", "sell", 50, 60, None, download=download)
+            raise AssertionError("an edit to an oversell was accepted")
+        except own.OwnError:
+            pass
+        assert own.update(conn, sid, "2024-07-01", "AAPL", "sell", 4, 60, None, "taken profit", download=download) == sid
+        assert conn.execute("SELECT quantity, note FROM pf_own_trades WHERE id=?", (sid,)).fetchone() == (4, "taken profit")
         assert [round(x, 2) for x, in conn.execute("SELECT amount FROM pf_dividends ORDER BY paid_on")] == [5.0, 4.0], "dividends"
         assert trading212.meta(conn)["source"] == "own" and conn.execute("SELECT yahoo FROM pf_symbols WHERE t212_ticker='ASML.AS'").fetchone()
         # the box 3 page on these trades: in euros (the portfolio is in dollars), no cash, Yahoo's gross dividends

@@ -12,6 +12,7 @@ import { CurrencySwitch, pctTxt, qty, sharePrice, t212Symbol, useMoney, usePortf
 import type { Portfolio, Position } from './common'
 import { HoldingPage } from './Holding'
 import { OwnTrades } from './OwnTrades'
+import { TradesTab } from './Trades'
 import { Performance } from './Performance'
 import { AllocationTab, AnalysisTab, CalendarTab, CostsTab, XrayTab } from './Tabs'
 import { Logo } from '@/components/app/Logo'
@@ -25,6 +26,7 @@ const TABS = [
   { id: 'analysis', old: 'analysis', label: 'Analysis' },
   { id: 'costs', old: 'costs', label: 'Costs' },
   { id: 'trades', old: 'trades', label: 'My trades' }, // only without Trading 212: your own trades (own.py)
+  { id: 'history', old: 'history', label: 'Trades' }, // only with Trading 212: every synced trade
 ]
 
 /** /portfolio, /portfolio/<tab> or /portfolio/<Trading 212 code> (one holding, as in the old screen). */
@@ -52,7 +54,7 @@ function PortfolioPage({ tab }: { tab: string }) {
     return <NotConnected />
   }
   const own = d.source === 'own'
-  const tabs = TABS.filter((t) => t.id !== 'trades' || own || !d.connected)
+  const tabs = TABS.filter((t) => (t.id !== 'trades' || own || !d.connected) && (t.id !== 'history' || (!own && d.connected)))
   const refreshLabel = own ? 'Update prices from Yahoo' : 'Refresh from Trading 212'
   const actions = (
     <>
@@ -74,6 +76,7 @@ function PortfolioPage({ tab }: { tab: string }) {
       {tab === 'calendar' && <CalendarTab />}
       {tab === 'analysis' && <AnalysisTab />}
       {tab === 'costs' && <CostsTab />}
+      {tab === 'history' && <TradesTab />}
       {tab === 'trades' && (own || !d.connected ? <OwnTrades /> : <Card><Empty>Trading 212 is connected, so the portfolio shows your Trading 212 account.</Empty></Card>)}
     </Page>
   )

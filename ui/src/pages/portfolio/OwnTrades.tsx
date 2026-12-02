@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, FolderOpen, Loader2, Plus, Trash2, Upload } from 'lucide-react'
+import { Check, Download, FolderOpen, Loader2, Pencil, Plus, Trash2, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { Card } from '@/components/app/Page'
 import { Empty, H2 } from '@/components/app/bits'
@@ -18,7 +18,7 @@ import { qty, sharePrice } from './common'
 // Your own trades, for a portfolio without Trading 212 (stockterminal/own.py). Every change rebuilds the portfolio
 // on the server, so the totals, the holdings and the Performance chart above follow at once.
 
-type Trade = { id: number; date: string; symbol: string; name: string | null; currency: string | null; side: 'BUY' | 'SELL'; quantity: number; price: number; fees: number | null }
+type Trade = { id: number; date: string; symbol: string; name: string | null; currency: string | null; side: 'BUY' | 'SELL'; quantity: number; price: number; fees: number | null; note: string | null }
 type Skip = { line: number; reason: string }
 export type Own = {
   trades: Trade[]; currency: string; currencies: string[]; active: boolean; t212: boolean; t212_data: boolean; warnings: string[]
@@ -43,7 +43,9 @@ export function OwnTrades() {
   const own = useOwn()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const [form, setForm] = useState({ date: today(), symbol: '', side: 'BUY', quantity: '', price: '', fees: '' })
+  const blank = { date: today(), symbol: '', side: 'BUY', quantity: '', price: '', fees: '', note: '' }
+  const [form, setForm] = useState(blank)
+  const [editing, setEditing] = useState<Trade | null>(null)
   const [found, setFound] = useState<Found | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [csv, setCsv] = useState('')
@@ -79,12 +81,27 @@ export function OwnTrades() {
     }
   }
   const add = async () => {
-    const d = await run(() => api.post<Own>('/api/portfolio/own/trades', { ...form, price: form.price || null, fees: form.fees || null }))
+    const body = { ...form, price: form.price || null, fees: form.fees || null, note: form.note || null }
+    const d = await run(() => (editing ? api.put<Own>(`/api/portfolio/own/trades/${editing.id}`, body) : api.post<Own>('/api/portfolio/own/trades', body)))
     if (d) {
-      toast(`${form.side === 'BUY' ? 'Buy' : 'Sale'} of ${form.symbol.toUpperCase()} added`)
-      setForm({ ...form, symbol: '', quantity: '', price: '', fees: '' })
+      toast(editing ? `Trade of ${form.symbol.toUpperCase()} changed` : `${form.side === 'BUY' ? 'Buy' : 'Sale'} of ${form.symbol.toUpperCase()} added`)
+      setForm(editing ? blank : { ...form, symbol: '', quantity: '', price: '', fees: '', note: '' })
+      setEditing(null)
       setFound(null)
     }
+  }
+  const edit = (t: Trade) => {
+    setEditing(t)
+    setErr('')
+    setFound(null)
+    setForm({ date: t.date, symbol: t.symbol, side: t.side, quantity: String(t.quantity), price: String(t.price), fees: t.fees ? String(t.fees) : '', note: t.note ?? '' })
+    document.getElementById('trade-form')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    window.setTimeout(() => (document.querySelector('#trade-form input') as HTMLInputElement | null)?.focus(), 50)
+  }
+  const cancelEdit = () => {
+    setEditing(null)
+    setForm(blank)
+    setErr('')
   }
   const doImport = async () => {
     const d = await run(() => api.post<Own>('/api/portfolio/own/import', { csv }))
@@ -130,9 +147,10 @@ export function OwnTrades() {
             </>
           }
         >
-          Add a trade
+          {editing ? `Change the trade of ${day(editing.date)}` : 'Add a trade'}
         </H2>
         <form
+          id="trade-form"
           className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3 lg:grid-cols-[9.5rem_minmax(9rem,1fr)_auto_7rem_8rem_7rem_auto]"
           onSubmit={(e) => {
             e.preventDefault()
@@ -151,7 +169,13 @@ export function OwnTrades() {
             <Input type="number" inputMode="decimal" min="0" step="any" value={form.price} onChange={set('price')} placeholder="day's close" />
           </Field>
           <Field label={`Fees${cur ? ` (${cur})` : ''}`}><Input type="number" inputMode="decimal" min="0" step="any" value={form.fees} onChange={set('fees')} placeholder="0" /></Field>
-          <Button type="submit" variant="default" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Plus />} Add</Button>
+          <div className="flex gap-2">
+            <Button type="submit" variant="default" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : editing ? <Check /> : <Plus />} {editing ? 'Save' : 'Add'}</Button>
+            {editing && <Button type="button" onClick={cancelEdit}>Cancel</Button>}
+          </div>
+          <div className="col-span-full">
+            <Field label="Note (optional)"><Input value={form.note} onChange={set('note')} maxLength={200} placeholder="Why you bought or sold, for yourself" /></Field>
+          </div>
         </form>
         <div className="mt-2 min-h-5 text-[13px]">
           {err ? <span className="text-down">{err}</span> : found ? <span className="text-muted-foreground">{found.name} · {found.symbol} · {found.currency}{found.price ? ` · now ${sharePrice(found.price, found.currency)}` : ''}</span> : null}
@@ -162,17 +186,17 @@ export function OwnTrades() {
         {d.trades.length ? (
           <table className="tbl sticky-first">
             <thead>
-              <tr><th>Holding</th><th>Date</th><th>Side</th><th>Shares</th><th>Price</th><th>Fees</th><th aria-label="Delete" /></tr>
+              <tr><th>Holding</th><th>Date</th><th>Side</th><th>Shares</th><th>Price</th><th>Fees</th><th><span className="sr-only">Change or delete</span></th></tr>
             </thead>
             <tbody>
               {d.trades.map((t) => (
-                <tr key={t.id}>
+                <tr key={t.id} className={cn(editing?.id === t.id && 'bg-accent/60')}>
                   <td className="max-w-72">
                     <div className="flex items-center gap-2.5">
                       <Logo t={t.symbol.includes('.') ? t.symbol : t.symbol.replace('-', '.')} size={24} keep />
                       <div className="min-w-0">
                         <div className="truncate font-medium">{t.name || t.symbol}</div>
-                        <div className="text-xs text-muted-foreground">{t.symbol}</div>
+                        <div className="truncate text-xs text-muted-foreground" title={t.note ?? undefined}>{t.symbol}{t.note ? ` · ${t.note}` : ''}</div>
                       </div>
                     </div>
                   </td>
@@ -181,7 +205,10 @@ export function OwnTrades() {
                   <td>{qty(t.quantity)}</td>
                   <td>{sharePrice(t.price, t.currency)}</td>
                   <td>{t.fees ? sharePrice(t.fees, t.currency) : '–'}</td>
-                  <td className="w-10">
+                  <td className="w-20 whitespace-nowrap">
+                    <Hint label="Change this trade">
+                      <Button size="icon" variant="ghost" aria-label="Change this trade" disabled={busy} onClick={() => edit(t)}><Pencil /></Button>
+                    </Hint>
                     <Hint label="Delete this trade">
                       <Button size="icon" variant="ghost" aria-label="Delete this trade" disabled={busy} onClick={() => void run(() => api.del<Own>(`/api/portfolio/own/trades/${t.id}`))}><Trash2 /></Button>
                     </Hint>

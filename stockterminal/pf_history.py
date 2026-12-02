@@ -79,10 +79,14 @@ def _symbols(conn, instruments, errors, download=_download):
     Yahoo and a close within 6% of the trade price on the trade day."""
     from .quote import yahoo_symbol
     known = dict(conn.execute("SELECT t212_ticker, yahoo FROM pf_symbols WHERE yahoo IS NOT NULL"))
+    manual = {t for t, in conn.execute("SELECT t212_ticker FROM pf_symbols WHERE checked=? AND yahoo IS NOT NULL",
+                                       (portfolio.MANUAL,))}
     out = {}
     for t, inst in instruments.items():
         us = portfolio.app_ticker(t, inst["isin"])
-        if us:
+        if t in manual:
+            out[t] = known[t]
+        elif us:
             out[t] = yahoo_symbol(us)
         elif t in known:
             out[t] = known[t]

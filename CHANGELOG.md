@@ -64,6 +64,12 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - Errors in plain words ("no internet connection, or the site did not answer") instead of a library's text in the
   Allocation footer and the alerts feed. With your own trades the "Trading 212 says 0" warning is gone.
 
+- My trades: a trade can be changed (the pencil next to it) and given a note, instead of deleted and typed again.
+- With Trading 212: a Trades tab lists every synced trade (per year, with a search, the totals bought and sold, fees
+  and realised gains).
+- A holding without prices, or with the wrong listing, can get its Yahoo symbol by hand on its page ("Choose one",
+  e.g. VUSA.L); "Automatic again" undoes it.
+
 ## 1.2.0 (2026-12-02)
 
 - The shared company list is gone: companies you add are no longer uploaded to GitHub, and the daily update no

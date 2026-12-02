@@ -1626,6 +1626,20 @@ def portfolio_holding(t212_ticker: str, live: int = 0):
     return out
 
 
+@app.put("/api/portfolio/holding/{t212_ticker}/symbol")
+def portfolio_symbol(t212_ticker: str, body: dict):
+    """Choose a holding's Yahoo symbol by hand ({symbol: "VUSA.L"}, empty = automatic again)."""
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT instrument_currency FROM pf_positions WHERE t212_ticker=?", (t212_ticker,)).fetchone()
+        info = portfolio.set_symbol(conn, t212_ticker, body.get("symbol"), row[0] if row else None)
+    except own.OwnError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        conn.close()
+    return dict(ok=True, symbol=info and info["symbol"])
+
+
 @app.get("/api/portfolio/allocation")
 def portfolio_allocation(refresh: int = 0):
     """Sector / country / region / currency split, ETFs looked through, next to the FTSE All-World."""
@@ -1648,6 +1662,26 @@ def portfolio_calendar(refresh: int = 0):
 def portfolio_costs(refresh: int = 0):
     """Trade costs from Trading 212 (by kind, year and holding) and the yearly cost (TER) of your ETFs."""
     return costs.build(refresh=bool(refresh))
+
+
+@app.get("/api/portfolio/trades")
+def portfolio_trades():
+    """Every filled trade of the synced Trading 212 account, newest first (the Trades tab)."""
+    conn = db.connect()
+    try:
+        hide = portfolio.hidden()
+        cols = ("t212_ticker", "name", "side", "fill_type", "quantity", "price", "instrument_currency", "filled_at",
+                "account_currency", "net_value", "realised_pl", "fees")
+        rows = [dict(zip(cols, r)) for r in conn.execute(
+            f"SELECT {', '.join(cols)} FROM pf_trades WHERE fill_id IS NOT NULL AND filled_at IS NOT NULL "
+            "ORDER BY filled_at DESC, id DESC")]
+    finally:
+        conn.close()
+    for r in rows:
+        r["hidden"] = r["t212_ticker"] in hide
+        if r["hidden"]:
+            r["name"] = "Hidden holding"
+    return dict(trades=rows)
 
 
 @app.get("/api/portfolio/analysis")
@@ -1804,6 +1838,13 @@ def own_add(body: dict):
     return _own(lambda c: _own_done(c, dict(added=own.add(c, body.get("date"), body.get("symbol"), body.get("side"),
                                                           body.get("quantity"), body.get("price"), body.get("fees"),
                                                           body.get("note")))))
+
+
+@app.put("/api/portfolio/own/trades/{trade_id}")
+def own_update(trade_id: int, body: dict):
+    return _own(lambda c: _own_done(c, dict(updated=own.update(c, trade_id, body.get("date"), body.get("symbol"),
+                                                               body.get("side"), body.get("quantity"), body.get("price"),
+                                                               body.get("fees"), body.get("note")))))
 
 
 @app.delete("/api/portfolio/own/trades/{trade_id}")
