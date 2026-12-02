@@ -19,6 +19,7 @@ INSTALL = """
 - **Mac (Apple chip, M1 or newer; no Intel Macs):** download `Stock-Terminal-*-mac.zip`, unzip it and drag Stock Terminal to Applications. The first time macOS says it cannot check the app: open System Settings > Privacy & Security, scroll down and click "Open Anyway" (the app is not signed).
 - **Already installed?** On Windows the app updates itself (Settings > About > Update now). On a Mac it tells you a new version is out: download it here and replace the app. Your data and settings stay where they are.
 - Download page: https://nielstroep5-creator.github.io/stock-terminal/
+- SHA256SUMS.txt lists the checksum of each download, to check the file you got is the one this build made.
 """
 
 

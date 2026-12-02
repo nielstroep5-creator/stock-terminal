@@ -119,6 +119,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - When the app window cannot start, a message says why and where the details are, instead of nothing happening.
 - Code copies: "Start Stock Terminal" makes its Python environment the first time, or says that Python 3.12 is missing
   (the window closed without a word); the Windows and Mac start files follow the branch the copy is on.
+- Every release lists SHA-256 checksums of its downloads, and the installed app is built from fixed package versions,
+  so two builds of one version are the same program.
 
 ## 1.2.0 (2026-12-02)
 
