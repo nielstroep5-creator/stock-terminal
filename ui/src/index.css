@@ -35,7 +35,7 @@
   --series-4: #0b7f74;
   --series-5: #b0277a;
   --series-6: #5f6470;
-  --flag: #c2590a;
+  --flag: #a64b08;
   --r-sb: #0f6b3a;
   --r-b: #3fa66b;
   --r-h: #b58a1a;
@@ -192,4 +192,43 @@
 .tbl.left-2-4 th:nth-child(-n + 4),
 .tbl.left-2-4 td:nth-child(-n + 4) {
   text-align: left;
+}
+
+/* Keyboard focus on a table row: a clear line above and below the row (a lighter background alone was
+   1.04:1 against white, so nobody could see which row Enter would open). */
+tr:focus-visible > td,
+tr:focus-visible > th {
+  background: var(--panel) !important;
+  box-shadow:
+    inset 0 2px 0 var(--ring),
+    inset 0 -2px 0 var(--ring);
+}
+tr:focus-visible > td:first-child {
+  box-shadow:
+    inset 2px 0 0 var(--ring),
+    inset 0 2px 0 var(--ring),
+    inset 0 -2px 0 var(--ring);
+}
+tr:focus-visible > td:last-child {
+  box-shadow:
+    inset -2px 0 0 var(--ring),
+    inset 0 2px 0 var(--ring),
+    inset 0 -2px 0 var(--ring);
+}
+
+/* A focused element is never hidden under the sticky top bar. */
+html {
+  scroll-padding-top: 64px;
+}
+
+/* People who asked their computer for less motion get no zooming pop-ups or sliding panels. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

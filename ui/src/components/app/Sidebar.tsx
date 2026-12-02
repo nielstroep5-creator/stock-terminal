@@ -16,7 +16,7 @@ function Item({ to, label, icon: Icon, active, collapsed, sub }: { to: string; l
       aria-current={active ? 'page' : undefined}
       aria-label={collapsed ? label : undefined}
       className={cn(
-        'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60',
+        'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
         active && 'bg-accent font-semibold text-accent-foreground hover:bg-accent hover:text-accent-foreground',
         collapsed && 'justify-center px-0',
         sub && !collapsed && 'h-8 pl-8 text-[13px]',
@@ -64,7 +64,7 @@ export function Sidebar() {
         collapsed ? 'w-[57px]' : 'w-52',
       )}
     >
-      <Link to="/" className={cn('mb-3 flex h-9 items-center gap-2 whitespace-nowrap px-2 text-[15px] font-bold', collapsed && 'justify-center px-0')}>
+      <Link to="/" aria-label="Stock Terminal, Home" className={cn('mb-3 flex h-9 items-center gap-2 whitespace-nowrap px-2 text-[15px] font-bold', collapsed && 'justify-center px-0')}>
         <img src="/static/logo.svg" alt="" className="size-6 shrink-0" />
         {!collapsed && 'Stock Terminal'}
         {!collapsed && testCopy && (
@@ -86,7 +86,7 @@ export function Sidebar() {
           aria-label={collapsed ? 'Expand the sidebar' : 'Collapse the sidebar'}
           onClick={() => setPref('ui2', 'sidebar_choice', collapsed ? 'open' : 'closed')}
           className={cn(
-            'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60',
+            'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
             collapsed && 'justify-center px-0',
           )}
         >

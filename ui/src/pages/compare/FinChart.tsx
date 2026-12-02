@@ -102,7 +102,7 @@ function YearSlider({ years, estYears, from, to, lockFrom, onChange }: { years: 
     if (h === 'a') commit(Math.max(0, Math.min(b0, a0 + d)), b0, true)
     else commit(a0, Math.min(n - 1, Math.max(a0, b0 + d)), lockFrom)
   }
-  const handle = 'absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border-[3px] border-primary bg-card shadow outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
+  const handle = 'absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border-[3px] border-primary bg-card shadow outline-none focus-visible:ring-2 focus-visible:ring-ring'
   return (
     <div className="px-3 pt-2 pb-1 select-none">
       <div
@@ -426,11 +426,11 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onRan
             <div className="grow" />
             <IconToggle on={newest} onChange={(v) => setPref('ui2', 'cmp_newest_first', v)} label={newest ? 'Newest first. Click for oldest first.' : 'Oldest first. Click for newest first.'}><ArrowLeftRight /></IconToggle>
           </div>
-          <div ref={newest ? undefined : scrollToNewest} className="overflow-x-auto">
+          <div ref={newest ? undefined : scrollToNewest} className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} role="region" aria-label="Numbers in this chart (scrolls sideways)">
             <table className="tbl tight sticky-first edge">
               <thead>
                 <tr>
-                  <th />
+                  <th><span className="sr-only">Name</span></th>
                   {order.map((i) => <th key={model.slots[i]}>{model.label(model.slots[i])}</th>)}
                 </tr>
               </thead>

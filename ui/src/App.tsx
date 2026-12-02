@@ -1,5 +1,5 @@
-import { Suspense, lazy, useCallback, useState } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { PageError } from '@/components/app/PageError'
 import { SearchPalette } from '@/components/app/SearchPalette'
 import { Sidebar } from '@/components/app/Sidebar'
@@ -29,14 +29,61 @@ const TaxPage = lazy(() => import('@/pages/Tax').then((m) => ({ default: m.TaxPa
 const WatchlistPage = lazy(() => import('@/pages/Watchlist').then((m) => ({ default: m.WatchlistPage })))
 
 
+/** "Skip to content" and a page change put the keyboard on the page itself, not on the sidebar again. */
+function focusMain() {
+  const m = document.querySelector('main')
+  if (!m) return
+  m.setAttribute('tabindex', '-1')
+  m.classList.add('outline-none')
+  m.focus({ preventScroll: true })
+}
+
+/** After a page change made with the keyboard (Enter on a link or a result), focus the new page, so the next
+ *  Tab starts there instead of at the top of the sidebar. Mouse users see no change. */
+function useFocusOnPageChange() {
+  const { pathname } = useLocation()
+  const keyboard = useRef(false)
+  const first = useRef(true)
+  useEffect(() => {
+    const k = () => (keyboard.current = true)
+    const m = () => (keyboard.current = false)
+    window.addEventListener('keydown', k, true)
+    window.addEventListener('pointerdown', m, true)
+    return () => {
+      window.removeEventListener('keydown', k, true)
+      window.removeEventListener('pointerdown', m, true)
+    }
+  }, [])
+  useEffect(() => {
+    if (first.current) return void (first.current = false)
+    if (!keyboard.current) return
+    const t = window.setTimeout(() => {
+      const a = document.activeElement
+      // a tab inside the page (Overview -> Financials) keeps its focus; anything else moves to the new page
+      if (a && a !== document.body && a.isConnected && a.closest('main')) return
+      focusMain()
+    }, 60)
+    return () => window.clearTimeout(t)
+  }, [pathname])
+}
+
 export default function App() {
   const { settings } = useSettings()
   useApplyTheme(settings.theme)
   const [searching, setSearching] = useState(false)
   const openSearch = useCallback(() => setSearching(true), [])
 
+  useFocusOnPageChange()
+
   return (
     <div className="flex min-h-screen">
+      <button
+        type="button"
+        onClick={focusMain}
+        className="fixed top-2 left-2 z-[100] -translate-y-16 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground shadow focus-visible:translate-y-0 focus-visible:outline-none"
+      >
+        Skip to content
+      </button>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onSearch={openSearch} />

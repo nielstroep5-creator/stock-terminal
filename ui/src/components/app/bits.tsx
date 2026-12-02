@@ -20,7 +20,7 @@ export function H2({ children, side, className }: { children: ReactNode; side?: 
 export function Kv({ label, tip, children }: { label: string; tip?: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3 border-b py-2 text-[13px] last:border-0">
-      {tip ? <Hint label={tip}><span className="cursor-help text-muted-foreground underline decoration-dotted decoration-border underline-offset-4">{label}</span></Hint> : <span className="text-muted-foreground">{label}</span>}
+      {tip ? <Hint label={tip}><span tabIndex={0} className="cursor-help rounded-sm text-muted-foreground underline decoration-dotted decoration-border underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">{label}</span></Hint> : <span className="text-muted-foreground">{label}</span>}
       <span className="num text-right font-medium">{children}</span>
     </div>
   )
@@ -47,7 +47,7 @@ export function Stat({ label, value, sub, tip, className }: { label: string; val
   return (
     <div className="min-w-0">
       <div className="text-xs text-muted-foreground">
-        {tip ? <Hint label={tip}><span className="cursor-help underline decoration-dotted decoration-border underline-offset-4">{label}</span></Hint> : label}
+        {tip ? <Hint label={tip}><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted decoration-border underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">{label}</span></Hint> : label}
       </div>
       <div className={cn('num mt-0.5 truncate text-[17px] font-semibold', className)}>{value}</div>
       {sub !== undefined && <div className="num mt-0.5 truncate text-xs text-muted-foreground">{sub}</div>}
@@ -66,7 +66,7 @@ export function HowToRead({ children, className }: { children: ReactNode; classN
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60', className)}>
+        <button type="button" className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', className)}>
           <CircleHelp className="size-3.5" /> How to read this
         </button>
       </PopoverTrigger>

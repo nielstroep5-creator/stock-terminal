@@ -15,7 +15,7 @@ import { api } from '@/lib/api'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
-import { cn, rowKeys } from '@/lib/utils'
+import { cn, MOD, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
 
 // Every loaded company with about 75 numbers (stockterminal/screener.py). Filtering, sorting and ranking happen
@@ -317,12 +317,12 @@ export function ScreenerPage() {
   if (!rows.length)
     return (
       <Page title="Screener">
-        <Card className="p-4 text-muted-foreground">{stored.isError ? `Could not load the companies: ${stored.error.message}` : <>No companies in your database yet. Add one with the search box (Ctrl K), or load a first set from <Link to="/" className="font-medium text-primary hover:underline">Home, Get started</Link>.</>}</Card>
+        <Card className="p-4 text-muted-foreground">{stored.isError ? `Could not load the companies: ${stored.error.message}` : <>No companies in your database yet. Add one with the search box ({MOD} K), or load a first set from <Link to="/" className="font-medium text-primary hover:underline">Home, Get started</Link>.</>}</Card>
       </Page>
     )
 
-  const chip = 'inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-2.5 text-[13px] font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60'
-  const presetCls = (on: boolean) => cn('inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60', on ? 'border-primary bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-secondary hover:text-foreground')
+  const chip = 'inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-2.5 text-[13px] font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring'
+  const presetCls = (on: boolean) => cn('inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring', on ? 'border-primary bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-secondary hover:text-foreground')
   return (
     <Page title="Screener" actions={<Ago at={live.dataUpdatedAt} live={rows.some((r) => r.live)} asOf={rows.reduce<string | null>((m, r) => (typeof r.as_of === 'string' && (!m || r.as_of > m) ? r.as_of : m), null)} />}>
       <div className="-mt-2 flex flex-wrap items-center gap-1.5">

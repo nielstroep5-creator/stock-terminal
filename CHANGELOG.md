@@ -29,6 +29,15 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - The price change shows its sign in both places: "−9.52 (−2.72%)".
 - Search: a word such as "dividend", "dark" or "pe ratio" shows the matching pages and settings first, above
   companies that are not in the app; every page can be found by more words ("holdings", "box 3", "funds").
+- Keyboard: the alert bell and the Alerts menu can be used with the keyboard; the row or card that has focus is
+  clearly outlined; "Skip to content" as the first Tab; after opening a page with the keyboard the next Tab starts
+  on that page; explanations behind dotted labels open on focus; wide tables scroll with the arrow keys; a focused
+  element is no longer hidden under the top bar.
+- Mac: shortcuts read ⌘K and ⌥←, and Option+arrow inside a text box moves the cursor again instead of leaving
+  the page (the same for Alt+arrow on Windows).
+- The Screener's Columns and Add filter menus fit on a laptop screen (they ran off the bottom).
+- Clearer colours in light mode (orange warnings, focus rings, faint icons, links in text), screen-reader names for
+  buttons, charts and table headers, and less motion for people who turned on "reduce motion" on their computer.
 
 ## 1.2.0 (2026-12-02)
 

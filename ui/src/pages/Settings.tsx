@@ -77,7 +77,7 @@ function OptionCards<T extends string>({ value, onChange, options, label }: { va
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'flex min-w-[92px] flex-col items-center gap-1.5 rounded-lg border bg-card px-3.5 py-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60',
+            'flex min-w-[92px] flex-col items-center gap-1.5 rounded-lg border bg-card px-3.5 py-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
             value === o.value && 'border-primary bg-accent font-semibold text-accent-foreground hover:text-accent-foreground',
           )}
         >

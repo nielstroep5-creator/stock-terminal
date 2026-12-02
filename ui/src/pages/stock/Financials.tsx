@@ -284,7 +284,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                   type="button"
                   aria-pressed={!off}
                   onClick={() => setHidden((h) => { const n = new Set(h); if (off) n.delete(r.key); else n.add(r.key); return n })}
-                  className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60', off && 'text-muted-foreground line-through opacity-60')}
+                  className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', off && 'text-muted-foreground line-through opacity-60')}
                 >
                   <span className="size-2.5 rounded-[3px]" style={{ background: colorOf(r.key) }} />
                   {r.label}
@@ -312,7 +312,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         </div>
         <div className="px-4 pt-2 pb-3">{option ? <EChart option={option} hoverTip className="h-[280px]" /> : <div className="h-10" />}</div>
 
-        <div ref={newest ? undefined : scrollToNewest} className="overflow-x-auto border-t" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
+        <div ref={newest ? undefined : scrollToNewest} className="overflow-x-auto border-t outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Table (scrolls sideways)" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
           <table className="tbl sticky-first edge">
             <thead>
               <tr>
@@ -354,7 +354,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                           aria-pressed={on}
                           title={on ? 'Remove from the chart' : 'Show in the chart'}
                           onClick={() => toggleRow(r.key)}
-                          className={cn('inline-flex size-6 items-center justify-center rounded-md align-middle outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60', !on && 'text-muted-foreground/50 hover:text-foreground')}
+                          className={cn('inline-flex size-6 items-center justify-center rounded-md align-middle outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', !on && 'text-muted-foreground/80 hover:text-foreground')}
                           style={on ? { color: colorOf(r.key) } : undefined}
                         >
                           <ChartColumn className="size-3.5" />

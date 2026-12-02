@@ -154,7 +154,7 @@ export function XrayTab() {
           <div className="overflow-x-auto">
             <table className="tbl tight [&_td:nth-child(2)]:text-left! [&_th:nth-child(2)]:text-left!">
               <thead>
-                <tr><th /><th>Company</th><th>Total</th><th>Direct</th>{etfs.map((e) => <th key={e.id} title={e.name}>via {short(e)}</th>)}<th className="w-40" /></tr>
+                <tr><th><span className="sr-only">Name</span></th><th>Company</th><th>Total</th><th>Direct</th>{etfs.map((e) => <th key={e.id} title={e.name}>via {short(e)}</th>)}<th className="w-40" /></tr>
               </thead>
               <tbody>
                 {(all ? d.rows : d.rows.slice(0, 25)).map((r, i) => {
@@ -414,7 +414,7 @@ export function AnalysisTab() {
         <Card className="min-w-0 p-4">
           <H2>Your portfolio as one company</H2>
           <table className="tbl tight">
-            <thead><tr><th /><th>Yours</th><th>{d.bench_label}</th><th>Covers</th></tr></thead>
+            <thead><tr><th><span className="sr-only">Name</span></th><th>Yours</th><th>{d.bench_label}</th><th>Covers</th></tr></thead>
             <tbody>
               {AN_ROWS.map(([k, label, kind, tip]) => {
                 const v = d.company[k] ?? { value: null, world: null, coverage: 0 }
@@ -500,7 +500,7 @@ function CorrMatrix({ R }: { R: NonNullable<Analysis['risk']> }) {
     <div className="mt-3">
       <div className="overflow-x-auto">
         <table className="tbl tight">
-          <thead><tr><th />{N.map((n) => <th key={n} title={n} className="text-center!">{short(n)}</th>)}</tr></thead>
+          <thead><tr><th><span className="sr-only">Name</span></th>{N.map((n) => <th key={n} title={n} className="text-center!">{short(n)}</th>)}</tr></thead>
           <tbody>
             {R.corr.matrix.map((row, i) => (
               <tr key={N[i]}>

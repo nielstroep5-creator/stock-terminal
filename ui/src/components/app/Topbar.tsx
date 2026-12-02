@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, Keyboard, Monitor, Moon, Search, Sun, X } from 'lucide-react'
+import { ALT, MOD } from '@/lib/utils'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -10,10 +11,10 @@ import { AlertMenu } from '@/components/app/AlertMenu'
 import { Freshness } from '@/components/app/Freshness'
 
 const KEYS: [string[], string][] = [
-  [['Ctrl', 'K'], 'Search companies, ETFs, pages and settings'],
+  [[MOD, 'K'], 'Search companies, ETFs, pages and settings'],
   [['/'], 'Search too'],
-  [['Alt', '←'], 'Back (the mouse back button works too)'],
-  [['Alt', '→'], 'Forward'],
+  [[ALT, '←'], 'Back (the mouse back button works too)'],
+  [[ALT, '→'], 'Forward'],
   [['F'], 'Full-screen chart (Compare)'],
   [['Esc'], 'Close a menu, a dialog or full screen'],
   [['↑', '↓', 'Enter'], 'Pick a search result'],
@@ -60,7 +61,8 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
       } else if (e.key === '?' && !typing) {
         e.preventDefault()
         setKeysOpen((o) => !o)
-      } else if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      } else if (e.altKey && !typing && !e.ctrlKey && !e.shiftKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        // not while typing: on a Mac, Option+arrow moves the cursor one word (it used to leave the page)
         e.preventDefault()
         if (e.key === 'ArrowLeft') back()
         else fwd()
@@ -99,11 +101,11 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
       <button
         type="button"
         onClick={onSearch}
-        className="ml-1.5 flex h-9 w-full max-w-[520px] items-center gap-2 rounded-lg border bg-panel px-3 text-left text-muted-foreground transition-colors outline-none hover:border-ring/50 focus-visible:ring-2 focus-visible:ring-ring/60"
+        className="ml-1.5 flex h-9 w-full max-w-[520px] items-center gap-2 rounded-lg border bg-panel px-3 text-left text-muted-foreground transition-colors outline-none hover:border-ring/50 focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Search className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate">Search companies, ETFs, pages and settings</span>
-        <kbd className="rounded border bg-card px-1.5 py-px font-sans text-[11px] whitespace-nowrap">Ctrl K</kbd>
+        <kbd className="rounded border bg-card px-1.5 py-px font-sans text-[11px] whitespace-nowrap">{MOD} K</kbd>
       </button>
       <div className="grow" />
       <Freshness />

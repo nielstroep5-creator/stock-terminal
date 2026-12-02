@@ -108,7 +108,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
           {h.trades.length ? (
             <div className="overflow-x-auto">
               <table className="tbl tight">
-                <thead><tr><th>Date</th><th /><th>Shares</th><th>Price</th><th>Amount</th><th>Fees</th></tr></thead>
+                <thead><tr><th>Date</th><th><span className="sr-only">Name</span></th><th>Shares</th><th>Price</th><th>Amount</th><th>Fees</th></tr></thead>
                 <tbody>
                   {h.trades.map((t, i) => (
                     <tr key={i}>

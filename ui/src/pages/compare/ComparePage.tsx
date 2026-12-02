@@ -27,7 +27,7 @@ import { Logo } from '@/components/app/Logo'
 const label11 = 'text-[11px] font-semibold tracking-wider text-muted-foreground uppercase'
 const itemCls = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none'
 const chip = 'inline-flex h-8 items-center gap-1.5 rounded-md border bg-card pr-1 pl-2 text-[13px]'
-const chipBtn = 'rounded p-1 text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60'
+const chipBtn = 'rounded p-1 text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
 
 /** Every number you can chart, by group, filtered by what you type. Arrow keys and Enter work from the input above it. */
 function NumberList({ groups, q, at, current, onPick, onHover }: { groups: FieldGroup[]; q: string; at: number; current?: string; onPick: (key: string) => void; onHover: (i: number) => void }) {
@@ -294,7 +294,7 @@ export function ComparePage() {
               <span key={f.key} className={chip}>
                 <Shape i={i} color={shownTickers.length === 1 ? [shownColors[0], ...c.series.filter((x) => x !== shownColors[0])][i] : c.muted} />
                 <Popover open={changing === i} onOpenChange={(o) => setChanging(o ? i : -1)}>
-                  <Hint label="Change this number"><PopoverTrigger asChild><button type="button" className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60">{f.label}<ChevronDown className="size-3.5 text-muted-foreground" /></button></PopoverTrigger></Hint>
+                  <Hint label="Change this number"><PopoverTrigger asChild><button type="button" className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring">{f.label}<ChevronDown className="size-3.5 text-muted-foreground" /></button></PopoverTrigger></Hint>
                   <PopoverContent align="start" className="w-80 p-1"><NumberSearch autoFocus groups={groups ?? []} current={f.key} placeholder="Search a number" onPick={(k) => { setChanging(-1); if (!chart.f.includes(k)) go({ f: chart.f.map((x, j) => (j === i ? k : x)) }) }} /></PopoverContent>
                 </Popover>
                 <Segmented label="Draw as" className="scale-90" value={chart.c[i]} onChange={(v) => setType(i, v)} options={[{ value: 'line', icon: <ChartLine />, hint: 'Line' }, { value: 'bar', icon: <ChartColumn />, hint: 'Bars' }]} />

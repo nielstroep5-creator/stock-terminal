@@ -452,7 +452,7 @@ export function WatchlistPage() {
                   ) : c.label}
                 </th>
               ))}
-              <th />
+              <th><span className="sr-only">Name</span></th>
             </tr>
           </thead>
           <tbody onKeyDown={(e) => rowKeys(e, (row) => row.dataset.href && nav(row.dataset.href))}>
@@ -466,7 +466,7 @@ export function WatchlistPage() {
                 >
                   <td>
                     <div className="flex items-center gap-2">
-                      {own && <GripVertical className="-ml-1.5 size-3.5 shrink-0 cursor-grab text-muted-foreground/50" aria-label="Drag to move" />}
+                      {own && <GripVertical className="-ml-1.5 size-3.5 shrink-0 cursor-grab text-muted-foreground" aria-label="Drag to move" />}
                       <Logo t={r.ticker} size={18} keep />
                       <Link to={r.etf ? `/etf/${r.ticker}` : `/stock/${r.ticker}`} className="w-14 shrink-0 font-semibold hover:text-primary hover:underline">{r.ticker}</Link>
                       <span className="max-w-40 truncate text-muted-foreground" title={niceName(r.name)}>{r.name && r.name !== r.ticker ? niceName(r.name) : ''}</span>

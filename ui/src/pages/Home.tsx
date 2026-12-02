@@ -106,8 +106,9 @@ function IndexCard({ x }: { x: MarketIndex }) {
     }
   }, [x, r, c])
   return (
-    <Card className="flex cursor-pointer items-stretch gap-4 p-4 transition-colors hover:bg-panel">
-      <button type="button" className="min-w-[120px] text-left outline-none" onClick={() => nav(`/etf/${x.symbol}`)}>
+    // the whole card opens the fund (the chart half did nothing although the pointer said it would)
+    <Card className="relative flex cursor-pointer items-stretch gap-4 p-4 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-panel">
+      <button type="button" className="min-w-[120px] text-left outline-none after:absolute after:inset-0 after:content-['']" onClick={() => nav(`/etf/${x.symbol}`)}>
         <div className="text-[13px] font-semibold">{x.symbol}</div>
         <div className="truncate text-xs text-muted-foreground">{x.name}</div>
         <div className="num mt-1.5 text-xl font-bold tracking-tight">{r ? num2(r.price) : '–'}</div>
@@ -127,7 +128,7 @@ function MoverList({ title, rows }: { title: string; rows: CompanyRow[] }) {
     <Card className="min-w-0 py-1">
       <div className="px-4 pt-3 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</div>
       {rows.map((r) => (
-        <button key={r.ticker} type="button" onClick={() => nav(`/stock/${r.ticker}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-panel focus-visible:bg-panel">
+        <button key={r.ticker} type="button" onClick={() => nav(`/stock/${r.ticker}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
           <Logo t={r.ticker} size={18} keep />
           <span className="w-14 shrink-0 text-[13px] font-semibold">{r.ticker}</span>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(r.name)}</span>
@@ -206,7 +207,7 @@ function ComingUp() {
         <p className="px-4 py-3 text-muted-foreground">{stored.isLoading || fresh.isLoading ? 'Looking for dates…' : 'No earnings or dividend dates for your companies in the coming 30 days.'}</p>
       ) : (
         ev.slice(0, 10).map((e) => (
-          <button key={`${e.ticker}-${e.type}-${e.date}`} type="button" onClick={() => nav(`/stock/${e.ticker}`)} className="flex w-full items-center gap-3 px-4 py-1.5 text-left outline-none hover:bg-panel focus-visible:bg-panel">
+          <button key={`${e.ticker}-${e.type}-${e.date}`} type="button" onClick={() => nav(`/stock/${e.ticker}`)} className="flex w-full items-center gap-3 px-4 py-1.5 text-left outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
             <span className="num w-14 shrink-0 text-muted-foreground">{day(e.date, false)}</span>
             <Logo t={e.ticker} size={16} keep />
             <span className="w-14 shrink-0 text-[13px] font-semibold">{e.ticker}</span>

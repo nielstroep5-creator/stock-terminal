@@ -22,7 +22,7 @@ import { api } from '@/lib/api'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
 import { big } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { cn, MOD } from '@/lib/utils'
 import { sharePrice, t212Symbol } from '@/pages/portfolio/common'
 
 // Alerts (stockterminal/alerts.py): price limits, big moves, results, dividend cuts, analysts, for your portfolio, your
@@ -178,7 +178,7 @@ function Feed() {
       </Card>
       {!d.phone && (
         <p className="text-[12.5px] text-muted-foreground">
-          Tip: get the important ones on your phone too, see <Link className="text-primary hover:underline" to="/alerts/rules">Rules → Phone</Link>.
+          Tip: get the important ones on your phone too, see <Link className="text-primary underline underline-offset-2" to="/alerts/rules">Rules → Phone</Link>.
         </p>
       )}
     </>
@@ -281,7 +281,7 @@ function Line({ id, icon: Icon, title, summary, on, push, children }: {
     <div className="border-b last:border-0">
       <div className="flex items-center gap-3 py-3">
         <button type="button" onClick={() => children && toggle(id)} aria-expanded={expanded}
-          className={cn('flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60', !children && 'cursor-default')}>
+          className={cn('flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', !children && 'cursor-default')}>
           <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground', isOn && 'bg-primary/10 text-primary')}>
             <Icon className="size-4" />
           </span>
@@ -294,7 +294,7 @@ function Line({ id, icon: Icon, title, summary, on, push, children }: {
         {push && (
           <Hint label={isPush ? 'Also to my phone. Click for the app only' : 'Only in the app. Click to also send it to my phone'}>
             <button type="button" aria-pressed={isPush} aria-label="To my phone" disabled={!isOn} onClick={() => r.set(push, !isPush)}
-              className={cn('flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground/50 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-30',
+              className={cn('flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30',
                 isPush && 'text-primary')}>
               <Smartphone className="size-4" />
             </button>
@@ -515,7 +515,7 @@ function Phone() {
           <p className="text-[13px] text-muted-foreground">
             Get the alerts you mark with <Smartphone className="inline size-3.5 -translate-y-px" /> as a message on your phone, through the free app ntfy. No account needed.
           </p>
-          {step(1, <>Install <b>ntfy</b>: <a className="text-primary hover:underline" href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noreferrer">Android</a> or <a className="text-primary hover:underline" href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noreferrer">iPhone</a>.</>)}
+          {step(1, <>Install <b>ntfy</b>: <a className="text-primary underline underline-offset-2" href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noreferrer">Android</a> or <a className="text-primary underline underline-offset-2" href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noreferrer">iPhone</a>.</>)}
           {step(2, (
             <div className="flex flex-col gap-2">
               <span>Pick a topic name. It works like a password: anyone who knows it can read your messages.</span>
@@ -591,7 +591,7 @@ function YourStocks() {
       </H2>
       <p className="mb-3 text-[13px] text-muted-foreground">
         Every price limit and stock setting in one place, nearest limit first. Click the bell to change one. To add a stock that is not listed,
-        use the bell on its page (search it with Ctrl K). Hidden holdings get no alerts.
+        use the bell on its page (search it with {MOD} K). Hidden holdings get no alerts.
       </p>
       {!q.data ? (
         <Empty>{q.isError ? 'Could not load your stocks.' : 'Loading…'}</Empty>

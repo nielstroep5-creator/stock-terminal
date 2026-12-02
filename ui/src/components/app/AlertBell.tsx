@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { focusPanel, Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { Hint } from '@/components/ui/tooltip'
 import { STOCK_KINDS, alertLink, kindIcon, limitDistance, useMarkRead, useStockPrefs, when } from '@/lib/alerts'
@@ -54,7 +54,7 @@ export function AlertBell({ sid, withLabel, etf }: { sid: string; withLabel?: bo
           </Hint>
         </span>
       </PopoverAnchor>
-      <PopoverContent className="w-[360px] p-0" onOpenAutoFocus={(e) => e.preventDefault()}>
+      <PopoverContent className="w-[360px] p-0 outline-none" onOpenAutoFocus={focusPanel}>
         {open && <Panel sid={sid} close={() => setOpen(false)} />}
       </PopoverContent>
     </Popover>
@@ -129,7 +129,7 @@ function Panel({ sid, close }: { sid: string; close: () => void }) {
               const isOn = kindOn(k)
               return (
                 <button key={k} type="button" aria-pressed={isOn} onClick={() => toggleKind(k)} disabled={muted}
-                  className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/60',
+                  className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring',
                     isOn ? 'border-primary/40 bg-primary/10 text-primary' : 'text-muted-foreground')}>
                   {isOn ? <Check className="size-3.5" /> : <Icon className="size-3.5" />}
                   {label}
