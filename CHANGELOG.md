@@ -104,6 +104,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - The Screener no longer shows numbers that cannot be right at the top of a sort: a market value of zero or below 1% of
   revenue (a share count in the wrong unit) hides that company's market value and ratios, and a P/E below 1 hides the
   P/E, with a warning sign next to the name. Data health still lists them.
+- First start: the company data is offered in one place, the Get started card on Home, instead of a pop-up that said
+  the same over it. A pop-up only comes when downloaded data is ready and you are on another page.
 
 ## 1.2.0 (2026-12-02)
 
