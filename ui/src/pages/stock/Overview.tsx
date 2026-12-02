@@ -509,7 +509,7 @@ function About({ info }: { info: CompanyInfo }) {
 
 function PeersCard({ t }: { t: string }) {
   const nav = useNavigate()
-  const q = useQuery({ queryKey: ['company', t, 'peers'], queryFn: () => api.get<Peers>(`/api/peers/${t}`), retry: false })
+  const q = useQuery({ queryKey: ['company', t, 'peers'], queryFn: () => api.get<Peers>(`/api/peers/${t}?live=1`), retry: false })
   const d = q.data
   if (!d?.peers.length) return null
   const all = [d.me, ...d.peers]

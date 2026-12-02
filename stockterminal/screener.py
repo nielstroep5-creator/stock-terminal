@@ -320,13 +320,16 @@ SCALE = ("market_cap", "pe", "ps", "pfcf", "pb", "p_ffo", "fwd_pe", "peg")
 INVERSE = ("earnings_yield", "fcf_yield", "div_yield", "div_yield_ttm")
 
 
-def reprice(r, price, change=None, live=True):
-    """A row re-priced at a live price: every price-based number scales (the denominators stay)."""
+def reprice(r, price, change=None, live=True, as_of=None):
+    """A row re-priced at a live price: every price-based number scales (the denominators stay).
+    as_of: the day of that price (the page says "Prices of the <day> close" outside market hours)."""
     old = r.get("price")
     if not old or not price:
         return r
     f = price / old
     out = dict(r, price=price, change=change, live=live)
+    if as_of and (not r.get("as_of") or str(as_of) > str(r["as_of"])):
+        out["as_of"] = str(as_of)
     for k in SCALE:
         if out.get(k) is not None:
             out[k] *= f

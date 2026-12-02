@@ -694,9 +694,10 @@ def company_info(ticker: str, live: int = 0):
 
 
 @app.get("/api/peers/{ticker}")
-def peers(ticker: str, n: int = 5):
+def peers(ticker: str, n: int = 5, live: int = 0):
     """Similar companies for the Overview: same industry (else same sector), closest in market cap, with a few
-    numbers from the Screener table (kept in memory, so this is instant once the Screener has been built)."""
+    numbers from the Screener table (kept in memory, so this is instant once the Screener has been built).
+    live=1: market cap, P/E and 1-year return at live prices, like the page header."""
     t = ticker.upper()
     rows = screener.rows(DB_PATH.stat().st_mtime)
     me = next((r for r in rows if r["ticker"] == t), None)
@@ -712,6 +713,8 @@ def peers(ticker: str, n: int = 5):
                 out, by = sorted(same, key=size)[:n], key
                 if out:
                     break
+    if live:
+        me, *out = _live_rows([me, *out])
     keep = ("ticker", "name", "market_cap", "pe", "revenue_yoy", "operating_margin", "r_1y", "roe", "pb", "kind")
     return dict(ticker=t, by=by, group=me.get(by) if by else None,
                 me={k: me.get(k) for k in keep}, peers=[{k: r.get(k) for k in keep} for r in out])
@@ -1384,6 +1387,16 @@ def data_health():
     return health.summary(screener.rows(DB_PATH.stat().st_mtime))
 
 
+def _live_rows(rows):
+    """Screener rows re-priced at live (regular-session) prices; rows without a quote stay as stored."""
+    qs = quote.get_quotes([r["ticker"] for r in rows])
+    out = []
+    for r in rows:
+        rp = regular_price(qs.get(r["ticker"]))
+        out.append(screener.reprice(r, rp[0], qs[r["ticker"]]["regular"].get("change_pct"), rp[2], rp[1]) if rp else r)
+    return out
+
+
 @app.get("/api/screener")
 def screener_rows(live: int = 0):
     """Every loaded company with ~75 numbers (database only, kept in memory). live=1: live prices (one
@@ -1391,11 +1404,7 @@ def screener_rows(live: int = 0):
     rows = screener.rows(DB_PATH.stat().st_mtime)
     out = rows
     if live and rows:
-        qs = quote.get_quotes([r["ticker"] for r in rows])
-        out = []
-        for r in rows:
-            rp = regular_price(qs.get(r["ticker"]))
-            out.append(screener.reprice(r, rp[0], qs[r["ticker"]]["regular"].get("change_pct"), rp[2]) if rp else r)
+        out = _live_rows(rows)
     return dict(fields=[dict(key=k, label=l, group=g, fmt=f, tip=t) for k, l, g, f, t in screener.FIELDS],
                 rows=[screener.public(r) for r in out], live=bool(live))
 

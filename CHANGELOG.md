@@ -9,6 +9,11 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - Offline, a stock page opens straight away instead of waiting 6 to 11 seconds for Yahoo and the SEC to time out.
 - When Yahoo answers only part of the analyst data, the last full set is kept, so forward P/E, PEG, the price
   target and the Analysts card no longer go empty for a day.
+- Similar companies on the Overview use live prices, like the price at the top (market cap and P/E agreed
+  with the header only after the daily update).
+- The Screener and the top bar say which day the prices are from correctly: "Prices of the Nov 13 close" no longer
+  shows next to today's prices, and "Live, history to <day>" replaces "Old prices" when prices are live but the
+  daily update has not run.
 
 ## 1.2.0 (2026-12-02)
 
