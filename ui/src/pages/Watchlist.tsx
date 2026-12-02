@@ -17,7 +17,7 @@ import type { SearchHit } from '@/lib/api'
 import { big, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
-import { cn, rowKeys } from '@/lib/utils'
+import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { useStockNote } from '@/components/app/StockNote'
 import { Spark } from '@/pages/Home'
 import { Logo } from '@/components/app/Logo'
@@ -313,6 +313,20 @@ export function WatchlistPage() {
     if (order) await api.put(`/api/watchlists/${lid}/order`, { tickers: order })
     refresh()
   })
+  const moveRow = (t: string, by: -1 | 1) => act(async () => {
+    const cur = sorted.map((r) => r.ticker)
+    const i = cur.indexOf(t)
+    const j = i + by
+    if (i < 0 || j < 0 || j >= cur.length) return
+    ;[cur[i], cur[j]] = [cur[j], cur[i]]
+    setOrder(cur)
+    await api.put(`/api/watchlists/${lid}/order`, { tickers: cur })
+    refresh()
+    window.setTimeout(() => {
+      setOrder(null)
+      ;(document.querySelector(`tr[data-t="${CSS.escape(t)}"]`) as HTMLElement | null)?.focus()
+    }, 300)
+  })
   const overRow = (t: string) => {
     if (!drag || drag === t) return
     const cur = order ?? sorted.map((r) => r.ticker)
@@ -436,7 +450,7 @@ export function WatchlistPage() {
           <thead>
             <tr>
               <th>
-                <Hint label={sk ? 'Back to your own order (drag rows to change it)' : 'Your own order: drag a row to move it'}>
+                <Hint label={sk ? 'Back to your own order (drag rows to change it)' : 'Your own order: drag a row, or Alt+up / down on a row, to move it'}>
                   <button type="button" onClick={() => sortBy('')} className={cn('hover:text-foreground', own && 'font-semibold text-foreground')}>{rows.length} {rows.length === 1 ? 'ticker' : 'tickers'}</button>
                 </Hint>
               </th>
@@ -455,13 +469,25 @@ export function WatchlistPage() {
               <th><span className="sr-only">Name</span></th>
             </tr>
           </thead>
-          <tbody onKeyDown={(e) => rowKeys(e, (row) => row.dataset.href && nav(row.dataset.href))}>
+          <tbody
+            onFocus={rowFocus}
+            onKeyDown={(e) => {
+              // Alt+up / down moves the focused row in your own order (the keyboard twin of dragging)
+              const row = (e.target as HTMLElement).closest('tr')
+              if (own && e.altKey && row?.dataset.t && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                e.preventDefault()
+                void moveRow(row.dataset.t, e.key === 'ArrowUp' ? -1 : 1)
+                return
+              }
+              rowKeys(e, (r) => r.dataset.href && nav(r.dataset.href))
+            }}
+          >
             {sorted.map((r) => {
               const hit = has(r.to_buy) && r.to_buy <= 0
               const x = settings.show_extended ? r.extended : null
               return (
                 <tr
-                  key={r.ticker} tabIndex={0} data-href={r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`} draggable={own} className={cn('group outline-none focus-visible:bg-panel', hit && 'hit [&>td]:bg-up-bg/60', drag === r.ticker && 'opacity-40')}
+                  key={r.ticker} tabIndex={0} data-t={r.ticker} data-href={r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`} draggable={own} className={cn('group outline-none focus-visible:bg-panel', hit && 'hit [&>td]:bg-up-bg/60', drag === r.ticker && 'opacity-40')}
                   onDragStart={(e) => { setDrag(r.ticker); e.dataTransfer.effectAllowed = 'move' }} onDragOver={(e) => { if (drag) { e.preventDefault(); overRow(r.ticker) } }} onDrop={(e) => { e.preventDefault(); void dropRow() }} onDragEnd={() => { setDrag(null); setOrder(null) }}
                 >
                   <td>

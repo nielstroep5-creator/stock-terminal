@@ -7,12 +7,20 @@ export function cn(...inputs: ClassValue[]) {
 
 /** Keyboard on clickable table rows (Screener, Watchlist): put `tabIndex={0}` on each row and this on the
  *  <tbody>. Up / down move between rows, Enter opens the row (its click). */
+/** onFocus of a <tbody> with focusable rows: the table is one Tab stop (the row last used), arrows move inside.
+ *  Without it every row was a Tab stop (100 in the Screener). */
+export function rowFocus(e: React.FocusEvent<HTMLTableSectionElement>) {
+  const row = (e.target as HTMLElement).closest('tr')
+  if (!row || row.parentElement !== e.currentTarget) return
+  for (const r of Array.from(e.currentTarget.children) as HTMLElement[]) if (r.hasAttribute('tabindex')) r.tabIndex = r === row ? 0 : -1
+}
+
 export function rowKeys(e: React.KeyboardEvent<HTMLTableSectionElement>, open?: (row: HTMLTableRowElement) => void) {
   const row = (e.target as HTMLElement).closest('tr')
   if (!row || row.parentElement !== e.currentTarget) return
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     const next = (e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling) as HTMLElement | null
-    if (next?.tabIndex === 0) {
+    if (next?.hasAttribute('tabindex')) {
       e.preventDefault()
       next.focus()
     }

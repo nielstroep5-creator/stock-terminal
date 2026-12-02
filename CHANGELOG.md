@@ -38,6 +38,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - The Screener's Columns and Add filter menus fit on a laptop screen (they ran off the bottom).
 - Clearer colours in light mode (orange warnings, focus rings, faint icons, links in text), screen-reader names for
   buttons, charts and table headers, and less motion for people who turned on "reduce motion" on their computer.
+- A table is one Tab stop (it was one per row, 100 in the Screener): Tab moves past it, the arrow keys move
+  inside. Watchlist rows move up and down with Alt+arrow, like dragging.
 
 ## 1.2.0 (2026-12-02)
 

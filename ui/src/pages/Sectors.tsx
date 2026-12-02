@@ -14,7 +14,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { big, fmt, niceName, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
-import { cn, rowKeys } from '@/lib/utils'
+import { cn, rowFocus, rowKeys } from '@/lib/utils'
 
 // Sector and industry pages (stockterminal/sectors.py): every sector and industry with its companies, the median
 // margins, growth and valuation, and where each company ranks inside its group. Built from the Screener table,
@@ -99,7 +99,7 @@ function GroupTable({ rows, cols, all, allLabel, open, s, industries }: {
             {cols.map((c) => <Th key={c.key} id={c.key} label={c.label} tip={`Median ${c.label} (${c.better === 'high' ? 'higher' : 'lower'} is better)`} s={s} />)}
           </tr>
         </thead>
-        <tbody onKeyDown={rowKeys}>
+        <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
           {sorted.map((r) => (
             <tr key={r.name} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => open(r.name)}>
               <td>
@@ -205,7 +205,7 @@ function CompaniesTable({ g, cols, ranks }: { g: Group; cols: Metric[]; ranks: b
             {cols.map((c) => <Th key={c.key} id={c.key} label={c.label} tip={`${c.better === 'high' ? 'Higher' : 'Lower'} is better. Rank = place in this group (1 = best).`} s={s} />)}
           </tr>
         </thead>
-        <tbody onKeyDown={rowKeys}>
+        <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
           {sorted.map((r, i) => (
             <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => nav(`/stock/${r.ticker}`)}>
               <td>

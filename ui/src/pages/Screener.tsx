@@ -15,7 +15,7 @@ import { api } from '@/lib/api'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
-import { cn, MOD, rowKeys } from '@/lib/utils'
+import { cn, MOD, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
 
 // Every loaded company with about 75 numbers (stockterminal/screener.py). Filtering, sorting and ranking happen
@@ -450,7 +450,7 @@ export function ScreenerPage() {
               ))}
             </tr>
           </thead>
-          <tbody onKeyDown={rowKeys}>
+          <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
             {hits.slice(0, limit).map((r, i) => (
               <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => nav(`/stock/${r.ticker}`)}>
                 <td>
