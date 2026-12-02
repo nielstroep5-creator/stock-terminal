@@ -14,6 +14,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - The Screener and the top bar say which day the prices are from correctly: "Prices of the Nov 13 close" no longer
   shows next to today's prices, and "Live, history to <day>" replaces "Old prices" when prices are live but the
   daily update has not run.
+- Tables that open scrolled to the newest year (Financials, Segments, Compare's "Numbers in this chart") no
+  longer show a column half hidden under the names ("85.1B" for 385.1B).
 
 ## 1.2.0 (2026-12-02)
 

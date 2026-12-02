@@ -68,9 +68,26 @@ export function Ratios(props: { t: string; name: string }) {
   return <Board {...props} mode="rat" />
 }
 
-/** A table with the oldest year on the left opens scrolled to the right end, where the newest years are. */
+/** A table with the oldest year on the left opens scrolled to the right end, where the newest years are.
+ *  The first column stays in view (sticky); the column that would sit half under it ("85.1B" for 385.1B)
+ *  is scrolled fully out of sight instead, with a little room added after the newest column for that. */
 export function scrollToNewest(el: HTMLDivElement | null) {
-  if (el) requestAnimationFrame(() => (el.scrollLeft = el.scrollWidth))
+  if (!el) return
+  requestAnimationFrame(() => {
+    const table = el.querySelector('table')
+    const row = table?.querySelector('tr')
+    if (!table || !row) return
+    table.style.marginRight = ''
+    el.scrollLeft = el.scrollWidth
+    const cells = [...row.children] as HTMLElement[]
+    if (cells.length < 3 || el.scrollLeft <= 0) return
+    const edge = cells[0].offsetWidth + el.scrollLeft // where the sticky names column ends, in table pixels
+    const cut = cells.slice(1).find((c) => c.offsetLeft < edge && c.offsetLeft + c.offsetWidth > edge)
+    if (!cut) return
+    const extra = cut.offsetLeft + cut.offsetWidth - edge
+    table.style.marginRight = `${extra}px`
+    el.scrollLeft = el.scrollWidth
+  })
 }
 
 function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
