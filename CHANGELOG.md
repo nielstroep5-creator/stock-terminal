@@ -114,6 +114,11 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   data.
 - The update pop-up lists the new version's highlights as plain text with a link to all notes (it showed raw markdown,
   cut off halfway), and the release page has each note on one line.
+- Mac app: the daily update at 07:00 and the 5-minute earnings watch are now scheduled (they only ran on Windows,
+  while Settings said they ran). A Mac that was asleep at 07:00 runs the update when it wakes.
+- When the app window cannot start, a message says why and where the details are, instead of nothing happening.
+- Code copies: "Start Stock Terminal" makes its Python environment the first time, or says that Python 3.12 is missing
+  (the window closed without a word); the Windows and Mac start files follow the branch the copy is on.
 
 ## 1.2.0 (2026-12-02)
 

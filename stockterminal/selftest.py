@@ -581,6 +581,11 @@ def data_rules():
     assert not sec._plausible(2, "7370", "6141"), "predecessor from another industry accepted"
     assert sec._plausible(2, "2810", "2810") and sec._plausible(4, "7370", "6141")
     assert not sec._plausible(3, "", "7370"), "predecessor accepted without industry code"
+    import plistlib                                   # the Mac app's LaunchAgents (schedule.py) are valid plists
+    from . import schedule
+    for label, (module, when) in schedule.MAC_JOBS.items():
+        pl = plistlib.loads(plistlib.dumps(schedule.mac_plist(label, module, when, "/tmp")))
+        assert pl["Label"] == label and module in pl["ProgramArguments"] and ("StartInterval" in pl or pl["StartCalendarInterval"]["Hour"] == 7)
     from . import health, screener                    # impossible numbers: hidden in the Screener, listed in Data health
     r = dict(market_cap=191952.0, revenue=26e9, pe=0.0001, ps=1e-5, price=300, _bases={})
     screener._price_fields(r, 300)

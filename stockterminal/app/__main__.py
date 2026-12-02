@@ -54,7 +54,40 @@ def serve(port):
     return server
 
 
+def show_error(text):
+    """A message box when the app window cannot open (started without a console, nobody would see a traceback)."""
+    title = "Stock Terminal could not start"
+    try:
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, title, 0x10)
+        elif sys.platform == "darwin":
+            import subprocess
+            esc = text.replace("\\", "\\\\").replace('"', '\\"')
+            subprocess.run(["osascript", "-e", f'display dialog "{esc}" with title "{title}" buttons {{"OK"}} default button 1 with icon stop'],
+                           capture_output=True, timeout=600)
+    except Exception:  # noqa: BLE001  the text is in the log either way
+        pass
+
+
 def main():
+    try:
+        _main()
+    except Exception as e:  # noqa: BLE001  say it in a window, and keep the details for "Report a problem"
+        import traceback
+        traceback.print_exc()
+        try:
+            from .. import report
+            report.log_error("app start", e)
+        except Exception:  # noqa: BLE001
+            pass
+        from ..config import DATA_DIR
+        show_error(f"{type(e).__name__}: {e}\n\nThe details are in {DATA_DIR / 'logs'}. If this keeps happening, use "
+                   f"Settings > About > Report a problem once the app opens, or open an issue on GitHub.")
+        raise
+
+
+def _main():
     if "--serve" in sys.argv:
         port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv[:-1] else 8765
         print(f"Stock Terminal running at http://127.0.0.1:{port}")
@@ -87,10 +120,12 @@ def main():
     port = free_port()
     server = serve(port)
     threading.Thread(target=server.run, daemon=True).start()
-    for _ in range(100):                       # wait until the server answers
+    for _ in range(300):                       # wait until the server answers (15 s: a slow disk at the first start)
         if server.started:
             break
         time.sleep(0.05)
+    if not server.started:
+        raise RuntimeError("The app's local server did not start (another program may block it).")
     from ..config import FROZEN               # a code copy says so in the title: two copies can't be mixed up
     window = webview.create_window("Stock Terminal" if FROZEN else "Stock Terminal (test copy)", f"http://127.0.0.1:{port}/", width=1440, height=920,
                                    min_size=(1000, 650))
