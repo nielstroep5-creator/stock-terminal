@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ExternalLink } from 'lucide-react'
 import { useMemo, useRef } from 'react'
+import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
 import { Logo } from '@/components/app/Logo'
@@ -22,6 +23,19 @@ type Prices = { dates: string[]; close: number[] }
 type Quote = { regular?: { price: number; change_pct: number } | null }
 const RANGES = ['1M', '6M', 'YTD', '1Y', '5Y'] as const
 export type TickerRange = (typeof RANGES)[number]
+
+/** Every Home block: a title (15px, the same height whatever sits on the right) above its card(s). */
+export function Section({ title, side, children }: { title: ReactNode; side?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-h-7 min-w-0 items-center gap-3">
+        <h2 className="min-w-0 shrink-0 truncate text-[15px] font-semibold">{title}</h2>
+        {side && <div className="flex min-w-0 flex-1 items-center gap-3 truncate">{side}</div>}
+      </div>
+      {children}
+    </section>
+  )
+}
 
 /** One stock or ETF: price, today, a small price chart over the range you pick, and for a company its size and P/E. */
 export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?: string; etf?: boolean; range: TickerRange; onRange: (r: TickerRange) => void }) {
@@ -64,12 +78,13 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
   const to = etf ? `/etf/${t}` : `/stock/${t}`
   const title = etf ? name || '' : niceName(row?.name || name || '')
   return (
+    <Section title={title && title !== t ? title : t}>
     <Card className="flex min-w-0 flex-col gap-2 p-4">
       <div className="flex items-start gap-2.5">
         <Logo t={t} size={28} />
         <button type="button" onClick={() => nav(to)} className="min-w-0 flex-1 rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
           <div className="font-semibold">{t}</div>
-          <div className="truncate text-xs text-muted-foreground">{title && title !== t ? title : etf ? 'ETF' : ''}</div>
+          <div className="truncate text-xs text-muted-foreground">{etf ? 'ETF' : 'Stock'}</div>
         </button>
         <div className="text-right">
           <div className="num text-lg leading-tight font-bold">{fmt(price, 'usdps')}</div>
@@ -89,6 +104,7 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
         </div>
       )}
     </Card>
+    </Section>
   )
 }
 
@@ -115,18 +131,21 @@ export function ChartBlock({ name, q }: { name: string; q: string }) {
     ? `${chart.pm === 'total' ? 'Total return' : 'Price change'} · ${chart.r}`
     : `${{ FY: 'Annual', Q: 'Quarterly', TTM: 'Trailing 12 months' }[chart.p]}${chart.m === 'growth' ? ' · growth %' : chart.m === 'index' ? ' · indexed' : ''}`
   return (
+    <Section
+      title={name}
+      side={
+        <>
+          <span className="min-w-0 truncate text-muted-foreground">{what}</span>
+          <span className="grow" />
+          <Hint label="Open in Compare">
+            <Link to={`/compare?${query}`} aria-label={`Open ${name} in Compare`} className="rounded p-1 text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+              <ExternalLink className="size-4" />
+            </Link>
+          </Hint>
+        </>
+      }
+    >
     <Card className="min-w-0 p-4">
-      <div className="mb-2 flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[15px] font-semibold">{name}</h3>
-          <div className="truncate text-xs text-muted-foreground">{what}</div>
-        </div>
-        <Hint label="Open in Compare">
-          <Link to={`/compare?${query}`} aria-label={`Open ${name} in Compare`} className="rounded p-1 text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            <ExternalLink className="size-4" />
-          </Link>
-        </Hint>
-      </div>
       {!shown.length ? (
         <div className="flex h-[200px] items-center justify-center text-muted-foreground">This chart has no companies.</div>
       ) : view === 'price' ? (
@@ -137,6 +156,7 @@ export function ChartBlock({ name, q }: { name: string; q: string }) {
         <div className="flex h-[260px] items-center justify-center text-muted-foreground">Loading…</div>
       )}
     </Card>
+    </Section>
   )
 }
 

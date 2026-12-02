@@ -9,6 +9,7 @@ import { api } from '@/lib/api'
 import { big, fmt } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
+import { Logo } from '@/components/app/Logo'
 
 type Problem = { field: string; value: number | null; why: string }
 type Item = { ticker: string; name: string | null; kind: string; sector: string | null; quality: number | null; problems: Problem[] }
@@ -110,7 +111,7 @@ export function DataHealthPage() {
                   className="cursor-pointer border-b align-top outline-none last:border-0 hover:bg-panel focus-visible:bg-panel"
                 >
                   <td className="px-4 py-2.5">
-                    <div className="font-semibold">{it.ticker}</div>
+                    <div className="flex items-center gap-2 font-semibold"><Logo t={it.ticker} size={16} />{it.ticker}</div>
                     <div className="max-w-56 truncate text-[12px] text-muted-foreground">
                       {it.name}
                       {KIND[it.kind] ? ` · ${KIND[it.kind]}` : ''}

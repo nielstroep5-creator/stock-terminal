@@ -108,6 +108,7 @@ function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHi
         <div {...combo.list} className="absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover p-1 shadow-lg">
           {shown.map((h, i) => (
             <button key={h.ticker} type="button" {...combo.option(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn(itemCls, i === at && 'bg-secondary')}>
+              <Logo t={h.ticker} size={16} keep />
               <span className="w-14 shrink-0 font-semibold">{h.ticker}</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(h.name)}</span>
               {have.includes(h.ticker) ? <span className="text-xs text-muted-foreground">In the chart</span> : !h.loaded ? <span className="text-xs text-muted-foreground">Not loaded yet</span> : null}

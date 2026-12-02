@@ -24,7 +24,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
 import { useToast } from '@/lib/toast'
 import { AddBlock } from './dashboard/AddBlock'
-import { ChartBlock, GoneBlock, MoreLink, TickerBlock } from './dashboard/blocks'
+import { ChartBlock, GoneBlock, MoreLink, Section, TickerBlock } from './dashboard/blocks'
 import { SIZES, SIZE_CLS, TITLE, useHomeLayout } from './dashboard/layout'
 import type { Block } from './dashboard/layout'
 
@@ -43,18 +43,6 @@ type IndexJob = { name: string; running: boolean; total: number; done: number; f
 // Yahoo's market state -> the session shown in the tag next to the date (same words and icons as the price lines)
 const MKT_SESSION: Record<string, 'open' | 'pre' | 'post' | 'overnight' | 'closed'> = { REGULAR: 'open', PRE: 'pre', PREPRE: 'overnight', POST: 'post', POSTPOST: 'overnight', OVERNIGHT: 'overnight', CLOSED: 'closed' }
 const num2 = (v: number | null | undefined) => (v === null || v === undefined ? '–' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
-
-function Section({ title, side, children }: { title: string; side?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <div className="flex items-center gap-3">
-        <h2 className="text-[15px] font-semibold">{title}</h2>
-        {side}
-      </div>
-      {children}
-    </section>
-  )
-}
 
 export function Spark({ values }: { values?: number[] }) {
   if (!values || values.length < 2) return <span className="text-muted-foreground">–</span>
@@ -200,17 +188,19 @@ function GetStarted() {
 const EV_LABEL = { earnings: 'Earnings', ex_dividend: 'Ex-dividend', dividend: 'Dividend paid' } as const
 
 /** Earnings and dividend dates of everything you watch or hold, the coming 30 days. */
-function ComingUp() {
+function ComingUp({ inWeek = false }: { inWeek?: boolean }) {
   const nav = useNavigate()
   const stored = useQuery({ queryKey: ['coming-up'], queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up') })
   const fresh = useQuery({ queryKey: ['coming-up', 'fresh'], queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up?refresh=1'), retry: false, staleTime: 3600e3 })
   const ev = (fresh.data ?? stored.data)?.events ?? []
-  return (
-    <Card className="min-w-0 py-1">
-      <div className="flex items-center gap-2 px-4 pt-3 pb-1">
-        <CalendarDays className="size-4 text-muted-foreground" />
-        <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Coming up · 30 days</span>
-      </div>
+  const card = (
+    <Card className={cn('min-w-0', inWeek ? 'py-1' : 'py-2')}>
+      {inWeek && (
+        <div className="flex items-center gap-2 px-4 pt-3 pb-1">
+          <CalendarDays className="size-4 text-muted-foreground" />
+          <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Coming up · 30 days</span>
+        </div>
+      )}
       {ev.length === 0 ? (
         <p className="px-4 py-3 text-muted-foreground">{stored.isLoading || fresh.isLoading ? 'Looking for dates…' : 'No earnings or dividend dates for your companies in the coming 30 days.'}</p>
       ) : (
@@ -230,23 +220,26 @@ function ComingUp() {
       )}
     </Card>
   )
+  return inWeek ? card : <Section title="Coming up" side={<span className="truncate text-muted-foreground">Earnings and dividends, the next 30 days</span>}>{card}</Section>
 }
 
 /** The latest alerts (prices, results, dividends, analysts) with the unread count; hidden until there is one. */
-function AlertsCard() {
+function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
   const nav = useNavigate()
   const markRead = useMarkRead()
   const q = useLatestAlerts(5)
   const d = q.data
   if (!d || !d.items.length) return null
-  return (
-    <Card className="min-w-0 py-1">
-      <div className="flex items-center gap-2 px-4 pt-3 pb-1">
-        <Bell className="size-4 text-muted-foreground" />
-        <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Alerts{d.unread ? ` · ${d.unread} unread` : ''}</span>
-        <div className="grow" />
-        <Link to="/alerts/list" className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">All <ArrowRight className="size-3.5" /></Link>
-      </div>
+  const card = (
+    <Card className={cn('min-w-0', inWeek ? 'py-1' : 'py-2')}>
+      {inWeek && (
+        <div className="flex items-center gap-2 px-4 pt-3 pb-1">
+          <Bell className="size-4 text-muted-foreground" />
+          <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Alerts{d.unread ? ` · ${d.unread} unread` : ''}</span>
+          <div className="grow" />
+          <Link to="/alerts/list" className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">All <ArrowRight className="size-3.5" /></Link>
+        </div>
+      )}
       <div className="px-2 pb-1">
         {d.items.map((i) => (
           <AlertRow key={i.id} i={i} compact onOpen={(x) => { if (!x.read) void markRead({ ids: [x.id] }); nav(alertLink(x) ?? '/alerts/list') }} />
@@ -254,20 +247,23 @@ function AlertsCard() {
       </div>
     </Card>
   )
+  return inWeek ? card : (
+    <Section title="Alerts" side={<>{d.unread ? <span className="text-muted-foreground">{d.unread} unread</span> : null}<span className="grow" /><MoreLink to="/alerts/list">All</MoreLink></>}>{card}</Section>
+  )
 }
 
 /** Your portfolio in one card (Trading 212 connected, or your own trades). */
-function PortfolioBriefCard() {
+function PortfolioBriefCard({ inWeek = false }: { inWeek?: boolean }) {
   const q = useQuery({ queryKey: ['portfolio', 'brief'], queryFn: () => api.get<PortfolioBrief>('/api/portfolio'), retry: false })
   const p = q.data
   if (!(p?.connected || p?.source === 'own') || !p.totals) return null
   const t = p.totals
   const cur = p.account_currency === 'USD' ? '$' : p.account_currency === 'EUR' ? '€' : p.account_currency === 'GBP' ? '£' : ''
-  return (
+  const card = (
     <Link to="/portfolio" className="flex items-center gap-4 rounded-xl border bg-card p-4 outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring/50">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground"><Wallet className="size-[18px]" /></span>
       <div className="min-w-0 flex-1">
-        <div className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Portfolio</div>
+        <div className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{inWeek ? 'Portfolio' : 'Total value'}</div>
         <div className="num text-lg font-bold">{t.total_value != null ? `${cur}${big(t.total_value)}` : '–'}</div>
       </div>
       <div className="num text-right text-[13px]">
@@ -277,6 +273,7 @@ function PortfolioBriefCard() {
       <ArrowRight className="size-4 text-muted-foreground" />
     </Link>
   )
+  return inWeek ? card : <Section title="Portfolio">{card}</Section>
 }
 
 function SessionTag({ session }: { session: 'open' | 'pre' | 'post' | 'overnight' | 'closed' }) {
@@ -473,9 +470,9 @@ export function HomePage() {
         return (
           <Section title="Your week">
             <div className="flex flex-col gap-4">
-              <PortfolioBriefCard />
-              <ComingUp />
-              <AlertsCard />
+              <PortfolioBriefCard inWeek />
+              <ComingUp inWeek />
+              <AlertsCard inWeek />
             </div>
           </Section>
         )
@@ -500,6 +497,7 @@ export function HomePage() {
         )
       case 'links':
         return (
+          <Section title="Shortcuts">
           <div className="grid grid-cols-1 gap-4 @xl:grid-cols-2 @5xl:grid-cols-4">
             {links.map(([to, title, text, icon]) => (
               <Link key={to} to={to} className="group flex items-start gap-3 rounded-xl border bg-card p-4 outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -512,6 +510,7 @@ export function HomePage() {
               </Link>
             ))}
           </div>
+          </Section>
         )
       case 'ticker':
         return <TickerBlock t={b.t} name={b.name} etf={b.etf} range={b.r ?? '1Y'} onRange={(r) => layout.patch(b.id, { r })} />

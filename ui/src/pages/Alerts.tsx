@@ -23,6 +23,7 @@ import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
 import { big } from '@/lib/format'
 import { cn, MOD } from '@/lib/utils'
+import { Logo } from '@/components/app/Logo'
 import { sharePrice, t212Symbol } from '@/pages/portfolio/common'
 
 // Alerts (stockterminal/alerts.py): price limits, big moves, results, dividend cuts, analysts, for your portfolio, your
@@ -623,6 +624,7 @@ function YourStocks() {
                     <td>
                       <Link to={s.ticker ? `/${s.etf ? 'etf' : 'stock'}/${s.ticker}` : `/portfolio/${encodeURIComponent(s.t212_ticker)}`}
                         className="flex max-w-[260px] items-center gap-2 hover:text-primary">
+                        <Logo t={s.ticker} size={16} keep />
                         <span className="w-14 shrink-0 font-semibold">{s.ticker ?? t212Symbol(s.t212_ticker)}</span>
                         <span className="min-w-0 truncate">{s.name}</span>
                       </Link>

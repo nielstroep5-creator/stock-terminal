@@ -135,6 +135,7 @@ function AddBox({ list, onAdd }: { list: WatchList; onAdd: (hit: SearchHit) => v
             const on = list.tickers.includes(h.ticker)
             return (
               <button key={h.ticker} type="button" {...combo.option(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px]', i === at && 'bg-secondary')}>
+                <Logo t={h.ticker} size={16} keep />
                 <span className="w-14 shrink-0 font-semibold">{h.ticker}</span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(h.name)}</span>
                 {on ? <span className="text-xs text-muted-foreground">On the list</span> : !h.loaded ? <span className="text-xs text-muted-foreground">New</span> : <Plus className="size-3.5 text-muted-foreground" />}

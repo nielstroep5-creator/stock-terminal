@@ -6,6 +6,10 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 ## 1.4.1 (not released yet)
 
 ### Fixed
+- Home: every block has a title above it in the same style and spacing (Coming up, Alerts, Portfolio, a stock or
+  ETF, a Compare chart and Shortcuts had none when placed on their own).
+- Logos everywhere a company or ETF is listed: the ETFs page and its popular ETFs, the add boxes of Compare and the
+  Watchlist, the Compare price chart's legend, the Alerts rules table and Data health.
 - Update check: a new version shows up as soon as it is published, also while GitHub's list of releases is still
   catching up (1.4.0 stayed invisible for a while because of that).
 
