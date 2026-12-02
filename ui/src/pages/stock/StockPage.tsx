@@ -16,6 +16,7 @@ import { day, money, niceName, pctSigned } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import { Dividends } from '@/pages/stock/Dividends'
+import { EarningsHistory } from '@/pages/stock/EarningsHistory'
 import { Estimates } from '@/pages/stock/Estimates'
 import { Financials, Ratios } from '@/pages/stock/Financials'
 import { Overview } from '@/pages/stock/Overview'
@@ -38,6 +39,7 @@ const TABS = [
   ['ratios', 'Ratios'],
   ['valuation', 'Valuation'],
   ['estimates', 'Estimates'],
+  ['earnings', 'Earnings'],
   ['dividends', 'Dividends'],
   ['ownership', 'Ownership'],
 ] as const
@@ -51,6 +53,7 @@ type UpdateResult = { steps?: Record<string, { ok: boolean; changed?: boolean }>
 function hasTab(info: CompanyInfo, k: TabKey) {
   if (k === 'overview') return true
   if (k === 'estimates') return !!info.analyst
+  if (k === 'earnings') return !!info.analyst && !info.is_etf
   if (k === 'dividends') return info.has_dividends
   if (k === 'ownership') return !!info.company?.cik && !info.is_etf
   return info.has_financials && (k !== 'segments' || info.has_segments)
@@ -264,6 +267,7 @@ export function StockPage() {
       {tab === 'segments' && <Segments t={t} />}
       {tab === 'valuation' && <Valuation t={t} info={info} />}
       {tab === 'estimates' && <Estimates t={t} />}
+      {tab === 'earnings' && <EarningsHistory t={t} />}
       {tab === 'dividends' && <Dividends t={t} />}
       {tab === 'ownership' && <Ownership t={t} />}
     </main>

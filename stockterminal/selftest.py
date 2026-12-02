@@ -825,6 +825,42 @@ def earnings_calendar():
     return "next date, expected date, surprises, beat count, price reaction"
 
 
+def earnings_history():
+    """The stock page's Earnings tab with made-up results (no internet): Yahoo's calendar read with the time of day,
+    the quarter of each results day, EPS and revenue beat / miss (revenue estimate from a saved snapshot), the price
+    move, the next results and when Yahoo is asked again."""
+    import datetime as dt
+    import sqlite3
+    import time
+    import pandas as pd
+    from . import db as dbm, earnings_hist as eh
+    idx = pd.DatetimeIndex(["2026-10-25 16:05", "2026-07-25 08:00", "2027-01-26 16:05"]).tz_localize("America/New_York")
+    rows = eh.parse(pd.DataFrame({"EPS Estimate": [1.8, 1.7, 2.0], "Reported EPS": [1.85, 1.6, float("nan")]}, index=idx))
+    assert rows[0][:2] == ("2026-07-25", "before") and rows[1][1] == "after" and rows[2][3] is None, rows
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(dbm.SCHEMA)
+    dbm._migrate(conn)
+    ends = ["2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"]
+    revs = [120e6, 130e6, 112e6, 123e6, 135e6]
+    for e, r in zip(ends, revs):
+        f = (dt.date.fromisoformat(e) + dt.timedelta(days=28)).isoformat()
+        conn.execute("INSERT INTO financials (cik,item,period_type,fiscal_year,fiscal_quarter,end_date,value,original_value,unit,"
+                     "filed,original_filed) VALUES (1,'revenue','Q',?,?,?,?,?,'USD',?,?)", (int(e[:4]), int(e[5:7]) // 3, e, r, r, f, f))
+    conn.executemany("INSERT INTO earnings_history VALUES ('AAA',?,?,?,?,'x')", [(*r[:4],) for r in rows])
+    conn.execute("INSERT INTO earnings_history_meta VALUES ('AAA',?,NULL,'ok')", (time.time(),))
+    conn.executemany("INSERT INTO analyst_estimates VALUES ('AAA','2026-10-15','revenue_estimate','0q',?,?,NULL)",
+                     [("avg", 130e6), ("yearAgoRevenue", 120e6)])
+    conn.executemany("INSERT INTO prices (ticker,date,close) VALUES ('AAA',?,?)", [("2026-10-23", 100.0), ("2026-10-26", 108.0)])
+    out = eh.build(conn, "AAA", dict(cik=1, fiscal_year_end="1231"), today=dt.date(2026, 12, 2))
+    a, b = out["results"]
+    assert (a["label"], a["eps_word"], b["label"], b["eps_word"]) == ("Q3 FY26", "beat", "Q2 FY26", "miss"), out["results"]
+    assert a["revenue_est"] == 130e6 and a["revenue_word"] == "beat" and b["revenue_est"] is None, a
+    assert abs(a["move"] - 0.08) < 1e-9 and out["next"]["label"] == "Q4 FY26", (a["move"], out["next"])
+    assert (out["eps"]["beats"], out["eps"]["counted"]) == (1, 2) and not eh.due(conn, "AAA", today=dt.date(2026, 12, 2))
+    assert eh.due(conn, "AAA", now=time.time() + 8 * 86400), "a week old: ask again"
+    return "calendar times, quarters, EPS and revenue beat / miss, price move, next results, refresh rule"
+
+
 def sector_pages():
     """Sector and industry pages with made-up companies: medians, ranks (a loss has no P/E rank), groups."""
     from . import sectors
@@ -866,6 +902,7 @@ def main():
     check("news per stock (Yahoo shapes)", news_items)
     check("insider trades and big investors (made-up filings)", ownership)
     check("earnings page (made-up results)", earnings_calendar)
+    check("earnings tab on the stock page (made-up results)", earnings_history)
     check("sector pages (made-up companies)", sector_pages)
     check("own trades without Trading 212 (made-up prices)", own_trades)
     check("version and release notes agree", version_notes)
