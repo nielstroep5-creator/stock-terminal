@@ -3,6 +3,8 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
+## 1.3.0 (coming)
+
 ## 1.2.0 (2026-12-02)
 
 - The shared company list is gone: companies you add are no longer uploaded to GitHub, and the daily update no
