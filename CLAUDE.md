@@ -88,7 +88,8 @@ pull requests. Follow these rules so the app keeps working for everyone who down
   - `report.py`: "Report a problem" (Settings > About): version + last errors of `data/logs/app_errors.log` (screen and
     server errors), emails / user names removed, to copy or open as an issue in this repository; never sent by itself
   - `__init__.py`: the app version (`__version__`, shown in Settings > About); change it together with `CHANGELOG.md`
-    (release notes, newest first; add a line under the coming version for every change users notice)
+    (release notes, newest first; add a line under the coming version for every change users notice, in its
+    `### Highlights`, `### Improved` or `### Fixed` group; the update pop-up shows the Highlights)
 - `packaging/`: the installed app (PyInstaller recipe `stock-terminal.spec`, `launcher.py` = the window, `runner.py` =
   background jobs, `installer.iss` = Windows installer, icons); built by `.github/workflows/build-app.yml` (also a clean-PC install test)
 - `docs/`: the download page (GitHub Pages, branch master, folder /docs) and the screenshots of the README
