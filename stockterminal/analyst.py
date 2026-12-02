@@ -33,7 +33,9 @@ SUMMARY_FIELDS = ["forwardPE", "forwardEps", "trailingPegRatio", "pegRatio", "ta
                   # for the market cap check (mcapcheck.py)
                   "marketCap", "currentPrice", "sharesOutstanding", "impliedSharesOutstanding",
                   # exact time of the next results (earnings_watch.py)
-                  "earningsTimestamp", "earningsTimestampStart", "isEarningsDateEstimate"]
+                  "earningsTimestamp", "earningsTimestampStart", "isEarningsDateEstimate",
+                  # currency of the estimates (ASML: EUR), for the Earnings tab (earnings_hist.py)
+                  "financialCurrency"]
 
 # yfinance attribute -> section name
 FRAMES = [("earnings_estimate", "eps_estimate"), ("revenue_estimate", "revenue_estimate"),

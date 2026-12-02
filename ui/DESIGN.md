@@ -30,6 +30,7 @@ the Portfolio page (`src/pages/portfolio/`) and the stock page (`src/pages/stock
 | Loading: grey blocks in the page's shape | `StockSkeleton`, `TableSkeleton` (whole page), `TableBones` (a table inside a page), `Bone` | `components/app/Skeleton.tsx` |
 | A type-ahead box (type, pick a suggestion) | `useCombo(open, at, n)`: spread `input`, `list`, `option(i)` for screen readers | `lib/combo.ts` |
 | Copy a table to paste in Excel | `copyRows(rows)` next to the CSV button, toast "Copied" | `lib/utils.ts` |
+| A block on Home (its kinds, sizes, the saved layout) | `useHomeLayout()`, new kinds in `Block` / `FIXED` and `render` in `pages/Home.tsx` | `pages/dashboard/layout.ts` |
 | Remember an opened stock / ETF (Home and search) | `<TrackRecent t kind name />` next to `Title` | `lib/recent.ts` |
 | A company's / ETF's logo next to its ticker (`keep` in lists so tickers line up; `fallback` = what shows without one) | `Logo` | `components/app/Logo.tsx` |
 | Buttons | `Button` (variants: `outline` default, `default` = blue, `ghost`, `link`; sizes `sm`, `icon`) | `components/ui/button.tsx` |

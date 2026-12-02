@@ -131,7 +131,8 @@ function YearSlider({ years, estYears, from, to, lockFrom, onChange }: { years: 
 /** Financial numbers: one series per company and number, side by side per year or per calendar quarter. Numbers
     in different units get their own axis (the first on the left, the others on the right). Analyst estimates
     (annual only) are faded bars and dashed lines. Under it: the year slider, the legend and the numbers. */
-export function FinChart({ chart, tickers, colors, fields, full, exporter, onRange }: { chart: Chart; tickers: string[]; colors: string[]; fields: Field[]; full: boolean; exporter: MutableRefObject<Exporter | null>; onRange: (r: { from: string; to: string }) => void }) {
+/** compact: the small version on Home (no layout switch, year slider, notes or table). */
+export function FinChart({ chart, tickers, colors, fields, full, exporter, onRange, compact }: { chart: Chart; tickers: string[]; colors: string[]; fields: Field[]; full: boolean; exporter: MutableRefObject<Exporter | null>; onRange: (r: { from: string; to: string }) => void; compact?: boolean }) {
   const c = useChartColors()
   const { settings, pref, setPref } = useSettings()
   const period = chart.p
@@ -255,7 +256,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onRan
     // (echarts' own moveOverlap does not move labels of different lines, so 479.8B sat on 471.1B)
     const endShift = new Map<(typeof lines)[number], number>()
     if (!stacked) {
-      const plotH = (full ? window.innerHeight - 330 : 420) - 90
+      const plotH = (full ? window.innerHeight - 330 : compact ? 260 : 420) - 90
       for (let ax = 0; ax < units.length; ax++) {
         const on = lines.filter((l) => l.axis === ax && l.type === 'line')
         const all = on.flatMap((l) => l.vals.filter((v): v is number => v !== null))
@@ -357,7 +358,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onRan
       },
       series,
     }
-  }, [model, c, width, chart.vl, fields, mode, period, title, stacked, full])
+  }, [model, c, width, chart.vl, fields, mode, period, title, stacked, full, compact])
 
   const csv = () => (model ? [csvLine(['Period', ...model.lines.map((l) => l.name)]), ...model.slots.map((k, i) => csvLine([model.label(k), ...model.lines.map((l) => l.vals[i] ?? '')]))].join('\r\n') : '')
   exporter.current = {
@@ -375,12 +376,12 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onRan
     },
   }
 
-  if (!tickers.length) return <div className="flex h-[420px] items-center justify-center text-muted-foreground">Add a company to start the chart.</div>
+  if (!tickers.length) return <div className="flex h-[260px] items-center justify-center text-muted-foreground">Add a company to start the chart.</div>
   const order = model ? (newest ? model.slots.map((_, i) => i).reverse() : model.slots.map((_, i) => i)) : []
   return (
     <>
       <div ref={box}>
-        {fields.length > 1 && (
+        {fields.length > 1 && !compact && (
           <div className="mb-1 flex justify-end">
             <Segmented
               label="Layout"
@@ -390,9 +391,9 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onRan
             />
           </div>
         )}
-        {option ? <EChart key={stacked ? 'stack' : 'one'} option={option} onReady={(ch) => { inst.current = ch }} className={full ? 'h-[calc(100vh-330px)] min-h-[320px]' : stacked ? (fields.length > 2 ? 'h-[660px]' : 'h-[500px]') : 'h-[420px]'} /> : <div className={cn('flex items-center justify-center text-muted-foreground', full ? 'h-[calc(100vh-330px)]' : 'h-[420px]')}>{data.some((d) => d.isError) ? 'Could not load these numbers.' : 'Loading…'}</div>}
+        {option ? <EChart key={stacked ? 'stack' : 'one'} option={option} onReady={(ch) => { inst.current = ch }} className={full ? 'h-[calc(100vh-330px)] min-h-[320px]' : compact ? (stacked ? (fields.length > 2 ? 'h-[480px]' : 'h-[380px]') : 'h-[260px]') : stacked ? (fields.length > 2 ? 'h-[660px]' : 'h-[500px]') : 'h-[420px]'} /> : <div className={cn('flex items-center justify-center text-muted-foreground', full ? 'h-[calc(100vh-330px)]' : compact ? 'h-[260px]' : 'h-[420px]')}>{data.some((d) => d.isError) ? 'Could not load these numbers.' : 'Loading…'}</div>}
       </div>
-      {model && <YearSlider years={model.yrs} estYears={model.estYears} from={model.yFrom} to={model.yTo} lockFrom={!!chart.from} onChange={onRange} />}
+      {model && !compact && <YearSlider years={model.yrs} estYears={model.estYears} from={model.yFrom} to={model.yTo} lockFrom={!!chart.from} onChange={onRange} />}
       {model && (
         <div className="mt-2 grid grid-cols-1 gap-x-8 gap-y-1 border-t pt-3 text-[13px] md:grid-cols-2">
           {model.lines.map((l) => (
@@ -413,13 +414,13 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onRan
           ))}
         </div>
       )}
-      {model && (model.hasEst || cal || model.flagged) && (
+      {model && !compact && (model.hasEst || cal || model.flagged) && (
         <HowToRead className="mt-2">
           {cal ? 'Calendar years: the four quarters that fall in January to December added up (balance sheet: the value at the end of the year). The current year is not complete yet: its lighter bar shows the last 12 months up to the latest quarter. ' : model.hasEst ? 'Faded bars and dashed lines marked (E) are analyst estimates for fiscal years not reported yet. Years sit in the calendar year in which the fiscal year ends. ' : ''}
           {model.flagged && <>A <span className="text-flag">▲</span> marks a value that did not pass a consistency check; hover it to see why.</>}
         </HowToRead>
       )}
-      {model && !full && (
+      {model && !full && !compact && (
         <div className="-mx-4 mt-4 border-t px-4 pt-3">
           <div className="mb-2 flex items-center gap-2">
             <h2 className="text-[15px] font-semibold">Numbers in this chart</h2>

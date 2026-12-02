@@ -8,6 +8,7 @@ import { Card, Page, Title } from '@/components/app/Page'
 import { Bars, H2, Kv } from '@/components/app/bits'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
+import { HomePin } from '@/components/app/HomePin'
 import { BAR_TIP, EChart, FOCUS_SELF, baseOption, echarts, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -244,6 +245,7 @@ export function EtfPage() {
             <Hint label="Refresh: live price and prices"><Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}><RefreshCw className={cn(busy && 'animate-spin')} /></Button></Hint>
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} etf />
+            <HomePin t={t} name={p?.name} etf />
             <Button asChild><Link to={`/compare?t=${t}&v=price`}><ChartLine /> Compare</Link></Button>
           </div>
           {note && <span className="max-w-xs text-right text-xs text-muted-foreground max-sm:text-left">{note}</span>}

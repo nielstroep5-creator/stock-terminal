@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Bell, CalendarDays, ChartLine, Download, Layers, SlidersHorizontal, Star, Wallet } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, Bell, CalendarDays, ChartLine, Check, Download, GripVertical, LayoutDashboard, Layers, Plus, RotateCcw, SlidersHorizontal, Star, Wallet, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -20,6 +20,13 @@ import { Logo } from '@/components/app/Logo'
 import { DataSetupBody, useDataSetup } from '@/components/app/DataSetup'
 import { EXT_ICON, EXT_LABEL, EXT_TINT, ExtendedPrice } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
+import { Segmented } from '@/components/ui/segmented'
+import { Hint } from '@/components/ui/tooltip'
+import { useToast } from '@/lib/toast'
+import { AddBlock } from './dashboard/AddBlock'
+import { ChartBlock, GoneBlock, MoreLink, TickerBlock } from './dashboard/blocks'
+import { SIZES, SIZE_CLS, TITLE, useHomeLayout } from './dashboard/layout'
+import type { Block } from './dashboard/layout'
 
 type IndexQuote = {
   market_state?: string
@@ -306,7 +313,7 @@ function RecentRow({ changes }: { changes?: CompanyRow[] }) {
   for (const t of rest) ch.set(t, quotes.data?.[t]?.regular?.change_pct ?? null)
   if (recent.length < 2) return null
   return (
-    <nav aria-label="Recently viewed" className="-mt-3 flex flex-wrap items-center gap-2">
+    <nav aria-label="Recently viewed" className="flex flex-wrap items-center gap-2">
       <span className="mr-1 text-[13px] text-muted-foreground">Recently viewed</span>
       {recent.map((r) => {
         const c = ch.get(r.t)
@@ -322,13 +329,12 @@ function RecentRow({ changes }: { changes?: CompanyRow[] }) {
   )
 }
 
-export function HomePage() {
+/** One watchlist as a short table: the list you picked for this block, else the one last open on the Watchlist page. */
+function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean }) {
   const nav = useNavigate()
-  const { settings, pref } = useSettings()
-  const market = useQuery({ queryKey: ['market'], queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market'), refetchInterval: 60_000, retry: false })
-  const companies = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), refetchInterval: 60_000, retry: false })
+  const { pref } = useSettings()
   const { data: lists } = useWatchlists()
-  const list = lists?.find((l) => l.id === pref('ui2', 'wl_id', 0)) ?? lists?.[0]
+  const list = listId !== undefined ? lists?.find((l) => l.id === listId) : (lists?.find((l) => l.id === pref('ui2', 'wl_id', 0)) ?? lists?.[0])
   const wl = useQuery({
     queryKey: ['watchlist-rows', list?.id, 'home'],
     queryFn: () => api.get<{ rows: WlRow[] }>(`/api/watchlists/${list?.id}/rows?live=1`),
@@ -336,6 +342,90 @@ export function HomePage() {
     refetchInterval: 60_000,
     retry: false,
   })
+  if (lists && listId !== undefined && !list) return editing ? <GoneBlock text="This watchlist no longer exists. Remove the block, or add another list." /> : null
+  if (!(list && wl.data && wl.data.rows.length > 0))
+    return (
+      <Section title={list?.name ?? 'Watchlist'}>
+        <Card className="p-4 text-muted-foreground">
+          {list ? 'This list is empty. ' : ''}Star a company (☆ next to its name) to follow it here. <Link to="/watchlist" className="font-medium text-primary hover:underline">Open the Watchlist</Link>
+        </Card>
+      </Section>
+    )
+  return (
+    <Section title={list.name} side={<MoreLink to={`/watchlist/${list.id}`}>All {list.tickers.length}</MoreLink>}>
+      <Card className="min-w-0 overflow-x-auto">
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>Company</th>
+              <th className="@max-xl:hidden">3 months</th>
+              <th>Price</th>
+              <th>Today</th>
+              <th className="@max-4xl:hidden">1 month</th>
+              <th className="@max-2xl:hidden">P/E</th>
+              <th className="@max-2xl:hidden">Next earnings</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...wl.data.rows].sort((a, b) => a.position - b.position).slice(0, 8).map((r) => (
+              <tr key={r.ticker} className="cursor-pointer" onClick={() => nav(r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`)}>
+                <td>
+                  <div className="flex max-w-[300px] items-center gap-2">
+                    <Logo t={r.ticker} size={18} keep />
+                    <span className="w-14 shrink-0 font-semibold">{r.ticker}</span>
+                    <span className="min-w-0 truncate text-muted-foreground @max-md:hidden" title={niceName(r.name)}>{r.name !== r.ticker ? niceName(r.name) : ''}</span>
+                  </div>
+                </td>
+                <td className="@max-xl:hidden"><Spark values={r.spark} /></td>
+                <td>{fmt(r.price, 'usdps')}</td>
+                <td><ChangePill value={r.change} arrow={false}>{pctSigned(r.change)}</ChangePill></td>
+                <td className={cn('@max-4xl:hidden', tone(r.r_1m))}>{pctSigned(r.r_1m)}</td>
+                <td className="@max-2xl:hidden">{fmt(r.pe, 'x')}</td>
+                <td className="text-muted-foreground @max-2xl:hidden">{r.earnings_date ? day(r.earnings_date, false) : '–'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </Section>
+  )
+}
+
+/** The frame around a block while you customize Home: drag handle, size, move, remove. */
+function EditFrame({ b, i, n, layout, children, drag }: { b: Block; i: number; n: number; layout: ReturnType<typeof useHomeLayout>; children: ReactNode; drag: { from: number | null; over: number | null; start: (i: number) => void; enter: (i: number) => void; drop: (i: number) => void; end: () => void } }) {
+  const { data: lists } = useWatchlists()
+  const what = b.kind === 'ticker' ? b.t : b.kind === 'chart' ? b.name : b.kind === 'watchlist' ? (b.list !== undefined ? (lists?.find((l) => l.id === b.list)?.name ?? 'Watchlist') : 'Watchlist (the one open last)') : TITLE[b.kind]
+  const btn = 'rounded p-1 text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 disabled:pointer-events-none'
+  return (
+    <div
+      className={cn('flex flex-col gap-2 rounded-xl p-2 outline-2 outline-offset-2 outline-border outline-dashed', drag.over === i && drag.from !== i && 'outline-primary bg-accent/40', drag.from === i && 'opacity-50')}
+      onDragOver={(e) => { if (drag.from !== null) { e.preventDefault(); drag.enter(i) } }}
+      onDrop={(e) => { e.preventDefault(); drag.drop(i) }}
+    >
+      <div draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.id); drag.start(i) }} onDragEnd={drag.end} className="flex cursor-grab items-center gap-1.5 rounded-lg border bg-card px-2 py-1 shadow-xs active:cursor-grabbing">
+        <GripVertical aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{what}</span>
+        <Segmented label={`Size of ${what}`} className="scale-90" value={b.size} onChange={(v) => layout.patch(b.id, { size: v })} options={SIZES} />
+        <Hint label="Move earlier"><button type="button" aria-label={`Move ${what} earlier`} className={btn} disabled={i === 0} onClick={() => layout.move(i, i - 1)}><ArrowUp className="size-4" /></button></Hint>
+        <Hint label="Move later"><button type="button" aria-label={`Move ${what} later`} className={btn} disabled={i === n - 1} onClick={() => layout.move(i, i + 1)}><ArrowDown className="size-4" /></button></Hint>
+        <Hint label="Remove from Home"><button type="button" aria-label={`Remove ${what} from Home`} className={cn(btn, 'hover:text-down')} onClick={() => layout.remove(b.id)}><X className="size-4" /></button></Hint>
+      </div>
+      <div className="min-h-10">{children}</div>
+    </div>
+  )
+}
+
+export function HomePage() {
+  const { settings } = useSettings()
+  const layout = useHomeLayout()
+  const [editing, setEditing] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [from, setFrom] = useState<number | null>(null)
+  const [over, setOver] = useState<number | null>(null)
+  const drag = { from, over, start: (i: number) => setFrom(i), enter: (i: number) => setOver(i), drop: (i: number) => { if (from !== null) layout.move(from, i); setFrom(null); setOver(null) }, end: () => { setFrom(null); setOver(null) } }
+  const market = useQuery({ queryKey: ['market'], queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market'), refetchInterval: 60_000, retry: false })
+  const companies = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), refetchInterval: 60_000, retry: false })
+  const toast = useToast()
 
   const movers = useMemo(() => {
     const ch = (companies.data ?? []).filter((r) => r.change !== null && r.change !== undefined).sort((a, b) => (b.change as number) - (a.change as number))
@@ -361,6 +451,75 @@ export function HomePage() {
     ['/compare', 'Compare', 'Chart revenue, margins, growth and more side by side', <ChartLine key="i" />],
   ]
 
+  const render = (b: Block): ReactNode => {
+    switch (b.kind) {
+      case 'recent':
+        return <RecentRow changes={companies.data} />
+      case 'markets':
+        return (
+          <Section title="Markets">
+            {market.data ? (
+              <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3">
+                {market.data.indexes.map((x) => <IndexCard key={x.symbol} x={x} />)}
+              </div>
+            ) : (
+              <Card className="p-4 text-muted-foreground">{market.isError ? 'Market data is not available right now (no internet connection?).' : 'Loading the markets…'}</Card>
+            )}
+          </Section>
+        )
+      case 'watchlist':
+        return <WatchlistBlock listId={b.list} editing={editing} />
+      case 'week':
+        return (
+          <Section title="Your week">
+            <div className="flex flex-col gap-4">
+              <PortfolioBriefCard />
+              <ComingUp />
+              <AlertsCard />
+            </div>
+          </Section>
+        )
+      case 'portfolio':
+        return <PortfolioBriefCard />
+      case 'coming':
+        return <ComingUp />
+      case 'alerts':
+        return <AlertsCard />
+      case 'movers':
+        return (
+          <Section title="Biggest moves" side={<span className="text-muted-foreground">All companies in the app, {moveDay}</span>}>
+            {movers ? (
+              <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
+                <MoverList title="Top gainers" rows={movers.up} />
+                <MoverList title="Top losers" rows={movers.down} />
+              </div>
+            ) : (
+              <Card className="p-4 text-muted-foreground">{companies.isLoading ? 'Loading prices…' : empty ? 'No companies yet.' : 'Prices are not available right now.'}</Card>
+            )}
+          </Section>
+        )
+      case 'links':
+        return (
+          <div className="grid grid-cols-1 gap-4 @xl:grid-cols-2 @5xl:grid-cols-4">
+            {links.map(([to, title, text, icon]) => (
+              <Link key={to} to={to} className="group flex items-start gap-3 rounded-xl border bg-card p-4 outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring/50">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground [&_svg]:size-[18px]">{icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold">{title}</span>
+                  <span className="block text-[13px] text-muted-foreground">{text}</span>
+                </span>
+                <ArrowRight className="mt-1 size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+              </Link>
+            ))}
+          </div>
+        )
+      case 'ticker':
+        return <TickerBlock t={b.t} name={b.name} etf={b.etf} range={b.r ?? '1Y'} onRange={(r) => layout.patch(b.id, { r })} />
+      case 'chart':
+        return <ChartBlock name={b.name} q={b.q} />
+    }
+  }
+
   return (
     <main className={cn('flex flex-col gap-7 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -368,108 +527,43 @@ export function HomePage() {
         <h1 className="text-[22px] font-bold tracking-tight">Home</h1>
         <span className="text-muted-foreground">{today}</span>
         {session ? <SessionTag session={session} /> : null}
+        <div className="grow" />
+        <div className="flex items-center gap-2 self-center">
+          {editing ? (
+            <>
+              {layout.custom && <Button variant="ghost" onClick={() => { layout.reset(); toast('Home is back to the standard layout') }}><RotateCcw /> Standard layout</Button>}
+              <Button onClick={() => setAdding(true)}><Plus /> Add</Button>
+              <Button variant="default" onClick={() => setEditing(false)}><Check /> Done</Button>
+            </>
+          ) : (
+            <Hint label="Choose what Home shows: any watchlist, stock, ETF or Compare chart, in your order and size">
+              <Button onClick={() => setEditing(true)}><LayoutDashboard /> Customize</Button>
+            </Hint>
+          )}
+        </div>
       </header>
 
       {empty && <GetStarted />}
 
-      <RecentRow changes={companies.data} />
-
-      <Section title="Markets">
-        {market.data ? (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            {market.data.indexes.map((x) => (
-              <IndexCard key={x.symbol} x={x} />
-            ))}
+      <div className="grid grid-cols-1 items-start gap-x-4 gap-y-7 lg:grid-cols-12">
+        {layout.blocks.map((b, i) => (
+          <div key={b.id} className={cn('@container min-w-0', SIZE_CLS[b.size], !editing && 'empty:hidden')}>
+            {editing ? <EditFrame b={b} i={i} n={layout.blocks.length} layout={layout} drag={drag}>{render(b)}</EditFrame> : render(b)}
           </div>
-        ) : (
-          <Card className="p-4 text-muted-foreground">{market.isError ? 'Market data is not available right now (no internet connection?).' : 'Loading the markets…'}</Card>
-        )}
-      </Section>
-
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {list && wl.data && wl.data.rows.length > 0 ? (
-          <Section
-            title={list.name}
-            side={
-              <Link to={`/watchlist/${list.id}`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
-                All {list.tickers.length} <ArrowRight className="size-3.5" />
-              </Link>
-            }
-          >
-            <Card className="min-w-0 overflow-x-auto">
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    <th>Company</th>
-                    <th>3 months</th>
-                    <th>Price</th>
-                    <th>Today</th>
-                    <th className="max-2xl:hidden">1 month</th>
-                    <th>P/E</th>
-                    <th>Next earnings</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...wl.data.rows].sort((a, b) => a.position - b.position).slice(0, 8).map((r) => (
-                    <tr key={r.ticker} className="cursor-pointer" onClick={() => nav(r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`)}>
-                      <td>
-                        <div className="flex max-w-[300px] items-center gap-2">
-                          <Logo t={r.ticker} size={18} keep />
-                          <span className="w-14 shrink-0 font-semibold">{r.ticker}</span>
-                          <span className="min-w-0 truncate text-muted-foreground" title={niceName(r.name)}>{r.name !== r.ticker ? niceName(r.name) : ''}</span>
-                        </div>
-                      </td>
-                      <td><Spark values={r.spark} /></td>
-                      <td>{fmt(r.price, 'usdps')}</td>
-                      <td><ChangePill value={r.change} arrow={false}>{pctSigned(r.change)}</ChangePill></td>
-                      <td className={cn('max-2xl:hidden', tone(r.r_1m))}>{pctSigned(r.r_1m)}</td>
-                      <td>{fmt(r.pe, 'x')}</td>
-                      <td className="text-muted-foreground">{r.earnings_date ? day(r.earnings_date, false) : '–'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>
-          </Section>
-        ) : (
-          <Section title="Watchlist">
-            <Card className="p-4 text-muted-foreground">
-              Star a company (☆ next to its name) to follow it here. <Link to="/watchlist" className="font-medium text-primary hover:underline">Open the Watchlist</Link>
-            </Card>
-          </Section>
-        )}
-        <Section title="Your week">
-          <div className="flex flex-col gap-4">
-            <PortfolioBriefCard />
-            <ComingUp />
-            <AlertsCard />
-          </div>
-        </Section>
-      </div>
-
-      <Section title="Biggest moves" side={<span className="text-muted-foreground">All companies in the app, {moveDay}</span>}>
-        {movers ? (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <MoverList title="Top gainers" rows={movers.up} />
-            <MoverList title="Top losers" rows={movers.down} />
-          </div>
-        ) : (
-          <Card className="p-4 text-muted-foreground">{companies.isLoading ? 'Loading prices…' : empty ? 'No companies yet.' : 'Prices are not available right now.'}</Card>
-        )}
-      </Section>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {links.map(([to, title, text, icon]) => (
-          <Link key={to} to={to} className="group flex items-start gap-3 rounded-xl border bg-card p-4 outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring/50">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground [&_svg]:size-[18px]">{icon}</span>
-            <span className="min-w-0 flex-1">
-              <span className="block font-semibold">{title}</span>
-              <span className="block text-[13px] text-muted-foreground">{text}</span>
-            </span>
-            <ArrowRight className="mt-1 size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-          </Link>
         ))}
+        {editing && (
+          <button type="button" onClick={() => setAdding(true)} className="flex min-h-28 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed text-muted-foreground outline-none transition-colors hover:border-primary hover:text-primary focus-visible:ring-2 focus-visible:ring-ring lg:col-span-6 xl:col-span-4">
+            <Plus className="size-5" />
+            <span className="font-medium">Add a watchlist, stock, ETF or chart</span>
+          </button>
+        )}
+        {!layout.blocks.length && !editing && (
+          <Card className="p-6 text-center text-muted-foreground lg:col-span-12">
+            Home is empty. <button type="button" className="font-medium text-primary hover:underline" onClick={() => setEditing(true)}>Customize</button> to add what you want to see.
+          </Card>
+        )}
       </div>
+      <AddBlock open={adding} onClose={() => setAdding(false)} blocks={layout.blocks} onAdd={(b) => { layout.add(b); setAdding(false); toast(`Added to Home: ${b.kind === 'ticker' ? b.t : b.kind === 'chart' ? b.name : TITLE[b.kind]}`) }} />
     </main>
   )
 }

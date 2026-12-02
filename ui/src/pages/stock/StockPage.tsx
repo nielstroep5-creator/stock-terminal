@@ -6,6 +6,7 @@ import { Link, Navigate, useParams } from 'react-router-dom'
 import { Card, Title } from '@/components/app/Page'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
+import { HomePin } from '@/components/app/HomePin'
 import { StockNote, StockNoteLine } from '@/components/app/StockNote'
 import { Button } from '@/components/ui/button'
 import { ChangePill } from '@/components/ui/pill'
@@ -16,6 +17,7 @@ import { day, money, niceName, pctSigned } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import { Dividends } from '@/pages/stock/Dividends'
+import { EarningsHistory } from '@/pages/stock/EarningsHistory'
 import { Estimates } from '@/pages/stock/Estimates'
 import { Financials, Ratios } from '@/pages/stock/Financials'
 import { Overview } from '@/pages/stock/Overview'
@@ -38,6 +40,7 @@ const TABS = [
   ['ratios', 'Ratios'],
   ['valuation', 'Valuation'],
   ['estimates', 'Estimates'],
+  ['earnings', 'Earnings'],
   ['dividends', 'Dividends'],
   ['ownership', 'Ownership'],
 ] as const
@@ -51,6 +54,7 @@ type UpdateResult = { steps?: Record<string, { ok: boolean; changed?: boolean }>
 function hasTab(info: CompanyInfo, k: TabKey) {
   if (k === 'overview') return true
   if (k === 'estimates') return !!info.analyst
+  if (k === 'earnings') return !!info.analyst && !info.is_etf
   if (k === 'dividends') return info.has_dividends
   if (k === 'ownership') return !!info.company?.cik && !info.is_etf
   return info.has_financials && (k !== 'segments' || info.has_segments)
@@ -237,6 +241,7 @@ export function StockPage() {
             </Hint>
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} />
+            <HomePin t={t} name={name} />
             <StockNote t={t} />
             <Button asChild>
               <Link to={`/compare?t=${t}`}>
@@ -264,6 +269,7 @@ export function StockPage() {
       {tab === 'segments' && <Segments t={t} />}
       {tab === 'valuation' && <Valuation t={t} info={info} />}
       {tab === 'estimates' && <Estimates t={t} />}
+      {tab === 'earnings' && <EarningsHistory t={t} />}
       {tab === 'dividends' && <Dividends t={t} />}
       {tab === 'ownership' && <Ownership t={t} />}
     </main>

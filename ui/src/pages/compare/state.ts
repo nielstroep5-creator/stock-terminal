@@ -78,3 +78,6 @@ export function numberColor(colors: string[], palette: string[], ti: number, mi:
 }
 
 export const csvLine = (cells: unknown[]) => cells.map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(',')
+
+/** Each company's colour in a chart: its own chosen colour (pref state.cmpColors), else by its place in the chart. */
+export const tickerColor = (t: string, all: string[], cmap: Record<string, string>, palette: string[]) => cmap[t] || palette[Math.max(0, all.indexOf(t)) % palette.length]

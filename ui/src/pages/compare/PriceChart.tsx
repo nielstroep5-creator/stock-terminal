@@ -29,7 +29,7 @@ const UNITS: [string, number][] = [['day', 1], ['week', 1], ['week', 2], ['month
 /** Share price or total return, every line at 0% on the same day. The x-axis has only trading days (or trading
     minutes for 1D / 5D). Drag the bar under the chart to zoom: every line then starts again at 0% on the first
     day in view. Log scale plots the growth multiple (0% = 1x, +100% = 2x), the labels still show the %. */
-export function PriceChart({ chart, tickers, colors, full, exporter }: { chart: Chart; tickers: string[]; colors: string[]; full: boolean; exporter: MutableRefObject<Exporter | null> }) {
+export function PriceChart({ chart, tickers, colors, full, exporter, compact }: { chart: Chart; tickers: string[]; colors: string[]; full: boolean; exporter: MutableRefObject<Exporter | null>; compact?: boolean }) {
   const c = useChartColors()
   const range = chart.r
   const intra = range === '1D' || range === '5D'
@@ -269,12 +269,12 @@ export function PriceChart({ chart, tickers, colors, full, exporter }: { chart: 
     },
   }
 
-  const height = full ? 'h-[calc(100vh-200px)] min-h-[320px]' : 'h-[460px]'
+  const height = full ? 'h-[calc(100vh-200px)] min-h-[320px]' : compact ? 'h-[280px]' : 'h-[460px]'
   if (!tickers.length) return <div className={cn('flex items-center justify-center text-muted-foreground', height)}>Add a company or ETF to start the chart.</div>
   if (!option) return <div className={cn('flex items-center justify-center px-6 text-center text-muted-foreground', height)}>{model && 'error' in model ? model.error : 'Loading…'}</div>
   return (
     <>
-      <div className="mb-1 text-center text-[13px] font-semibold">{view || fullTitle}</div>
+      {!compact && <div className="mb-1 text-center text-[13px] font-semibold">{view || fullTitle}</div>}
       <div className="mb-1 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[13px]">
         {tickers.map((t, i) => <span key={t} className="inline-flex items-center gap-1.5 font-medium"><span className="size-2.5 rounded-sm" style={{ background: colors[i] }} />{t}</span>)}
       </div>

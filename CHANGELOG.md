@@ -3,6 +3,17 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
+## 1.4.0 (coming)
+
+### Highlights
+- Home is yours to arrange: "Customize" adds any watchlist, any stock or ETF (price, today, a small chart with its own
+  range), any saved Compare chart (drawn live) and the standard blocks, in the order and size you choose (drag, or the
+  arrows). "Add to Home" on a stock or ETF page and the pin in Compare's saved charts do the same.
+- New Earnings tab on every stock page: each reported quarter against what analysts expected (beat, miss or in
+  line, for EPS and revenue), the share price move on the results, and the next results day. Up to ten years of
+  EPS history from Yahoo in one request per company; revenue surprises build up from the estimates the app
+  saves every day. Companies that report in another currency are shown in US dollars.
+
 ## 1.3.0 (2026-12-02)
 
 ### Highlights
