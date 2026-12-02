@@ -21,6 +21,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   instead of "+1016.0%".
 - The window title names the page ("AAPL · Apple Inc. · Stock Terminal"), so the taskbar and the browser's
   history tell pages apart.
+- A day without internet no longer leaves companies without a logo for 30 days: logos that could not be
+  downloaded because there was no connection are tried again later.
 
 ## 1.2.0 (2026-12-02)
 
