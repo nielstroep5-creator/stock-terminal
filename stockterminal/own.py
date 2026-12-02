@@ -650,6 +650,13 @@ def _rebuild(conn, refresh, say, download, div_download):
             continue
         gross, _ = portfolio._major(q * price, cur)
         fee, _ = portfolio._major(fees or 0, cur)
+        # a typo, another currency or a price per share from after a split: pf_prices has that day's close in
+        # that day's shares (only checked from the first stored day on)
+        first = (P.d.get(sym) or ([],))[0][:1]
+        c = P.close(sym, day) if first and first[0] <= day else None
+        if c and price and not c / 3 <= price <= c * 3:
+            warnings.append(f"{st['name']}: the price {price:,.4g} on {day} is far from that day's close ({c:,.4g}). "
+                            "Check the price, its currency and the date")
         n = q * P.later_splits(sym, day)                       # in today's shares
         realised = None
         if side == "BUY":

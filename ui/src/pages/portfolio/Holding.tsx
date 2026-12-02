@@ -27,7 +27,7 @@ type Trade = { date: string; side: 'BUY' | 'SELL'; type: string; quantity: N; pr
 type Div = { date: string; quantity: N; amount: N; per_share: N; type: string }
 type Info = Record<string, string | number | undefined>
 type HoldingData = {
-  found: boolean; t212_ticker: string; name: string; isin: string | null; currency: string | null; symbol: string | null; us_ticker: string | null
+  found: boolean; source?: string | null; t212_ticker: string; name: string; isin: string | null; currency: string | null; symbol: string | null; us_ticker: string | null
   loaded: 'etf' | 'stock' | 'no' | null; hidden?: boolean; position: Position | null; trades: Trade[]; dividends: Div[]; prices: { dates: string[]; close: number[] }
   info: Info; symbol_manual?: boolean; account_currency: string; other_currency: string | null; fx: Fx; live: boolean; as_of: string | null; errors: string[]; first_bought: string | null
 }
@@ -117,9 +117,11 @@ export function HoldingPage({ t212 }: { t212: string }) {
                     <tr key={i}>
                       <td>{day(t.date)}</td>
                       <td className={cn('font-medium', t.side === 'BUY' ? 'text-up' : 'text-down')}>{t.type === 'TRADE' ? (t.side === 'BUY' ? 'Buy' : 'Sell') : (t.type || '').replace(/_/g, ' ').toLowerCase()}</td>
-                      <td>{qty(t.quantity)}</td>
+                      {/* "Buy" / "Sell" says the direction: shares and amount without a sign, the same for every source
+                          (Trading 212 books sells as negative numbers, your own trades as positive ones) */}
+                      <td>{qty(has(t.quantity) ? Math.abs(t.quantity) : t.quantity)}</td>
                       <td>{t.price ? sharePrice(t.price, t.currency) : '–'}</td>
-                      <td>{m(t.amount)}</td>
+                      <td>{m(has(t.amount) ? Math.abs(t.amount) : t.amount)}</td>
                       <td className="text-muted-foreground">{t.fees ? m(t.fees) : '–'}</td>
                     </tr>
                   ))}
@@ -135,7 +137,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
           {h.dividends.length ? (
             <div className="overflow-x-auto">
               <table className="tbl tight">
-                <thead><tr><th>Paid</th><th>Shares</th><th>Per share</th><th>Received</th></tr></thead>
+                <thead><tr><th>{h.source === 'own' ? 'Ex-date' : 'Paid'}</th><th>Shares</th><th>Per share</th><th>Received</th></tr></thead>
                 <tbody>
                   {h.dividends.map((d, i) => (
                     <tr key={i}>

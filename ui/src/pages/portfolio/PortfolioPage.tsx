@@ -214,6 +214,7 @@ function Holdings({ d }: { d: Portfolio }) {
       <p className="text-xs text-muted-foreground">
         {cur !== d.account_currency && d.fx?.rate ? `Amounts converted from ${d.account_currency} at today's rate (${d.fx.pair} ${d.fx.rate.toFixed(4)}, ${d.fx.source}). ` : ''}
         Prices per share in the currency the share trades in. Click a holding for its own page: your trades, its chart and company details.
+        {d.hidden_count ? ` ${d.hidden_count === 1 ? '1 hidden holding is' : `${d.hidden_count} hidden holdings are`} left out of this list, so the weights add up to less than 100% (show it again under Settings, Hidden holdings).` : ''}
       </p>
     </div>
   )

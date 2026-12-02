@@ -97,6 +97,18 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - README and download page: what the Mac app needs (Apple chip) and the "Open Anyway" step of macOS 15, how updates
   work on each system, where your data lives, how to uninstall, and a few questions; SECURITY.md lists every site the
   app talks to and what each receives.
+- Portfolio: the € / $ switch is called "Show in" and explains that it converts at today's rate (returns and the
+  currency effect stay those of your account's currency). The holdings list says when hidden holdings are left out
+  (its weights then add up to less than 100%).
+- The Costs tab names holdings Yahoo has no fund data for, instead of saying "You hold no ETFs".
+- My trades: a price far from that day's close (a typo, another currency, a date before a split) gets a warning.
+- Connecting Trading 212 explains how to make a read-only key, and that your own trades stay saved meanwhile.
+- Free cash flow explains how it is counted (equipment sold is not counted back, so it can be lower than the company's
+  own figure). Every dotted label and tile with an explanation opens it from the keyboard too, and long explanations
+  wrap at a readable width.
+- The box 3 overview (PDF and CSV) writes every number the Dutch way, also the ones inside its labels ("€57.684,00").
+- The Earnings page asks Yahoo again only when its stored dates are more than 20 hours old (it asked twice on every
+  open).
 
 ### Fixed
 - Looking up a ticker that does not exist no longer makes the top bar say "Offline" and stop live prices for a while.
@@ -119,7 +131,13 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   (Procter & Gamble), and a streak that reaches back to the start of the payment history shows as "63+".
 - My trades: a sale of more shares than you held that day is refused (it booked the whole sale as profit), and the
   warnings under the trades are those of the trade you just added (they were one step behind).
-- Quarterly payers no longer show "5 times a year" in the dividend calendar.
+- Quarterly payers no longer show "5 times a year" in the dividend calendar, also with dates stored before the update.
+- Dividends in the Portfolio calendar say "Raised", "Same" or "Cut" compared with the one before, instead of "Neutral
+  result". With your own trades a holding's dividend list says "Ex-date" (it said "Paid", while they are booked on the
+  ex-date).
+- Sells on a holding's page show the shares and amount without a minus sign, like My trades and the Trades tab
+  (Trading 212's sells had one, your own trades' did not).
+- Home no longer says "All 0 companies" before there is company data, and the starter pack offer is two plain sentences.
 - A buy-below price alert says how far the price has to fall (14.8%) instead of "4217.8%".
 - A price alert of 0 or below says it is not saved instead of quietly being ignored.
 - A typo such as "appel" no longer offers to load a company called APPEL: it shows Apple.

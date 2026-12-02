@@ -99,7 +99,7 @@ function PctField({ label, tip, value, onChange, min = -0.5, max = 1, note }: { 
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <Hint label={tip}>
-          <span className="cursor-help text-[13px] text-muted-foreground underline decoration-dotted decoration-border underline-offset-4">{label}</span>
+          <span tabIndex={0} className="cursor-help text-[13px] text-muted-foreground underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">{label}</span>
         </Hint>
         <div className="grow" />
         <Button size="icon" variant="ghost" className="size-7" aria-label={`${label}: half a percent lower`} onClick={() => set(value - 0.005)}>
@@ -297,7 +297,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
           <H2 className="mb-0">Your assumptions</H2>
           <div className="flex flex-col gap-2">
             <Hint label="The free cash flow year 1 grows from. Last 12 months, the average of the last 3 fiscal years (smooths out a lumpy year), or your own number.">
-              <span className="w-fit cursor-help text-[13px] text-muted-foreground underline decoration-dotted decoration-border underline-offset-4">Starting free cash flow</span>
+              <span tabIndex={0} className="w-fit cursor-help text-[13px] text-muted-foreground underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Starting free cash flow</span>
             </Hint>
             <div className="flex flex-wrap items-center gap-2">
               <Segmented
@@ -317,7 +317,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
               <label className="flex items-center gap-2 text-[13px]">
                 <Switch checked={sbc} onCheckedChange={(v) => save({ sbc: v })} aria-label="Count stock-based pay as a cost" />
                 <Hint label="Free cash flow does not count shares handed to employees as a cost, but they dilute you. On: stock-based pay is taken off the starting cash flow.">
-                  <span className="cursor-help underline decoration-dotted decoration-border underline-offset-4">Count stock-based pay as a cost</span>
+                  <span tabIndex={0} className="cursor-help underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Count stock-based pay as a cost</span>
                 </Hint>
                 <div className="grow" />
                 {sbc && sbcAmt ? <span className="num text-xs text-muted-foreground">−{usd(sbcAmt)}</span> : null}
@@ -393,7 +393,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
                 <tr>
                   <th>
                     <Hint label="Rows: discount rate. Columns: growth in years 1–5 and 6–10, both moved by the same amount. Green: above today's price.">
-                      <span className="cursor-help underline decoration-dotted decoration-border underline-offset-4">Rate \ growth</span>
+                      <span tabIndex={0} className="cursor-help underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Rate \ growth</span>
                     </Hint>
                   </th>
                   {[-0.04, -0.02, 0, 0.02, 0.04].map((dg) => (

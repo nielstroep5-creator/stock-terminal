@@ -171,6 +171,11 @@ function T212Field() {
         <Input value={secret} onChange={(e) => setSecret(e.target.value)} type="password" placeholder="API secret" spellCheck={false} autoComplete="new-password" aria-label="Trading 212 API secret" />
         <Button type="submit" variant="default" disabled={busy || !key || !secret} className="self-start">{busy ? 'Checking…' : 'Connect'}</Button>
         {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
+        <p className="text-xs text-muted-foreground">
+          Make a key in the Trading 212 app or website under Settings, API (Beta): give it only read permissions. While it is
+          connected the Portfolio shows your Trading 212 account instead of the trades you typed in or imported under My trades
+          (those stay saved on this computer).
+        </p>
       </form>
     )
   const sy = sync.data

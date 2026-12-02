@@ -60,7 +60,7 @@ function Tile({ label, value, sub, hint, className }: { label: string; value: Re
   )
   return hint ? (
     <Hint label={hint}>
-      <div>{body}</div>
+      <div tabIndex={0} className="h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring">{body}</div>
     </Hint>
   ) : (
     body

@@ -272,7 +272,7 @@ export function OwnTrades() {
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted-foreground">
-      {hint ? <Hint label={hint}><span className="w-fit cursor-help underline decoration-dotted underline-offset-2">{label}</span></Hint> : label}
+      {hint ? <Hint label={hint}><span tabIndex={0} className="w-fit cursor-help underline decoration-dotted underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">{label}</span></Hint> : label}
       {children}
     </label>
   )

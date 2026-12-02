@@ -64,7 +64,7 @@ function Tile({ label, value, sub, hint, className }: { label: string; value: Re
       <div className="num min-h-4 text-xs text-muted-foreground">{sub}</div>
     </Card>
   )
-  return hint ? <Hint label={hint}><div>{body}</div></Hint> : body
+  return hint ? <Hint label={hint}><div tabIndex={0} className="h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring">{body}</div></Hint> : body
 }
 
 export function Ownership({ t }: { t: string }) {

@@ -30,7 +30,7 @@ FIELDS = [
     ("enterprise_value", "Enterprise value", "Size", "usd", "Market cap + debt - cash"),
     ("revenue", "Revenue", "Size", "usd", "Revenue, last 12 months"),
     ("net_income", "Net income", "Size", "usd", "Net income, last 12 months"),
-    ("fcf", "Free cash flow", "Size", "usd", "Operating cash flow - capex, last 12 months"),
+    ("fcf", "Free cash flow", "Size", "usd", "Operating cash flow - capex (all spending on property and equipment, sales of it not counted back), last 12 months"),
     # price
     ("price", "Price", "Price & returns", "usdps", "Last price (live during market hours)"),
     ("change", "Today", "Price & returns", "pct", "Price change today (live), or of the last session in the database"),

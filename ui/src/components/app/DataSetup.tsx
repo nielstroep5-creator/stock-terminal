@@ -108,7 +108,7 @@ export function DataSetupBody({ info, onDone }: { info: DataInfo; onDone?: () =>
         <p className="text-[13px] font-medium">The S&amp;P 500, ready in a few minutes</p>
         <p className="text-[12.5px] text-muted-foreground">
           {info.pack
-            ? `Every S&P 500 company with all its numbers (numbers of ${day(info.pack.date)}, ${mb(info.pack.size)} download). New results and prices come in with the daily update.`
+            ? `Every S&P 500 company with all its numbers, as they were on ${day(info.pack.date)}. The download is ${mb(info.pack.size)}. New results and prices come in with the daily update.`
             : info.pack_error ?? 'There is no starter pack on the download page yet. Use another copy below, or load companies one by one from the search.'}
         </p>
         {info.pack && (

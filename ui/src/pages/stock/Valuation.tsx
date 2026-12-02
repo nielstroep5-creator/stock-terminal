@@ -160,7 +160,7 @@ function Multiples({ t, info, switcher }: { t: string; info: CompanyInfo; switch
                     <tr key="_fwd" className="text-muted-foreground italic">
                       <td className="pl-7! text-xs">
                         <Hint label="Price divided by the analysts' expected EPS for the next 12 months. Only today's value: a history builds up with the daily analyst data.">
-                          <span className="underline decoration-dotted underline-offset-2">Forward P/E (analysts)</span>
+                          <span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Forward P/E (analysts)</span>
                         </Hint>
                       </td>
                       <td className="font-semibold text-foreground not-italic">{fmt(fwd, 'x')}</td>

@@ -245,7 +245,7 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   const netCash = (x: number | null | undefined): Stat =>
     x === undefined || x === null
       ? ['Net cash', '–']
-      : [<Hint key="n" label="Cash and short-term investments minus all debt. The Screener and Compare call it Net cash (debt), with net debt as a negative number."><span className="underline decoration-dotted underline-offset-2">{x >= 0 ? 'Net cash' : 'Net debt'}</span></Hint>, <span className={x >= 0 ? 'text-up' : ''}>{big(Math.abs(x))}</span>]
+      : [<Hint key="n" label="Cash and short-term investments minus all debt. The Screener and Compare call it Net cash (debt), with net debt as a negative number."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">{x >= 0 ? 'Net cash' : 'Net debt'}</span></Hint>, <span className={x >= 0 ? 'text-up' : ''}>{big(Math.abs(x))}</span>]
   const warn = mcapWarnText(info.mcap_check ?? null)
   const mcap: Stat = [
     'Market cap',
@@ -265,7 +265,7 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   ]
   const divYield: Stat = [
     <Hint key="dy" label={`Forward: the latest regular dividend x payments a year / price.${v.dividend_yield_ttm ? ` Last 12 months: ${fmt(v.dividend_yield_ttm, 'pct2')}.` : ''}`}>
-      <span className="underline decoration-dotted underline-offset-2">Dividend yield (fwd)</span>
+      <span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Dividend yield (fwd)</span>
     </Hint>,
     v.dividend_yield === 0 || v.dividend_yield == null ? <span className="text-muted-foreground">No dividend</span> : fmt(v.dividend_yield, 'pct2'),
   ]
@@ -289,14 +289,14 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
       ['Valuation', [mcap, ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/B', fmt(v.pb, 'x')], ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['Book value per share', fmt(m.book_value_per_share, 'usdps')]]],
       ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ['Premiums earned (TTM)', ttm.premiums_earned ? big(ttm.premiums_earned) : '–'], ['Investment income (TTM)', ttm.net_investment_income ? big(ttm.net_investment_income) : '–'], ...common, ['ROE', fmt(m.roe, 'pct')],
         // the loss ratio only means something for property & casualty insurers (SEC industry 633x / 635x)
-        ...(/^63[35]/.test(String(c.sic ?? '')) ? [[<Hint key="l" label="Claims and losses divided by premiums earned. Lower is better."><span className="underline decoration-dotted underline-offset-2">Loss ratio</span></Hint>, fmt(m.loss_ratio, 'pct')] as Stat] : [])]],
+        ...(/^63[35]/.test(String(c.sic ?? '')) ? [[<Hint key="l" label="Claims and losses divided by premiums earned. Lower is better."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Loss ratio</span></Hint>, fmt(m.loss_ratio, 'pct')] as Stat] : [])]],
       ['Growth', [revGrowth, ['Premium growth (TTM)', col(m.premiums_earned_yoy, fmt(m.premiums_earned_yoy, 'pct'))], ...estGrowth]],
       ['Balance and dividend', [divYield, beta]],
     ]
   } else {
     groups = [
       ['Valuation', [mcap, ['Enterprise value', v.enterprise_value ? big(v.enterprise_value) : '–'], ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['P/FCF (TTM)', fmt(v.pfcf_ttm, 'x')], ['EV/EBITDA', fmt(v.ev_ebitda_ttm, 'x')], ['P/B', fmt(v.pb, 'x')]]],
-      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, ['Free cash flow (TTM)', ttm.fcf ? big(ttm.fcf) : '–'], ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
+      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, [<Hint key="fcf" label="Cash from operations minus what was spent on property and equipment, last 12 months. Money from selling equipment is not counted back, so it can be lower than the company's own free cash flow."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Free cash flow (TTM)</span></Hint>, ttm.fcf ? big(ttm.fcf) : '–'] as Stat, ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
       ['Growth', [revGrowth, ['EPS growth (TTM)', col(m.eps_diluted_yoy, fmt(m.eps_diluted_yoy, 'pct'))], ...estGrowth]],
       ['Balance and dividend', [netCash(m.net_cash), divYield, beta]],
     ]

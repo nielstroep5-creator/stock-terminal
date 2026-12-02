@@ -411,7 +411,8 @@ def holding(t212_ticker, live=False):
         if us:
             loaded = "etf" if conn.execute("SELECT 1 FROM etfs WHERE ticker=?", (us,)).fetchone() else \
                 "stock" if conn.execute("SELECT 1 FROM companies WHERE ticker=?", (us,)).fetchone() else "no"
-        return dict(found=True, hidden=t212_ticker in hidden(), t212_ticker=t212_ticker, name=name, isin=isin, currency=currency, symbol=symbol,
+        src = trading212.meta(conn).get("source")      # "own": dividends are booked on the ex-date (own.py)
+        return dict(found=True, hidden=t212_ticker in hidden(), source=src, t212_ticker=t212_ticker, name=name, isin=isin, currency=currency, symbol=symbol,
                     us_ticker=us, loaded=loaded, position=pos, trades=trades, dividends=divs, prices=prices, info=info,
                     account_currency=page.get("account_currency"), other_currency=page.get("other_currency"),
                     fx=page.get("fx"), live=page.get("live"), as_of=page.get("as_of"), errors=page.get("errors") or [],

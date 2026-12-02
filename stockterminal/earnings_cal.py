@@ -38,10 +38,12 @@ def _stored(conn, syms):
     return out
 
 
-def load(conn, syms, refresh):
+def load(conn, syms, refresh, info=None):
     """events.fetch data per Yahoo symbol: stored, and with refresh=True fetched again when older than
     CACHE_HOURS (six at a time). Offline or unknown symbols keep what is stored."""
     have = _stored(conn, syms)
+    if info is not None:                   # how many are older than CACHE_HOURS or not stored at all
+        info["stale"] = sum(1 for s in dict.fromkeys(syms) if s not in have or not have[s][1])
     if refresh:
         from concurrent.futures import ThreadPoolExecutor
         need = [s for s in dict.fromkeys(syms) if s not in have or not have[s][1]]
@@ -212,7 +214,8 @@ def build(conn, tickers, refresh=False, today=None):
     from .quote import yahoo_symbol
     today = today or dt.date.today()
     syms = {t: yahoo_symbol(t) for t in tickers}
-    data = load(conn, list(syms.values()), refresh)
+    info = {}
+    data = load(conn, list(syms.values()), refresh, info)
     times = _times(conn, tickers)
     watched = _watched(conn, tickers, (today - dt.timedelta(days=2 * 366)).isoformat())
     out, missing = {}, []
@@ -222,4 +225,6 @@ def build(conn, tickers, refresh=False, today=None):
             missing.append(t)
             continue
         out[t] = company(conn, t, syms[t], e, today, times, watched)
-    return dict(today=today.isoformat(), companies=out, missing=missing)
+    # stale: how many are older than CACHE_HOURS (or unknown), so the page only asks again with refresh=1 when
+    # that can change something (it asked twice on every open)
+    return dict(today=today.isoformat(), companies=out, missing=missing, stale=0 if refresh else info["stale"])

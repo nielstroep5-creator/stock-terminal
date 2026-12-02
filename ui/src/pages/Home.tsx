@@ -345,7 +345,7 @@ export function HomePage() {
   const empty = companies.data && companies.data.length === 0
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
   const links: [string, string, string, ReactNode][] = [
-    ['/screener', 'Screener', companies.data ? `All ${companies.data.filter((r) => r.in_screener).length} companies: filter, sort and compare` : 'Filter and sort every company in your database', <SlidersHorizontal key="i" />],
+    ['/screener', 'Screener', companies.data?.some((r) => r.in_screener) ? `All ${companies.data.filter((r) => r.in_screener).length} companies: filter, sort and compare` : 'Filter and sort every company in your database', <SlidersHorizontal key="i" />],
     ['/etfs', 'ETFs', 'Index funds: costs, returns, holdings and dividends', <Layers key="i" />],
     ['/watchlist', 'Watchlist', 'Your own lists: live prices, returns, valuation and coming results', <Star key="i" />],
     ['/compare', 'Compare', 'Chart revenue, margins, growth and more side by side', <ChartLine key="i" />],

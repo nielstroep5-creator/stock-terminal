@@ -64,7 +64,7 @@ def build(refresh=False):
             "SELECT substr(date_time, 1, 10), amount, currency FROM pf_cash WHERE type='FEE' ORDER BY date_time DESC")]
         total = sum(by_kind.values())
 
-        funds = []
+        funds, no_info = [], []
         positions = [p for p in page.get("positions") or [] if p.get("value")]
         if refresh:
             portfolio.resolve_symbols(conn, positions)
@@ -74,6 +74,9 @@ def build(refresh=False):
         for p in positions:
             sym = p.get("yahoo") or (yahoo_symbol(p["ticker"]) if p["ticker"] else known.get(p["t212_ticker"]))
             info = portfolio._info(conn, sym, refresh) if sym else {}
+            if not info.get("quoteType"):           # no fund data at all: it may be an ETF, we cannot tell
+                no_info.append(p["name"] or p["t212_ticker"])
+                continue
             if (info.get("quoteType") or "").upper() not in ("ETF", "MUTUALFUND"):
                 continue
             r = ter(info)
@@ -90,6 +93,6 @@ def build(refresh=False):
             other_currency_fees=[dict(currency=k, amount=v) for k, v in other_cur.items()],
             cash_fees=cash_fees, funds=funds, fund_cost=fund_cost, invested=invested,
             fund_cost_pct=fund_cost / invested if invested else None,
-            funds_missing=[f["name"] for f in funds if f["ter"] is None])
+            funds_missing=[f["name"] for f in funds if f["ter"] is None], no_info=no_info)
     finally:
         conn.close()

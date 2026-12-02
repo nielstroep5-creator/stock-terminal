@@ -256,6 +256,9 @@ def exports():
     doc.table([("A", 100, "l"), ("B", 50, "r")], [["x", "1"]] * 80, bold_rows={0})
     raw = doc.output()
     assert raw.startswith(b"%PDF-") and raw.rstrip().endswith(b"%%EOF") and raw.count(b"/Type /Page ") >= 2, "PDF writer output is broken"
+    # the page's own words in the box 3 overview are written the Dutch way, like its amounts
+    got = tax._nl_text("Tax-free (2 × €57,684.00), 6.04% on average, 1 Jan 2026, version 1.3.0")
+    assert got == "Tax-free (2 × €57.684,00), 6,04% on average, 1 Jan 2026, version 1.3.0", got
     d = tax.build()
     if d.get("empty"):
         return "PDF writer ok, no Trading 212 data: box 3 export skipped"
@@ -391,6 +394,11 @@ def own_trades():
         own.add(conn, "2024-03-01", None, "buy", 2, 600, None, info=info["ASML.AS"], download=download)
         r = own.rebuild(conn, download=download, div_download=lambda s: divs[s])
         assert r["trades"] == 3 and r["positions"] == 2 and r["dividends"] == 2, r
+        assert not any("far from" in w for w in r["warnings"]), r["warnings"]
+        typo = own.add(conn, "2024-03-01", None, "buy", 1, 1100, None, info=info["AAPL"], download=download)   # 110 meant
+        assert any("far from" in w for w in own.rebuild(conn, refresh=False)["warnings"]), "a price 10x the close"
+        own.delete(conn, typo)
+        own.rebuild(conn, refresh=False)
         pos = {p[0]: p for p in conn.execute("SELECT * FROM pf_positions")}
         a, e = pos["AAPL_US_EQ"], pos["ASML.AS"]
         assert abs(a[4] - 16) < 1e-9 and abs(a[8] - 1120) < 0.01 and abs(a[9] - 800.8) < 0.01, f"split / average cost: {a[:12]}"
