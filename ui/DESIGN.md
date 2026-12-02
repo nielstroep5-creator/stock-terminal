@@ -26,7 +26,11 @@ the Portfolio page (`src/pages/portfolio/`) and the stock page (`src/pages/stock
 | Big number with label and a line below (totals) | `Stat` | `components/app/bits.tsx` |
 | Label and value list (key facts) | `Kv` | `components/app/bits.tsx` |
 | Horizontal bars (sectors, countries) | `Bars` | `components/app/bits.tsx` |
-| Nothing to show yet, or loading | `Empty` | `components/app/bits.tsx` |
+| Nothing to show (yet) | `Empty` | `components/app/bits.tsx` |
+| Loading: grey blocks in the page's shape | `StockSkeleton`, `TableSkeleton` (whole page), `TableBones` (a table inside a page), `Bone` | `components/app/Skeleton.tsx` |
+| A type-ahead box (type, pick a suggestion) | `useCombo(open, at, n)`: spread `input`, `list`, `option(i)` for screen readers | `lib/combo.ts` |
+| Copy a table to paste in Excel | `copyRows(rows)` next to the CSV button, toast "Copied" | `lib/utils.ts` |
+| Remember an opened stock / ETF (Home and search) | `<TrackRecent t kind name />` next to `Title` | `lib/recent.ts` |
 | A company's / ETF's logo next to its ticker (`keep` in lists so tickers line up; `fallback` = what shows without one) | `Logo` | `components/app/Logo.tsx` |
 | Buttons | `Button` (variants: `outline` default, `default` = blue, `ghost`, `link`; sizes `sm`, `icon`) | `components/ui/button.tsx` |
 | Choose one of a few (1Y / 5Y, Bars / Lines) | `Segmented` (always give `label`) | `components/ui/segmented.tsx` |
@@ -59,10 +63,25 @@ Hovering a chart works the same everywhere (`EChart.tsx`):
 - Numbers line up: add `num` (same digit width) to anything with numbers outside a table.
 - Text sizes in use: page title 22px bold, card title 15px semibold, body 13px, small notes `text-xs`.
 
+## Writing numbers (one way everywhere, `lib/format.ts`)
+- Percentages one decimal (`12.3%`); yields, expense ratios and small weights two (`0.30%`); past 1,000% none (`+1,016%`).
+- A change always has its sign, with a real minus (`−2.72%`, `+0.4%`), coloured with `tone`.
+- Money: `$` and thousands separators (`$1,234.56`); big amounts short (`5.18T`, `385.1B`); per share 2 decimals,
+  a dividend up to 4 where they matter (`$0.485`).
+- Ratios with an `x` and one decimal (`21.5x`). Nothing known: `–`, never `0` or `NaN`.
+- A number that cannot be right is not shown: hide it with a note (the Screener's `hidden`, the warning sign) and let
+  Data health list it, rather than showing it at the top of a sort.
+- Each number names its source and date where two sources could differ (an ETF's top 10: "From the fund's holdings
+  report of ...").
+
 ## Tables
 - `<table className="tbl">` inside a `Card` with `overflow-x-auto`. Numbers are right-aligned, the first
   column left. Extras: `sticky-first` (first column stays in view when scrolling sideways), `tight`
-  (narrow columns), `left-2-4` (columns 2 to 4 left-aligned).
+  (narrow columns), `left-2-4` / `left-3` (the first 4 / 3 columns left-aligned), `sticky-head` (the header row stays
+  in view; put the table in a box with a max height and `overflow-auto`), `edge` (a soft shadow on the sticky column).
+- Rows you can open get `tabIndex={0}` and the shared `rowFocus` / `rowKeys` (arrow keys, Enter, J / K).
+- Long tables: a Copy button next to the CSV export. A long page of rows gets a heading (`h2`, `sr-only` when the page
+  shows it otherwise) so screen readers can jump to it.
 - `.tbl` is not in a Tailwind layer, so a Tailwind class that changes it needs `!` (`text-left!`).
 - Sortable headers: a button with an up/down arrow, the sort choice remembered (see below).
 - Years run oldest on the left, newest on the right, the same as the charts.
@@ -83,7 +102,8 @@ Every switch, tab, sort order and range must be remembered across restarts, per 
 1. Make `src/pages/MyPage.tsx` that returns `<Page title="...">` with `Card`s inside.
 2. Add the route in `src/App.tsx`. Use the address for things you can link to (`/stock/AAPL/financials`).
 3. A main page also gets a line in `NAV` in `src/lib/nav.ts` (sidebar and Ctrl+K search), with a lucide icon.
-4. Loading: `Empty` with "Loading…". Missing data: say what is missing and what to do, with a button if there is one.
+4. Loading: a skeleton in the page's shape (`Skeleton.tsx`), never just "Loading…". Missing data: say what is missing
+   and what to do, with a button if there is one (and a way back).
 5. Errors from the server: show them in the page in plain words, not a blank screen.
 
 ## Before you push

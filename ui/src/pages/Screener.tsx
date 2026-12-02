@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Bookmark, ChartLine, Check, ChevronDown, Columns3, Copy, Download, Plus, Search, Star, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bookmark, ChartLine, Check, ChevronDown, Columns3, Copy, Download, Plus, Search, Star, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -23,7 +23,7 @@ import { TableSkeleton } from '@/components/app/Skeleton'
 // here: 500 rows are instant. The screen, columns, sort and your saved screens live in the same settings as the
 // old design (prefs "state": scrF, scrCols, scrSort, scrName, scrSaved), so screens saved before the redesign still show.
 type Field = { key: string; label: string; group: string; fmt: string; tip: string }
-type Row = { ticker: string; name: string; sector?: string | null; industry?: string | null; live?: boolean } & Record<string, number | string | boolean | null | undefined>
+type Row = { ticker: string; name: string; sector?: string | null; industry?: string | null; live?: boolean; hidden?: string | null } & Record<string, number | string | boolean | null | undefined>
 type Op = '>' | '<' | 'between'
 type Cond = { k: string; op: Op; a: number | null; b: number | null }
 type Screen = { f: Cond[]; sec: string[]; q: string }
@@ -478,6 +478,11 @@ export function ScreenerPage() {
                     <Logo t={r.ticker} size={18} keep />
                     <span className="w-14 shrink-0 font-semibold">{r.ticker}</span>
                     <span className="max-w-40 truncate text-muted-foreground" title={niceName(r.name)}>{niceName(r.name)}</span>
+                    {r.hidden && (
+                      <Hint label={`${r.hidden}. See Data health.`}>
+                        <span className="inline-flex text-flag" aria-label={r.hidden}><TriangleAlert className="size-3.5" /></span>
+                      </Hint>
+                    )}
                   </div>
                 </td>
                 {cols.map((c) => (

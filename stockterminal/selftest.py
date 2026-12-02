@@ -571,6 +571,12 @@ def data_rules():
     assert not sec._plausible(2, "7370", "6141"), "predecessor from another industry accepted"
     assert sec._plausible(2, "2810", "2810") and sec._plausible(4, "7370", "6141")
     assert not sec._plausible(3, "", "7370"), "predecessor accepted without industry code"
+    from . import health, screener                    # impossible numbers: hidden in the Screener, listed in Data health
+    r = dict(market_cap=191952.0, revenue=26e9, pe=0.0001, ps=1e-5, price=300, _bases={})
+    screener._price_fields(r, 300)
+    assert r["market_cap"] is None and r["pe"] is None and r.get("hidden"), "impossible market value shown in the Screener"
+    assert {p["field"] for p in health.scan([dict(r, ticker="X", kind="")])[0]["problems"]} >= {"pe", "market_cap"}, \
+        "Data health lost the hidden numbers"
     # ratios on a negative base mean nothing: blank, not -150% (negative equity, a loss, a pre-tax loss)
     import pandas as pd
     from . import metrics

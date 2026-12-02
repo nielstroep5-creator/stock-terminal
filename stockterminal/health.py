@@ -42,6 +42,7 @@ def scan(rows=None):
     """[{ticker, name, kind, quality, problems: [{field, value, why}]}], worst first."""
     out = []
     for r in rows if rows is not None else screener.rows():
+        r = {**r, **(r.get("_impossible") or {})}           # the numbers the Screener hides, as they came out
         kind = r.get("kind") or ""
         probs = []
         for f, test, why, kinds in RULES:

@@ -101,6 +101,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   their full text, the quiet hours stay on one line, and Compare's chart buttons wrap as one group.
 - Screen readers: the add boxes on the Watchlist and Compare announce their suggestions, and Financials, the Screener
   and the Portfolio tabs have headings to jump to.
+- The Screener no longer shows numbers that cannot be right at the top of a sort: a market value of zero or below 1% of
+  revenue (a share count in the wrong unit) hides that company's market value and ratios, and a P/E below 1 hides the
+  P/E, with a warning sign next to the name. Data health still lists them.
 
 ## 1.2.0 (2026-12-02)
 
