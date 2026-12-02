@@ -120,6 +120,17 @@ def _check_installed():
                                                "User-Agent": f"StockTerminal/{__version__}"})
     with urllib.request.urlopen(req, timeout=15) as r:
         releases = json.load(r)
+    # GitHub's release list can lag behind for a while after a release (1.4.0 was missing from it for over 15
+    # minutes), while the newest release itself is there: ask for that one too
+    try:
+        req = urllib.request.Request(f"https://api.github.com/repos/{RELEASES_REPO}/releases/latest",
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": f"StockTerminal/{__version__}"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            newest = json.load(r)
+        if isinstance(newest, dict) and newest.get("tag_name") and all(x.get("id") != newest.get("id") for x in releases):
+            releases.append(newest)
+    except Exception:  # noqa: BLE001 - the list alone still works
+        pass
     testing = "-" in __version__
     rels = [x for x in releases if not x.get("draft") and (testing or not x.get("prerelease"))
             and (x.get("tag_name") or "").startswith("v")]          # data-... releases hold starter packs
