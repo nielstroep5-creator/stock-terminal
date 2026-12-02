@@ -3,7 +3,7 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
-## 1.3.0 (coming)
+## 1.3.0 (2026-12-02)
 
 ### Highlights
 - Recently viewed: the stocks and ETFs you opened last are on Home (with today's change) and at the top of the
