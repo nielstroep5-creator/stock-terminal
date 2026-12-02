@@ -121,11 +121,14 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   (the window closed without a word); the Windows and Mac start files follow the branch the copy is on.
 - Every release lists SHA-256 checksums of its downloads, and the installed app is built from fixed package versions,
   so two builds of one version are the same program.
+- README and download page: what the Mac app needs (Apple chip) and the "Open Anyway" step of macOS 15, how updates
+  work on each system, where your data lives, how to uninstall, and a few questions; SECURITY.md lists every site the
+  app talks to and what each receives.
 
 ## 1.2.0 (2026-12-02)
 
-- The shared company list is gone: companies you add are no longer uploaded to GitHub, and the daily update no
-  longer loads companies someone else added. Each copy keeps its own companies.
+- Each copy keeps its own list of companies: the list that copies shared through this repository is gone, so the
+  daily update only loads the companies you added yourself.
 - A second copy on the same PC (such as a test copy next to the installed app) now notices results too while it is
   open: the 5-minute earnings watch only ran for one copy, so the other never showed the "reported" bar.
 - ETFs from other fund companies than SPDR (QQQ, SMH, ...) get their full holdings list and Holdings tab again:

@@ -6,6 +6,12 @@
 <title>Stock Terminal</title>
 <meta name="description" content="A free stock research app for your own computer: financials of every US company, screener, compare, watchlists and alerts. Free public data, no account.">
 <link rel="icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Stock Terminal: free stock research on your own computer">
+<meta property="og:description" content="Financials of every US company back to 2009, a screener, side-by-side charts, watchlists and alerts. Free public data, no account, open source.">
+<meta property="og:url" content="https://nielstroep5-creator.github.io/stock-terminal/">
+<meta property="og:image" content="https://nielstroep5-creator.github.io/stock-terminal/screenshots/stock-page.png">
+<meta name="twitter:card" content="summary_large_image">
 <style>
   :root { --bg:#f7f8fa; --card:#fff; --fg:#14161a; --muted:#5d6470; --line:#e3e6eb; --primary:#2456d6; --on-primary:#fff; --panel:#f0f2f5; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0d0e11; --card:#15171b; --fg:#e9ebef; --muted:#9aa1ad; --line:#272a31; --primary:#7da2ff; --on-primary:#0d0e11; --panel:#1b1e23; } }
@@ -21,7 +27,8 @@
   .btn { display:inline-flex; align-items:center; gap:8px; padding: 11px 18px; border-radius: 9px; font-weight: 600; text-decoration:none; border:1px solid var(--line); color: var(--fg); background: var(--card); }
   .btn.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
   .small { font-size: 13px; color: var(--muted); }
-  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 28px; }
+  .grid { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 28px; }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
   .grid h3 { margin: 0 0 4px; font-size: 15px; }
   .grid p { margin: 0; font-size: 14px; color: var(--muted); }
   h2 { font-size: 19px; margin: 40px 0 10px; }
@@ -43,7 +50,8 @@
     <div class="dl" id="buttons">
       <a class="btn primary" href="https://github.com/nielstroep5-creator/stock-terminal/releases">Download</a>
     </div>
-    <p class="small" style="margin:12px 0 0">Windows 10 or 11: run the installer, nothing else needed. Mac (Apple chip, M1 or newer): unzip and drag Stock Terminal to Applications; the first time, right-click it and choose Open, because macOS warns about apps that are not signed. The app updates itself after that.</p>
+    <p class="small" id="other" style="margin:12px 0 0;display:none"></p>
+    <p class="small" style="margin:12px 0 0"><b>Windows 10 or 11:</b> run the installer, nothing else needed; it updates itself after that. <b>Mac with an Apple chip (M1 or newer):</b> unzip and drag Stock Terminal to Applications. The first time macOS says it cannot check the app, because it is not signed: open System Settings, Privacy &amp; Security, scroll down and click <b>Open Anyway</b>. The Mac app tells you when a new version is out; download it here again. Intel Macs and Linux: <a href="https://github.com/nielstroep5-creator/stock-terminal#run-from-source">run it from source</a>.</p>
   </div>
 
   <img class="shot" src="screenshots/stock-page.png" alt="A company page in Stock Terminal: price chart, valuation, growth and financial highlights">
@@ -58,12 +66,15 @@
   <h2>Getting started</h2>
   <ol>
     <li>Download and install (Windows may warn about an unknown publisher: click <b>More info</b>, then <b>Run anyway</b>).</li>
-    <li>Enter an email address. The SEC, where the financial reports come from, asks every tool for a contact email. It stays on your computer.</li>
+    <li>Enter an email address. The SEC, where the financial reports come from, asks every tool for a contact email: it is sent along with each request to the SEC, and to nobody else.</li>
     <li>Click <b>Get the S&amp;P 500</b>, or search any company and open it to load it.</li>
   </ol>
 
   <h2>Compare anything</h2>
   <img class="shot" src="screenshots/compare.png" alt="Compare: revenue and operating margin of two companies over time">
+
+  <h2>Find companies</h2>
+  <img class="shot" src="screenshots/screener.png" alt="Screener with ready-made screens and filters">
 
   <h2>Open source</h2>
   <p>The full code is on <a href="https://github.com/nielstroep5-creator/stock-terminal">GitHub</a> under the MIT licence. Ideas and fixes are welcome: see <a href="https://github.com/nielstroep5-creator/stock-terminal/blob/master/CONTRIBUTING.md">how to contribute</a>.</p>
@@ -100,9 +111,22 @@
         el.textContent = `${label} (${mb(a)})`
         b.appendChild(el)
       }
-      const isMac = /Mac/i.test(navigator.platform || navigator.userAgent)
-      add(isMac ? mac : win, isMac ? 'Download for Mac' : 'Download for Windows', true)
-      add(isMac ? win : mac, isMac ? 'Windows' : 'Mac', false)
+      const ua = navigator.userAgent || ''
+      const phone = /Android|iPhone|iPad|Mobile/i.test(ua)
+      const isMac = !phone && /Mac/i.test(navigator.platform || ua)
+      const linux = !phone && !isMac && /Linux|X11|CrOS/i.test(ua)
+      const other = document.getElementById('other')
+      if (phone || linux) {           // no app for this device: both downloads as equals, and say why
+        add(win, 'Windows', false)
+        add(mac, 'Mac', false)
+        other.style.display = ''
+        other.textContent = phone
+          ? 'Stock Terminal runs on a Windows PC or a Mac, not on a phone or tablet. Open this page on your computer to download it; the alerts can come to your phone.'
+          : 'There is no Linux app yet: run it from source (see the GitHub page), or download for Windows or Mac.'
+      } else {
+        add(isMac ? mac : win, isMac ? 'Download for Mac' : 'Download for Windows', true)
+        add(isMac ? win : mac, isMac ? 'Windows' : 'Mac', false)
+      }
       const notes = document.createElement('a'); notes.className = 'btn'; notes.href = rel.html_url; notes.textContent = 'What’s new'
       b.appendChild(notes)
     })
