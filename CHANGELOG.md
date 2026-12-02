@@ -27,6 +27,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   scale as a stock's chart (it started at 0, which flattened the line).
 - Stock and ETF pages no longer jump down when the live price and the before / after hours line arrive.
 - The price change shows its sign in both places: "−9.52 (−2.72%)".
+- Search: a word such as "dividend", "dark" or "pe ratio" shows the matching pages and settings first, above
+  companies that are not in the app; every page can be found by more words ("holdings", "box 3", "funds").
 
 ## 1.2.0 (2026-12-02)
 

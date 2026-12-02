@@ -57,7 +57,12 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
     navigate(to)
   }
   const openHit = (h: SearchHit) => go(h.loaded ? `/${h.etf ? 'etf' : 'stock'}/${h.ticker}` : `/load/${h.ticker}`)
-  const first = fresh && hits.length ? `t-${hits[0].ticker}` : pages.length ? `p-${pages[0].to}` : groups.length ? `g-${groups[0].sector}|${groups[0].industry ?? ''}` : settings.length ? `s-${settings[0].id}` : ''
+  // A word ("dividend", "dark", "pe ratio") that names a page or a setting shows those first, above companies
+  // that merely contain the word and are not even in the app; a ticker or a loaded company still comes first.
+  const top = hits[0]
+  const wordFirst = low.length >= 3 && pages.length + groups.length + settings.length > 0 && !(top && (top.loaded || top.ticker.toLowerCase() === low))
+  const firstWord = pages.length ? `p-${pages[0].to}` : groups.length ? `g-${groups[0].sector}|${groups[0].industry ?? ''}` : settings.length ? `s-${settings[0].id}` : ''
+  const first = wordFirst ? firstWord : fresh && hits.length ? `t-${hits[0].ticker}` : firstWord
 
   // The first result is highlighted as soon as the results are current, so Enter opens it without the arrow keys.
   useEffect(() => {
@@ -67,12 +72,38 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   useEffect(() => {
     if (fresh && pendingEnter.current) {
       pendingEnter.current = false
-      if (hits.length) openHit(hits[0])
+      if (hits.length && !wordFirst) openHit(hits[0])
       else if (pages.length) go(pages[0].to)
       else if (groups.length) go(sectorPath(groups[0].sector, groups[0].industry))
       else if (settings.length) go(`/settings?find=${settings[0].id}`)
+      else if (hits.length) openHit(hits[0])
     }
   })
+
+  const companyGroup = hits.length > 0 && (fresh || !text.trim()) && (
+              <CommandGroup heading={low ? 'Companies and ETFs' : 'Companies and ETFs in the app'}>
+                {hits.map((h) => (
+                  <CommandItem
+                    key={h.ticker}
+                    value={`t-${h.ticker}`}
+                    onSelect={() => openHit(h)}
+                  >
+                    {h.loaded ? <Logo t={h.ticker} size={20} keep /> : <span aria-hidden className="size-5 shrink-0" />}
+                    <span className="num inline-flex h-6 min-w-12 items-center justify-center rounded bg-secondary px-1.5 text-xs font-semibold">
+                      {h.ticker}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{h.name}</span>
+                    {h.etf && <Layers aria-label="ETF" />}
+                    {!h.loaded && (
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                        <Download className="size-3.5" />
+                        Add
+                      </span>
+                    )}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -102,30 +133,7 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
             }} placeholder="Search companies, ETFs, pages and settings" />
           <CommandList>
             {fresh ? <CommandEmpty>Nothing found for "{text}".</CommandEmpty> : <CommandEmpty>Searching…</CommandEmpty>}
-            {hits.length > 0 && (fresh || !text.trim()) && (
-              <CommandGroup heading={low ? 'Companies and ETFs' : 'Companies and ETFs in the app'}>
-                {hits.map((h) => (
-                  <CommandItem
-                    key={h.ticker}
-                    value={`t-${h.ticker}`}
-                    onSelect={() => openHit(h)}
-                  >
-                    {h.loaded ? <Logo t={h.ticker} size={20} keep /> : <span aria-hidden className="size-5 shrink-0" />}
-                    <span className="num inline-flex h-6 min-w-12 items-center justify-center rounded bg-secondary px-1.5 text-xs font-semibold">
-                      {h.ticker}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">{h.name}</span>
-                    {h.etf && <Layers aria-label="ETF" />}
-                    {!h.loaded && (
-                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                        <Download className="size-3.5" />
-                        Add
-                      </span>
-                    )}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
+            {!wordFirst && companyGroup}
             {pages.length > 0 && (
               <CommandGroup heading="Pages">
                 {pages.map((p) => (
@@ -158,6 +166,7 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
                 ))}
               </CommandGroup>
             )}
+            {wordFirst && companyGroup}
           </CommandList>
         </Command>
       </DialogContent>
