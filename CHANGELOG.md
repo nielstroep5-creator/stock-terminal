@@ -5,6 +5,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
 ## 1.2.0 (coming)
 
+- ETFs from other fund companies than SPDR (QQQ, SMH, ...) get their full holdings list and Holdings tab again:
+  the SEC changed what its fund-report search accepts.
 - Updating a git copy no longer fails over and over when its ratios still need recalculating: the update's
   self-test no longer starts that recalculation (or the daily update) on your data.
 - Settings in a small window: the section links sit in a row above the settings instead of lying on top of them.
