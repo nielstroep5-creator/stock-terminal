@@ -75,6 +75,26 @@ def _start_catch_up():
     threading.Thread(target=_ensure_ticker_list, daemon=True).start()
     threading.Thread(target=_catch_up, daemon=True).start()
     threading.Thread(target=_ratios_upgrade, daemon=True).start()
+    threading.Thread(target=_earnings_watch_loop, daemon=True).start()
+
+
+def _earnings_watch_loop():
+    """The earnings watch normally runs every 5 minutes as a scheduled task. There is one such task per PC, and it
+    works on one copy's data (say the installed app). Any other copy that is open (a git test copy, or a Mac or
+    Linux copy without the task) would never notice results, so while the app is open it runs the watch itself
+    whenever the last run of this copy is more than 8 minutes old. Copies whose task runs do nothing extra."""
+    from .. import earnings_watch
+    time.sleep(60)                                     # let the first pages load first
+    while True:
+        try:
+            last = earnings_watch.LAST_RUN.stat().st_mtime if earnings_watch.LAST_RUN.exists() else 0
+            if time.time() - last > 8 * 60:
+                subprocess.Popen(module_cmd("stockterminal.earnings_watch"), cwd=ROOT, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception as e:  # noqa: BLE001 - tried again in 5 minutes
+            print(f"earnings watch: {e}")
+        time.sleep(5 * 60)
 
 
 def _ratios_upgrade():

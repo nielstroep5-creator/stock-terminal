@@ -39,6 +39,7 @@ from .config import DATA_DIR
 NY = ZoneInfo("America/New_York")
 LOG_DIR = DATA_DIR / "logs"
 LOCK = LOG_DIR / "earnings.lock"
+LAST_RUN = LOG_DIR / "earnings_last_run.txt"     # when this copy's watch last ran (the open app checks it)
 STALE_LOCK_MIN = 30
 FAST_MIN, SLOW_MIN = 5, 30            # how often the SEC is asked: around the expected time / otherwise
 YAHOO_MIN = 10                        # how often Yahoo is asked for the reported numbers once results are out
@@ -674,6 +675,7 @@ def main(argv=None):
         return 0                                           # the previous run is still busy
     os.write(fd, str(os.getpid()).encode())
     os.close(fd)
+    LAST_RUN.write_text(_iso(_now()), encoding="utf-8")
     log = None
     try:
         def say(msg):
