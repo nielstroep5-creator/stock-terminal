@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { EChart, baseOption, echarts, useChartColors } from '@/components/chart/EChart'
+import { EChart, baseOption, useChartColors } from '@/components/chart/EChart'
 import type { ChartColors } from '@/components/chart/EChart'
 import { api } from '@/lib/api'
 import { money, pctSigned } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** The 1D and 5D ranges of the price charts: minute prices live from Yahoo (`/api/intraday/{symbol}`), with pre-market
- *  and after hours shaded and a dotted line at the previous close. 1D asks again every minute while it is in view. */
+ *  and after hours on a dotted background, green above / red below a dotted line at the previous close. 1D asks again every minute while it is in view. */
 export type IntradayRange = '1D' | '5D'
 export type IntradayData = {
   range: IntradayRange
@@ -63,6 +63,17 @@ const sessionIcon = (s: number) => {
   const col = TINT[isDark() ? 'dark' : 'light'][s]
   return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-2px;margin-right:4px">${ICON_PATHS[s].map((d) => `<path d="${d}"/>`).join('')}</svg>`
 }
+/** A small dot pattern, repeated over the hours outside the regular session. */
+const dots = (color: string) => {
+  if (typeof document === 'undefined') return color
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 6
+  const g = cv.getContext('2d')
+  if (!g) return color
+  g.fillStyle = color
+  g.fillRect(2, 2, 1.2, 1.2)
+  return { image: cv, repeat: 'repeat' } as unknown as string
+}
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 /** The exchange's clock for a moment (read with getUTC*). */
@@ -86,8 +97,9 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
   const vsBase = vs ? vs.prev_close ?? vs.close[0] : 1
   const last = d.close[n - 1]
   const col = pct ? c.primary : last >= base ? c.up : c.down
-  // shaded per session in the colour of its icon, light enough to read the line through
-  const shade = (s: number) => ({ color: TINT[isDark() ? 'dark' : 'light'][s] + (isDark() ? '1f' : '17') })
+  // outside regular hours (pre-market, after hours, overnight): a dotted background, like Yahoo
+  const dotted = dots(isDark() ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.2)')
+  const zone = () => ({ itemStyle: { color: dotted } })
   const when = (ts: number) => {
     const dt = clock(ts, off)
     return `${one ? '' : `${WEEKDAYS[dt.getUTCDay()]} `}${MONTHS[dt.getUTCMonth()]} ${dt.getUTCDate()}, ${hhmm(dt)} ${d.tz}`
@@ -112,17 +124,17 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
       theirs = d.t.map((ts, i) => [i, at.has(ts) ? (at.get(ts) as number) / vsBase - 1 : null])
     }
   }
-  // shaded: overnight, pre-market and after hours, each in its own tint
+  // the hours outside the regular session dotted (1D: on the clock; 5D: each stretch)
   const areas: object[] = []
   if (d.extended && one && d.open_min !== null && d.close_min !== null) {
-    if (night) areas.push([{ xAxis: day0 + 20 * 3600, itemStyle: shade(3) }, { xAxis: day0 + 28 * 3600 }])
-    areas.push([{ xAxis: day0 + 4 * 3600, itemStyle: shade(0) }, { xAxis: day0 + d.open_min * 60 }], [{ xAxis: day0 + d.close_min * 60, itemStyle: shade(2) }, { xAxis: day0 + 20 * 3600 }])
+    if (night) areas.push([{ xAxis: day0 + 20 * 3600, ...zone() }, { xAxis: day0 + 28 * 3600 }])
+    areas.push([{ xAxis: day0 + 4 * 3600, ...zone() }, { xAxis: day0 + d.open_min * 60 }], [{ xAxis: day0 + d.close_min * 60, ...zone() }, { xAxis: day0 + 20 * 3600 }])
   } else if (d.extended) {
-    let s = 0
+    let st = 0
     for (let i = 1; i <= n; i++) {
-      if (i < n && d.session[i] === d.session[s]) continue
-      if (d.session[s] !== 1) areas.push([{ xAxis: s, itemStyle: shade(d.session[s]) }, { xAxis: Math.min(i, n - 1) }])
-      s = i
+      if (i < n && d.session[i] === d.session[st]) continue
+      if (d.session[st] !== 1) areas.push([{ xAxis: st, ...zone() }, { xAxis: Math.min(i, n - 1) }])
+      st = i
     }
   }
   // 5D: a label and a thin line where each day starts
@@ -142,16 +154,25 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
         splitLine: { show: !compact, interval: (i: number) => starts.has(i) && i > 0, lineStyle: { color: c.border } },
       }
   const ref = pct ? 0 : base
+  // the price line: green above the previous close and red below it (visualMap), filled to the previous close
+  const updown = (main: boolean) => main && !pct
   const line = (data: (number | null)[][], color: string, name: string, main: boolean) => ({
     type: 'line', name, data, showSymbol: false, connectNulls: true, animation: false,
-    lineStyle: { width: main ? (compact ? 1.6 : 1.7) : 1.4, color }, itemStyle: { color },
-    ...(main && !pct ? { areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: color + '30' }, { offset: 1, color: color + '00' }]) } } : {}),
+    lineStyle: { width: main ? (compact ? 1.6 : 1.7) : 1.4, ...(updown(main) ? {} : { color }) },
+    ...(updown(main) ? { areaStyle: { origin: base, opacity: isDark() ? 0.22 : 0.14 } } : { itemStyle: { color } }),
     ...(pct && !compact ? { endLabel: { show: true, formatter: () => `${name} ${pctSigned((data.filter((x) => x[1] !== null).pop()?.[1] as number) ?? 0)}`, color: '#fff', backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 } } : {}),
     ...(main
       ? {
           markArea: areas.length ? { silent: true, data: areas } : undefined,
           markLine: d.prev_close !== null || pct
-            ? { symbol: 'none', silent: true, animation: false, lineStyle: { type: 'dotted', color: c.muted, width: 1 }, label: { show: !compact && !pct && one, position: 'insideStartTop', color: c.muted, fontSize: 11, formatter: `Previous close ${price(base)}` }, data: [{ yAxis: ref }] }
+            ? {
+                symbol: 'none', silent: true, animation: false, lineStyle: { type: 'dotted', color: c.muted, width: 1 }, label: { show: !compact && !pct && one, position: 'insideStartTop', color: c.muted, fontSize: 11, formatter: `Previous close ${price(base)}` },
+                data: [
+                  { yAxis: ref },
+                  // the last price as a dashed line with its value in a tag on the axis
+                  ...(!pct && !compact ? [{ yAxis: last, lineStyle: { type: 'dashed', color: col, width: 1, opacity: 0.8 }, label: { show: true, position: 'end', formatter: price(last), color: '#fff', backgroundColor: col, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600 } }] : []),
+                ],
+              }
             : undefined,
         }
       : {}),
@@ -159,7 +180,7 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
   return {
     ...o,
     animation: false,
-    grid: compact ? { left: 0, right: 0, top: 4, bottom: 4 } : { left: 4, right: pct ? 96 : 4, top: 14, bottom: 0, containLabel: true },
+    grid: compact ? { left: 0, right: 0, top: 4, bottom: 4 } : { left: 4, right: pct ? 96 : 18, top: 14, bottom: 0, containLabel: true },
     xAxis,
     yAxis: {
       ...o.yAxis, position: 'right', show: !compact, scale: true,
@@ -171,16 +192,22 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
     tooltip: {
       ...o.tooltip, trigger: 'axis',
       formatter: (ps: { dataIndex: number; seriesIndex: number; value: (number | null)[] }[]) => {
-        const p = ps.find((x) => x.seriesIndex === 0) ?? ps[0]
+        const p = ps.find((x) => x.seriesIndex === 0 && x.value[1] !== null) ?? ps[0]
         const i = p.dataIndex
         const ts = one ? realT.get(p.value[0] as number) ?? (p.value[0] as number) : d.t[i]
         const s = p.seriesIndex === 0 ? d.session[i] : 1
         const head = `${when(ts)}${s !== 1 && SESSION[s] ? `<br>${sessionIcon(s)}${SESSION[s]}` : ''}`
-        if (pct) return head + ps.filter((x) => x.value[1] !== null).map((x) => `<br>${x.seriesIndex === 0 ? me : vsName} <b>${pctSigned(x.value[1] as number)}</b>`).join('')
+        if (pct) {
+          const mineAt = ps.find((x) => x.seriesIndex === 0 && x.value[1] !== null)
+          const vsAt = ps.find((x) => x.seriesIndex === 1 && x.value[1] !== null)
+          return head + (mineAt ? `<br>${me} <b>${pctSigned(mineAt.value[1] as number)}</b>` : '') + (vsAt ? `<br>${vsName} <b>${pctSigned(vsAt.value[1] as number)}</b>` : '')
+        }
         const v = d.close[i]
         return `${head}<br><b>${price(v)}</b>${base ? ` <span style="color:${v >= base ? c.up : c.down}">${pctSigned(v / base - 1)}</span>` : ''}`
       },
     },
+    // green above the previous close, red below it (open-ended pieces crash ECharts 6, hence the far limits)
+    ...(!pct ? { visualMap: { type: 'piecewise', show: false, seriesIndex: 0, dimension: 1, pieces: [{ gte: base, lte: 1e12, color: c.up }, { gte: -1e12, lt: base, color: c.down }] } } : {}),
     series: [line(mine, col, me, true), ...(theirs.length ? [line(theirs, c.muted, vsName, false)] : [])],
   }
 }
@@ -205,7 +232,7 @@ export function IntradayChart({ symbol, range, raw, vs, compact, price, scale = 
       <EChart option={option} className={className} />
       {note && d && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Times in {d.tz}.{d.extended ? ' Shaded: overnight, pre-market and after hours.' : ''} Dotted line: {range === '1D' ? 'the previous close. Updates every minute.' : 'the close before these 5 days.'}
+          Times in {d.tz}.{d.extended ? ' Dotted background: pre-market, after hours and overnight.' : ''} Dotted line: {range === '1D' ? 'the previous close. Updates every minute.' : 'the close before these 5 days.'}
           {d.session.includes(3) ? ' Yahoo keeps no overnight history, so the overnight line starts when the app first asked for it.' : ''}
         </p>
       )}
