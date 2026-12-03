@@ -124,10 +124,13 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
           <div className="font-semibold">{t}</div>
           <div className="truncate text-xs text-muted-foreground">{etf ? 'ETF' : row?.sector || 'Stock'}</div>
         </button>
-        <div className="text-right">
-          <div className="num text-lg leading-tight font-bold">{fmt(price, 'usdps')}</div>
-          {today !== null && <ChangePill value={today} arrow={false}>{pctSigned(today)}</ChangePill>}
-          {ext && <div className="flex justify-end"><ExtendedPrice ext={ext} compact /></div>}
+        {/* price and today on one line, the extended-hours price under it: as tall as the ticker and sector on the left */}
+        <div className="flex flex-col items-end">
+          <div className="flex items-center gap-2">
+            {today !== null && <ChangePill value={today} arrow={false}>{pctSigned(today)}</ChangePill>}
+            <span className="num text-lg leading-tight font-bold">{fmt(price, 'usdps')}</span>
+          </div>
+          {ext && <div className="[&>div]:mt-0.5"><ExtendedPrice ext={ext} compact /></div>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
