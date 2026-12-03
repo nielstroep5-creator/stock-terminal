@@ -9,3 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Claude (Niels): new-features deep dive + fixes on branch new-features-polish (Home blocks, Earnings tab, logos, lender DCF, update check, 1.3 highlights; many files) - since 2026-12-03
