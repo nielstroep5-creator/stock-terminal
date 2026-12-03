@@ -27,8 +27,11 @@ pull requests. Follow these rules so the app keeps working for everyone who down
    say so to the user.
    Safety net: after downloading a new version, `Start Stock Terminal.bat` runs the self-test and goes
    back to the previous version (with a message) when it fails, so a broken push never stops the app.
-5. **Bigger or risky changes:** do them on a branch and open a pull request, so the other person can
-   look first. Small fixes can go straight to `master`.
+5. **Where work goes:** Niels's test copy (a git copy) pulls `master` at every start, so what he asks for
+   reaches it only once it is on `master`. Small and medium work he asks for: push straight to `master` once
+   the self-test passes, no pull request needed. Big or risky changes (a new page or feature, a database or
+   data-rule change, many files): a branch and a pull request, so he (or the other person) can look first.
+   Installed apps never see `master`: they update only from published releases.
 6. Short, clear commit messages that say what changed for the user.
 
 ## Never
