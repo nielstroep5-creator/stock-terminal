@@ -1,5 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { Moon, Sun, SunMedium } from 'lucide-react'
+import { ArrowRight, Copy, Moon, Sun, SunMedium } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Bone, TableBones } from '@/components/app/Skeleton'
+import { useToast } from '@/lib/toast'
+import { copyRows } from '@/lib/utils'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Card } from '@/components/app/Page'
@@ -62,6 +66,11 @@ const usd = (v: N) => (has(v) ? (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2) 
 const rev = (v: N) => (has(v) ? '$' + big(v) : '–')
 const WHEN: Record<string, string> = { before: 'before the open', during: 'during trading', after: 'after the close' }
 const WORD: Record<string, string> = { beat: 'Beat', miss: 'Miss', inline: 'In line' }
+/** "in 12 days", "tomorrow", "today" for a coming date. */
+function until(d: string) {
+  const n = Math.round((new Date(d + 'T12:00:00').getTime() - new Date(new Date().toDateString() + ' 12:00:00').getTime()) / 864e5)
+  return n <= 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`
+}
 
 function WhenIcon({ w }: { w: When }) {
   if (!w) return null
@@ -87,7 +96,7 @@ function Tile({ label, value, sub, hint, className }: { label: string; value: Re
     <Card className="h-full p-3.5">
       <div className={cn('text-xs text-muted-foreground', hint && 'underline decoration-dotted underline-offset-2')}>{label}</div>
       <div className={cn('num mt-0.5 text-lg font-bold tracking-tight whitespace-nowrap', className)}>{value}</div>
-      <div className="num min-h-4 truncate text-xs text-muted-foreground">{sub}</div>
+      <div className="num line-clamp-2 min-h-4 text-xs text-muted-foreground">{sub}</div>
     </Card>
   )
   return hint ? (
@@ -116,7 +125,7 @@ function Tiles({ d }: { d: HistoryData }) {
       <Tile
         label="Revenue beats"
         value={r.counted ? `${r.beats} of ${r.counted}` : '–'}
-        sub={r.counted ? `average ${pctSigned(r.avg, 1)}` : d.revenue_since ? `estimates kept since ${day(d.revenue_since, false)}` : 'no estimates kept yet'}
+        sub={r.counted ? `average ${pctSigned(r.avg, 1)}` : d.revenue_since ? `counts from the first results after ${day(d.revenue_since, false)}` : 'counts once the app has kept an estimate'}
         className={r.counted ? (r.beats * 2 > r.counted ? 'text-up' : r.misses * 2 > r.counted ? 'text-down' : '') : ''}
         hint="Revenue against the analyst estimate. No free source keeps old revenue estimates, so the app saves the estimate every day itself: every quarter reported after that counts here."
       />
@@ -134,7 +143,7 @@ function Tiles({ d }: { d: HistoryData }) {
               {day(n.date)} <WhenIcon w={n.time} />
             </span>
           }
-          sub={[n.label, has(n.eps_est) ? `EPS ${usd(n.eps_est)}` : null, has(n.revenue_est) ? `revenue ${rev(n.revenue_est)}` : null].filter(Boolean).join(' · ')}
+          sub={[until(n.date), n.label, has(n.eps_est) ? `EPS ${usd(n.eps_est)}` : null, has(n.revenue_est) ? `revenue ${rev(n.revenue_est)}` : null].filter(Boolean).join(' · ')}
           hint="The next results day from Yahoo's calendar, with what analysts expect now."
         />
       ) : (
@@ -210,6 +219,7 @@ function pctOption(c: ChartColors, rows: Result[], m: 'surprise' | 'move') {
 export function EarningsHistory({ t }: { t: string }) {
   const { pref, setPref } = useSettings()
   const c = useChartColors()
+  const toast = useToast()
   const stored = useQuery({ queryKey: ['company', t, 'earnings-history'], queryFn: () => api.get<HistoryData>(`/api/earnings-history/${t}`) })
   // then Yahoo, only when a results day passed since the last download (or once a week)
   const fresh = useQuery({ queryKey: ['company', t, 'earnings-history', 'refresh'], queryFn: () => api.get<HistoryData>(`/api/earnings-history/${t}?refresh=1`), retry: false })
@@ -233,7 +243,16 @@ export function EarningsHistory({ t }: { t: string }) {
     return pctOption(c, rows, metric)
   }, [rows, metric, c])
 
-  if (!d) return <div className="text-muted-foreground">{stored.isError ? 'Could not load the earnings history.' : 'Loading…'}</div>
+  if (!d)
+    return stored.isError ? (
+      <Card className="p-10 text-center text-muted-foreground">Could not load the earnings history. Try the refresh button at the top.</Card>
+    ) : (
+      <div aria-busy className="flex flex-col gap-5">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">{[0, 1, 2, 3, 4].map((i) => <Bone key={i} className="h-[86px] rounded-xl" />)}</div>
+        <Bone className="h-[340px] rounded-xl" />
+        <Card className="p-2"><TableBones rows={8} /></Card>
+      </div>
+    )
   if (!d.results.length)
     return (
       <Card className="p-10 text-center text-muted-foreground">
@@ -241,6 +260,17 @@ export function EarningsHistory({ t }: { t: string }) {
       </Card>
     )
   const shown = all ? d.results : d.results.slice(0, 12)
+  // no revenue estimate kept for any quarter on screen: two columns of dashes say nothing, a line says why
+  const revEst = shown.some((r) => has(r.revenue_est)) || has(d.next?.revenue_est)
+  const copyTable = async () => {
+    const head = ['Quarter', 'Reported', 'EPS estimate', 'EPS', 'EPS surprise %', 'Revenue estimate', 'Revenue', 'Revenue surprise %', 'Price move %']
+    const pc = (v: N) => (has(v) ? Math.round(v * 1000) / 10 : '')
+    const ok = await copyRows([
+      [`${t} results, USD`, ...head.slice(1)],
+      ...shown.map((r) => [r.label, r.date ?? '', r.eps_est ?? '', r.eps_act ?? '', pc(r.eps_pct), r.revenue_est ?? '', r.revenue ?? '', pc(r.revenue_pct), pc(r.move)]),
+    ])
+    toast(ok ? 'Table copied: paste it into a spreadsheet' : 'Could not copy to the clipboard')
+  }
   const names: Record<Metric, string> = { eps: 'EPS: estimate and reported', revenue: 'Revenue: estimate and reported', surprise: 'Surprise against the estimate', move: 'Share price move on the results' }
   const legend = (color: string, name: string, striped = false) => (
     <span key={name} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -261,6 +291,7 @@ export function EarningsHistory({ t }: { t: string }) {
               {legend(c.muted, 'Estimate', true)}
               {legend(c.up, 'Beat')}
               {legend(c.down, 'Miss')}
+              {rows.some((r) => (metric === 'eps' ? r.eps_word : r.revenue_word) === 'inline') && legend(c.primary, 'In line')}
             </>
           )}
           {metric === 'surprise' && (
@@ -280,6 +311,9 @@ export function EarningsHistory({ t }: { t: string }) {
         <div className="flex items-center gap-3 border-b px-4 py-3">
           <h2 className="text-[15px] font-semibold">Results history</h2>
           <div className="grow" />
+          <Button size="sm" variant="ghost" onClick={() => void copyTable()}>
+            <Copy /> Copy
+          </Button>
           <HowToRead>
             <div className="max-w-sm space-y-2 text-[13px]">
               <p>EPS is the adjusted EPS analysts estimate (Yahoo Finance), which can differ from the GAAP EPS in the filing. A result within half a percent of the estimate counts as in line.</p>
@@ -298,10 +332,14 @@ export function EarningsHistory({ t }: { t: string }) {
                 <th>EPS estimate</th>
                 <th>EPS</th>
                 <th>EPS surprise</th>
-                <th>Revenue estimate</th>
+                {revEst && <th>Revenue estimate</th>}
                 <th>Revenue</th>
-                <th>Revenue surprise</th>
-                <th>Price move</th>
+                {revEst && <th>Revenue surprise</th>}
+                <th>
+                  <Hint label="The share price from the last close before the results to the first close after them.">
+                    <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">Price move</span>
+                  </Hint>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -316,11 +354,11 @@ export function EarningsHistory({ t }: { t: string }) {
                   <td>{usd(d.next.eps_est)}</td>
                   <td />
                   <td>
-                    <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-semibold">Upcoming</span>
+                    <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-semibold whitespace-nowrap">Upcoming · {until(d.next.date)}</span>
                   </td>
-                  <td>{rev(d.next.revenue_est)}</td>
+                  {revEst && <td>{rev(d.next.revenue_est)}</td>}
                   <td />
-                  <td />
+                  {revEst && <td />}
                   <td />
                 </tr>
               )}
@@ -349,17 +387,25 @@ export function EarningsHistory({ t }: { t: string }) {
                   <td>
                     <Verdict w={r.eps_word} p={r.eps_pct} />
                   </td>
-                  <td>{rev(r.revenue_est)}</td>
+                  {revEst && <td>{rev(r.revenue_est)}</td>}
                   <td>{r.revenue_from === 'press' ? <Hint label="From the press release; the SEC filing follows"><span className="cursor-help">{rev(r.revenue)}*</span></Hint> : rev(r.revenue)}</td>
-                  <td>
-                    <Verdict w={r.revenue_word} p={r.revenue_pct} />
-                  </td>
+                  {revEst && (
+                    <td>
+                      <Verdict w={r.revenue_word} p={r.revenue_pct} />
+                    </td>
+                  )}
                   <td className={tone(r.move)}>{pctSigned(r.move, 1)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        {!revEst && (
+          <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
+            No revenue estimates for these quarters: no free source keeps old ones, so the app saves the analysts' revenue estimate itself every day
+            {d.revenue_since ? ` (since ${day(d.revenue_since)})` : ''}. Revenue beats and misses show up from the first results after that.
+          </p>
+        )}
         {d.results.length > 12 && (
           <div className="border-t p-3 text-center">
             <Button size="sm" onClick={() => setPref('ui2', 'earnh_all', !all)}>
@@ -368,8 +414,13 @@ export function EarningsHistory({ t }: { t: string }) {
           </div>
         )}
       </Card>
-      <p className="text-xs text-muted-foreground">
-        EPS estimates and results: Yahoo Finance{d.first ? `, since ${day(d.first)}` : ''}. Revenue: the company's SEC filings, against the analyst consensus the app saves every day. All numbers in US dollars.
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <span>
+          EPS estimates and results: Yahoo Finance{d.first ? `, since ${day(d.first)}` : ''}. Revenue: the company's SEC filings, against the analyst consensus the app saves every day. All numbers in US dollars.
+          {d.fetched ? ` Checked ${day(d.fetched.slice(0, 10))}.` : ''}
+          {fresh.isError || (fresh.data?.problem && d.results.length) ? ' Yahoo could not be reached just now: this is what the app had stored.' : ''}
+        </span>
+        <Link to="/earnings" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">Earnings calendar <ArrowRight className="size-3.5" /></Link>
       </p>
     </>
   )

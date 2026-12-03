@@ -49,7 +49,7 @@ type TabKey = (typeof TABS)[number][0]
 // opening a company checks once per 5 minutes whether its stored data is stale (prices, analyst data, a new filing)
 const autoChecked: Record<string, number> = {}
 
-type UpdateResult = { steps?: Record<string, { ok: boolean; changed?: boolean }>; sec?: { running?: boolean }; offline?: boolean }
+type UpdateResult = { steps?: Record<string, { ok: boolean; changed?: boolean }>; sec?: { running?: boolean; rules?: boolean }; offline?: boolean }
 
 function hasTab(info: CompanyInfo, k: TabKey) {
   if (k === 'overview') return true
@@ -83,8 +83,9 @@ export function StockPage() {
   current.current = t
 
   const watchSec = useCallback(
-    (ticker: string) => {
-      setNote({ text: 'Updating financials from the SEC…', spin: true })
+    (ticker: string, rules = false) => {
+      // rules: a newer app version added lines to the statements (the loan book of a lender): they are made again
+      setNote({ text: rules ? 'Recalculating the statements with the newest data rules (about a minute)…' : 'Updating financials from the SEC…', spin: true })
       const poll = async () => {
         if (current.current !== ticker) return
         const j = await api.get<{ state: string }>(`/api/job/${ticker}`).catch(() => ({ state: 'error' }))
@@ -119,7 +120,7 @@ export function StockPage() {
         )
         const changed = force || Object.values(steps).some((v) => v.changed)
         await qc.invalidateQueries({ queryKey: changed ? ['company', ticker] : ['company', ticker, 'live'] })
-        if (r.sec?.running) watchSec(ticker)
+        if (r.sec?.running) watchSec(ticker, !!r.sec.rules)
       } catch (e) {
         if (force) setNote({ text: 'Refresh failed: ' + (e instanceof Error ? e.message : 'unknown error') })
       } finally {
