@@ -131,10 +131,10 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
           {px.isLoading ? <Bone className="h-full w-full" /> : !etf && companies.data && !row ? `${t} is not in the app any more. Remove this block, or load ${t} again with the search.` : 'No prices yet: they come with the next update.'}
         </div>
       )}
-      {!etf && row && (
+      {!etf && (row || companies.isLoading) && (
         <div className="num flex gap-4 border-t pt-2 text-xs text-muted-foreground">
-          <span>Market cap <b className="text-foreground">{row.market_cap ? big(row.market_cap) : '–'}</b></span>
-          <span>P/E <b className="text-foreground">{fmt(row.pe_ttm, 'x')}</b></span>
+          <span>Market cap <b className="text-foreground">{row?.market_cap ? big(row.market_cap) : '–'}</b></span>
+          <span>P/E <b className="text-foreground">{fmt(row?.pe_ttm, 'x')}</b></span>
         </div>
       )}
     </Card>

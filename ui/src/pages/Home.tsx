@@ -17,6 +17,7 @@ import { useRecent } from '@/lib/recent'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import type { CompanyRow } from '@/lib/api'
 import { Logo } from '@/components/app/Logo'
+import { Bone } from '@/components/app/Skeleton'
 import { DataSetupBody, useDataSetup } from '@/components/app/DataSetup'
 import { EXT_ICON, EXT_LABEL, EXT_TINT, ExtendedPrice } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
@@ -258,6 +259,8 @@ function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
 function PortfolioBriefCard({ inWeek = false }: { inWeek?: boolean }) {
   const q = useQuery({ queryKey: ['portfolio', 'brief'], queryFn: () => api.get<PortfolioBrief>('/api/portfolio'), retry: false })
   const p = q.data
+  // a grey card while it loads: a block that appears late makes the blocks around it jump (with Fill gaps even swap)
+  if (q.isLoading) return inWeek ? null : <Section title="Portfolio"><Bone className="h-[78px] w-full rounded-xl" /></Section>
   if (!(p?.connected || p?.source === 'own') || !p.totals)
     return inWeek ? null : <EditHint title="Portfolio">Your portfolio's value shows here once you connect Trading 212 or add your own trades on the Portfolio page.</EditHint>
   const t = p.totals
@@ -343,6 +346,13 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
     retry: false,
   })
   if (lists && listId !== undefined && !list) return editing ? <GoneBlock text="This watchlist no longer exists. Remove the block, or add another list." /> : null
+  // rows on their way: grey rows of about the right height instead of "This list is empty"
+  if (!lists || (list?.tickers.length && wl.isLoading))
+    return (
+      <Section title={list?.name ?? 'Watchlist'}>
+        <Bone className="w-full rounded-xl" style={{ height: 52 + 36 * Math.min(list?.tickers.length ?? 3, 10) }} />
+      </Section>
+    )
   if (!(list && wl.data && wl.data.rows.length > 0))
     return (
       <Section title={list?.name ?? 'Watchlist'}>
@@ -507,7 +517,14 @@ export function HomePage() {
                 {market.data.indexes.map((x) => <IndexCard key={x.symbol} x={x} />)}
               </div>
             ) : (
-              <Card className="p-4 text-muted-foreground">{market.isError ? 'Market data is not available right now (no internet connection?).' : 'Loading the markets…'}</Card>
+              market.isError ? (
+                <Card className="p-4 text-muted-foreground">Market data is not available right now (no internet connection?).</Card>
+              ) : (
+                // the size of the three index cards, so nothing below jumps when they arrive
+                <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3" aria-busy>
+                  {[0, 1, 2].map((i) => <Bone key={i} className="h-[130px] w-full rounded-xl" />)}
+                </div>
+              )
             )}
           </Section>
         )
