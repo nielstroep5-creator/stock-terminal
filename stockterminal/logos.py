@@ -6,7 +6,8 @@
 Where a logo comes from, first hit wins:
 1. A free public logo set on GitHub, by ticker (github.com/nvstly/icons, ~250 px PNG, ~8 KB).
 2. The icon of the company's own website (the `website` saved with the company): the site's own app icon
-   (/apple-touch-icon.png, ~180 px), else Google's icon service.
+   (/apple-touch-icon.png, ~180 px), else an icon the home page names in its <link rel="icon"> tags (sites like
+   vaneck.com keep theirs elsewhere), else Google's icon service.
    An ETF uses the website of its fund company (iShares, Vanguard, ...).
 Nothing found: the screen just shows the ticker, and the app asks again after MISS_DAYS.
 
@@ -29,6 +30,7 @@ DIR = DATA_DIR / "logos"
 SIZE = 96                     # shown at 16-40 px; 96 stays sharp on a high-resolution screen
 MISS_DAYS = 30
 VARIANTS = 3                  # raise when the light / dark recolour rules change: every install remakes them once
+SOURCES = 2                   # raise when a logo source is added: every install asks again for the logos it missed
 GITHUB = "https://raw.githubusercontent.com/nvstly/icons/main/ticker_icons/{}.png"
 FAVICON = "https://www.google.com/s2/favicons?domain={}&sz=128"
 TIMEOUT = 6
@@ -183,9 +185,42 @@ def _candidates(t):
         for h in hosts:
             for host in (h, "www." + h):
                 out.append(("website icon", f"https://{host}/apple-touch-icon.png", 48))
+        for h in hosts:                                   # icons the home page names (fetched only if needed)
+            out.append(("website icon", ("page", h), 32))
         for h in hosts:                                   # Google answers a 16 px globe for a site without an icon
             out.append(("website icon", FAVICON.format(h), 32))
     return out
+
+
+_ICON_LINK = re.compile(r"<link\b[^>]*>", re.I)
+_ATTR = re.compile(r"""(rel|href|sizes)\s*=\s*["']([^"']*)["']""", re.I)
+
+
+def _page_icons(host, why=None):
+    """Icon addresses a site's home page names in <link rel="...icon..."> tags, biggest first (svg skipped)."""
+    import requests
+    from urllib.parse import urljoin
+    try:
+        r = requests.get(f"https://www.{host}/", timeout=TIMEOUT, headers={**UA, "Accept": "text/html,*/*"})
+    except Exception as e:  # noqa: BLE001  offline, refused
+        if why is not None:
+            why.append(f"https://www.{host}/: {type(e).__name__}")
+        return []
+    _net["answered"] = True
+    if why is not None:
+        why.append(f"{r.url}: {r.status_code} home page")
+    if r.status_code != 200:
+        return []
+    found = []
+    for tag in _ICON_LINK.findall(r.text[:300_000]):
+        a = {k.lower(): v for k, v in _ATTR.findall(tag)}
+        if "icon" not in a.get("rel", "").lower() or not a.get("href") or a["href"].lower().split("?")[0].endswith(".svg"):
+            continue
+        px = max((int(n) for n in re.findall(r"(\d+)x\d+", a.get("sizes", ""))), default=0)
+        if "apple-touch" in a["rel"].lower() and not px:
+            px = 180
+        found.append((px, urljoin(r.url, a["href"])))
+    return [u for _, u in sorted(found, key=lambda x: -x[0])][:4]
 
 
 def _yahoo(t):
@@ -208,17 +243,18 @@ def fetch(t, say=None, why=None):
     if why is not None:
         why.append(f"database: website / fund company = {_info(t)}")
     for where, url, min_px in _candidates(t):
-        raw = _get(url, why)
-        if not raw:
-            continue
-        saved = _save(t, raw, min_px)
-        if why is not None and not saved:
-            why.append("  not used (too small or not a picture)")
-        if saved:
-            f["miss"].unlink(missing_ok=True)
-            if say:
-                say(f"logo {t}: {where}")
-            return True
+        for u in (_page_icons(url[1], why) if isinstance(url, tuple) else [url]):
+            raw = _get(u, why)
+            if not raw:
+                continue
+            saved = _save(t, raw, min_px)
+            if why is not None and not saved:
+                why.append("  not used (too small or not a picture)")
+            if saved:
+                f["miss"].unlink(missing_ok=True)
+                if say:
+                    say(f"logo {t}: {where}")
+                return True
     if not _net["answered"]:
         # nothing answered at all: no internet, not "this company has no logo". Remembering a miss here kept
         # every logo away for 30 days after a day offline; pause a few minutes instead
@@ -293,7 +329,8 @@ _upgraded = False
 
 
 def _upgrade():
-    """Once per install after the recolour rules change (VARIANTS): remake every light / dark version."""
+    """Once per install after the recolour rules change (VARIANTS): remake every light / dark version.
+    After a new source (SOURCES): forget the misses, so those logos are asked for again."""
     global _upgraded
     if _upgraded:
         return
@@ -301,6 +338,13 @@ def _upgrade():
         if _upgraded:
             return
         _upgraded = True
+        if DIR.exists() and not (DIR / f".sources{SOURCES}").exists():
+            try:
+                for p in DIR.glob("*.miss"):
+                    p.unlink(missing_ok=True)
+                (DIR / f".sources{SOURCES}").write_text("", encoding="utf-8")
+            except OSError:
+                pass
         mark = DIR / f".variants{VARIANTS}"
         if not DIR.exists() or mark.exists():
             return
