@@ -7,7 +7,7 @@ import { money, pctSigned } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** The 1D and 5D ranges of the price charts: minute prices live from Yahoo (`/api/intraday/{symbol}`), with pre-market
- *  and after hours shaded and a dotted line at the previous close. 1D asks again every minute while it is in view. */
+ *  and after hours in a lighter line and a dotted line at the previous close. 1D asks again every minute while it is in view. */
 export type IntradayRange = '1D' | '5D'
 export type IntradayData = {
   range: IntradayRange
@@ -86,8 +86,11 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
   const vsBase = vs ? vs.prev_close ?? vs.close[0] : 1
   const last = d.close[n - 1]
   const col = pct ? c.primary : last >= base ? c.up : c.down
-  // shaded per session in the colour of its icon, light enough to read the line through
-  const shade = (s: number) => ({ color: TINT[isDark() ? 'dark' : 'light'][s] + (isDark() ? '1f' : '17') })
+  // outside regular hours: no background colour, a label at the top and a thin line where the session changes
+  const zone = (s: number) => ({
+    itemStyle: { color: 'transparent' },
+    label: { show: !compact, position: 'insideTop', distance: 4, color: c.muted, fontSize: 10, formatter: SESSION[s] },
+  })
   const when = (ts: number) => {
     const dt = clock(ts, off)
     return `${one ? '' : `${WEEKDAYS[dt.getUTCDay()]} `}${MONTHS[dt.getUTCMonth()]} ${dt.getUTCDate()}, ${hhmm(dt)} ${d.tz}`
@@ -102,6 +105,7 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
     return day0 + 20 * 3600 + (ts - start)
   }
   const xs: number[] = one ? d.t.map((ts, i) => (d.session[i] === 3 ? nightX(ts) : ts)) : d.t.map((_, i) => i)
+  const mainCount = d.extended ? 2 : 1
   const realT = new Map(xs.map((x, i) => [x, d.t[i]]))
   const mine = d.close.map((v, i) => [xs[i], pct ? v / base - 1 : v])
   let theirs: (number | null)[][] = []
@@ -112,19 +116,18 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
       theirs = d.t.map((ts, i) => [i, at.has(ts) ? (at.get(ts) as number) / vsBase - 1 : null])
     }
   }
-  // shaded: overnight, pre-market and after hours, each in its own tint
+  // 1D: the pre-market, after hours and overnight named at the top, a thin line at the open, the close and 8 PM
   const areas: object[] = []
+  const edges: number[] = []
   if (d.extended && one && d.open_min !== null && d.close_min !== null) {
-    if (night) areas.push([{ xAxis: day0 + 20 * 3600, itemStyle: shade(3) }, { xAxis: day0 + 28 * 3600 }])
-    areas.push([{ xAxis: day0 + 4 * 3600, itemStyle: shade(0) }, { xAxis: day0 + d.open_min * 60 }], [{ xAxis: day0 + d.close_min * 60, itemStyle: shade(2) }, { xAxis: day0 + 20 * 3600 }])
-  } else if (d.extended) {
-    let s = 0
-    for (let i = 1; i <= n; i++) {
-      if (i < n && d.session[i] === d.session[s]) continue
-      if (d.session[s] !== 1) areas.push([{ xAxis: s, itemStyle: shade(d.session[s]) }, { xAxis: Math.min(i, n - 1) }])
-      s = i
-    }
+    if (night) areas.push([{ xAxis: day0 + 20 * 3600, ...zone(3) }, { xAxis: day0 + 28 * 3600 }])
+    areas.push([{ xAxis: day0 + 4 * 3600, ...zone(0) }, { xAxis: day0 + d.open_min * 60 }], [{ xAxis: day0 + d.close_min * 60, ...zone(2) }, { xAxis: day0 + 20 * 3600 }])
+    edges.push(day0 + d.open_min * 60, day0 + d.close_min * 60, ...(night ? [day0 + 20 * 3600] : []))
   }
+  // the line in full colour during regular hours, faded outside them (the faded part reaches to the next regular point, so the line has no gap)
+  const outside = (i: number) => d.session[i] !== 1
+  const regular = mine.map((p, i) => (outside(i) ? [p[0], null] : p))
+  const extra = d.extended ? mine.map((p, i) => (outside(i) || (i > 0 && outside(i - 1)) || (i < n - 1 && outside(i + 1)) ? p : [p[0], null])) : []
   // 5D: a label and a thin line where each day starts
   const starts = new Set<number>(d.day_starts ?? [0])
   const xAxis = one
@@ -142,16 +145,23 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
         splitLine: { show: !compact, interval: (i: number) => starts.has(i) && i > 0, lineStyle: { color: c.border } },
       }
   const ref = pct ? 0 : base
-  const line = (data: (number | null)[][], color: string, name: string, main: boolean) => ({
-    type: 'line', name, data, showSymbol: false, connectNulls: true, animation: false,
-    lineStyle: { width: main ? (compact ? 1.6 : 1.7) : 1.4, color }, itemStyle: { color },
-    ...(main && !pct ? { areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: color + '30' }, { offset: 1, color: color + '00' }]) } } : {}),
-    ...(pct && !compact ? { endLabel: { show: true, formatter: () => `${name} ${pctSigned((data.filter((x) => x[1] !== null).pop()?.[1] as number) ?? 0)}`, color: '#fff', backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 } } : {}),
-    ...(main
+  const line = (data: (number | null)[][], color: string, name: string, main: boolean, faded = false) => ({
+    type: 'line', name, data, showSymbol: false, connectNulls: !main, animation: false,
+    lineStyle: { width: main ? (compact ? 1.6 : 1.7) : 1.4, color, opacity: faded ? 0.45 : 1 }, itemStyle: { color },
+    ...(faded ? { z: 1 } : {}),
+    ...(main && !pct ? { areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: color + (faded ? '1c' : '30') }, { offset: 1, color: color + '00' }]) } } : {}),
+    ...(pct && !compact && !faded ? { endLabel: { show: true, formatter: () => `${name} ${pctSigned((data.filter((x) => x[1] !== null).pop()?.[1] as number) ?? 0)}`, color: '#fff', backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 } } : {}),
+    ...(main && !faded
       ? {
           markArea: areas.length ? { silent: true, data: areas } : undefined,
-          markLine: d.prev_close !== null || pct
-            ? { symbol: 'none', silent: true, animation: false, lineStyle: { type: 'dotted', color: c.muted, width: 1 }, label: { show: !compact && !pct && one, position: 'insideStartTop', color: c.muted, fontSize: 11, formatter: `Previous close ${price(base)}` }, data: [{ yAxis: ref }] }
+          markLine: d.prev_close !== null || pct || edges.length
+            ? {
+                symbol: 'none', silent: true, animation: false, lineStyle: { type: 'dotted', color: c.muted, width: 1 }, label: { show: !compact && !pct && one, position: 'insideStartTop', color: c.muted, fontSize: 11, formatter: `Previous close ${price(base)}` },
+                data: [
+                  ...(d.prev_close !== null || pct ? [{ yAxis: ref }] : []),
+                  ...edges.map((x) => ({ xAxis: x, label: { show: false }, lineStyle: { type: 'solid', color: c.border, width: 1 } })),
+                ],
+              }
             : undefined,
         }
       : {}),
@@ -171,17 +181,21 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
     tooltip: {
       ...o.tooltip, trigger: 'axis',
       formatter: (ps: { dataIndex: number; seriesIndex: number; value: (number | null)[] }[]) => {
-        const p = ps.find((x) => x.seriesIndex === 0) ?? ps[0]
+        const p = ps.find((x) => x.seriesIndex < mainCount && x.value[1] !== null) ?? ps[0]
         const i = p.dataIndex
         const ts = one ? realT.get(p.value[0] as number) ?? (p.value[0] as number) : d.t[i]
-        const s = p.seriesIndex === 0 ? d.session[i] : 1
+        const s = p.seriesIndex < mainCount ? d.session[i] : 1
         const head = `${when(ts)}${s !== 1 && SESSION[s] ? `<br>${sessionIcon(s)}${SESSION[s]}` : ''}`
-        if (pct) return head + ps.filter((x) => x.value[1] !== null).map((x) => `<br>${x.seriesIndex === 0 ? me : vsName} <b>${pctSigned(x.value[1] as number)}</b>`).join('')
+        if (pct) {
+          const mineAt = ps.find((x) => x.seriesIndex < mainCount && x.value[1] !== null)
+          const vsAt = ps.find((x) => x.seriesIndex === mainCount && x.value[1] !== null)
+          return head + (mineAt ? `<br>${me} <b>${pctSigned(mineAt.value[1] as number)}</b>` : '') + (vsAt ? `<br>${vsName} <b>${pctSigned(vsAt.value[1] as number)}</b>` : '')
+        }
         const v = d.close[i]
         return `${head}<br><b>${price(v)}</b>${base ? ` <span style="color:${v >= base ? c.up : c.down}">${pctSigned(v / base - 1)}</span>` : ''}`
       },
     },
-    series: [line(mine, col, me, true), ...(theirs.length ? [line(theirs, c.muted, vsName, false)] : [])],
+    series: [line(regular, col, me, true), ...(extra.length ? [line(extra, col, me, true, true)] : []), ...(theirs.length ? [line(theirs, c.muted, vsName, false)] : [])],
   }
 }
 
@@ -205,7 +219,7 @@ export function IntradayChart({ symbol, range, raw, vs, compact, price, scale = 
       <EChart option={option} className={className} />
       {note && d && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Times in {d.tz}.{d.extended ? ' Shaded: overnight, pre-market and after hours.' : ''} Dotted line: {range === '1D' ? 'the previous close. Updates every minute.' : 'the close before these 5 days.'}
+          Times in {d.tz}.{d.extended ? ' Lighter line: pre-market, after hours and overnight.' : ''} Dotted line: {range === '1D' ? 'the previous close. Updates every minute.' : 'the close before these 5 days.'}
           {d.session.includes(3) ? ' Yahoo keeps no overnight history, so the overnight line starts when the app first asked for it.' : ''}
         </p>
       )}
