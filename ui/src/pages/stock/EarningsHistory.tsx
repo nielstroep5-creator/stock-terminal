@@ -260,8 +260,9 @@ export function EarningsHistory({ t }: { t: string }) {
       </Card>
     )
   const shown = all ? d.results : d.results.slice(0, 12)
-  // no revenue estimate kept for any quarter on screen: two columns of dashes say nothing, a line says why
-  const revEst = shown.some((r) => has(r.revenue_est)) || has(d.next?.revenue_est)
+  // no revenue estimate kept for any reported quarter on screen: two columns of dashes say nothing, a line says why
+  // (the coming quarter nearly always has one; it is in the Next results tile then)
+  const revEst = shown.some((r) => has(r.revenue_est))
   const copyTable = async () => {
     const head = ['Quarter', 'Reported', 'EPS estimate', 'EPS', 'EPS surprise %', 'Revenue estimate', 'Revenue', 'Revenue surprise %', 'Price move %']
     const pc = (v: N) => (has(v) ? Math.round(v * 1000) / 10 : '')
