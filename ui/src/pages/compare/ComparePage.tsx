@@ -42,7 +42,7 @@ function NumberList({ shown, at, current, onPick, onHover, option }: { shown: Re
       {shown.map((f, i) => {
         const head = f.group !== group ? ((group = f.group), <div aria-hidden className={cn(label11, 'px-2 pt-2 pb-1')}>{f.group}</div>) : null
         return (
-          <div key={`${f.group}:${f.key}`}>
+          <div key={`${f.group}:${f.key}:${f.label}`}>
             {head}
             <button type="button" {...option(i)} ref={i === at ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(f.key)} onMouseMove={() => i !== at && onHover(i)} className={cn(itemCls, 'items-start', i === at && 'bg-secondary')}>
               <span className="min-w-0 flex-1">

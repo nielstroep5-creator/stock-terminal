@@ -1,3 +1,4 @@
+import { Bone } from '@/components/app/Skeleton'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
@@ -274,7 +275,10 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact }: 
 
   const height = full ? 'h-[calc(100vh-200px)] min-h-[320px]' : compact ? 'h-[280px]' : 'h-[460px]'
   if (!tickers.length) return <div className={cn('flex items-center justify-center text-muted-foreground', height)}>Add a company or ETF to start the chart.</div>
-  if (!option) return <div className={cn('flex items-center justify-center px-6 text-center text-muted-foreground', height)}>{model && 'error' in model ? model.error : 'Loading…'}</div>
+  if (!option) {
+    if (model && 'error' in model) return <div className={cn('flex items-center justify-center px-6 text-center text-muted-foreground', height)}>{model.error}</div>
+    return <Bone className={cn('w-full', height)} />
+  }
   return (
     <>
       {!compact && <div className="mb-1 text-center text-[13px] font-semibold">{view || fullTitle}</div>}
