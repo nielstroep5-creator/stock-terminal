@@ -3,7 +3,7 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
-## 1.4.1 (not released yet)
+## 1.4.1 (2026-12-03)
 
 ### Fixed
 - Home: every block has a title above it in the same style and spacing (Coming up, Alerts, Portfolio, a stock or
