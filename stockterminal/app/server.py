@@ -568,7 +568,7 @@ def update_one(ticker: str, force: int = 0):
         elif force and _jobs.get(t, {}).get("state") != "running" and _rules_outdated(t):
             # statements made with older data rules (new lines since): recalculate them in the background,
             # the page reloads when it is done, as after a new filing
-            _jobs[t] = dict(ticker=t, state="running", lines=[], started=time.time(), kind="sec")
+            _jobs[t] = dict(ticker=t, state="running", lines=[], started=time.time(), kind="sec", rules=True)
             threading.Thread(target=_run_job, args=(t, "stockterminal.standardize"), daemon=True).start()
         _last_update[t] = dict(ticker=t, steps=steps, seconds=round(time.time() - t0, 2))
         return dict(ticker=t, steps=steps, seconds=round(time.time() - t0, 2),
@@ -591,7 +591,8 @@ def _rules_outdated(t):
 
 def _sec_state(t):
     j = _jobs.get(t) or {}
-    return dict(running=j.get("state") == "running" and j.get("kind") == "sec")
+    running = j.get("state") == "running" and j.get("kind") == "sec"
+    return dict(running=running, rules=running and bool(j.get("rules")))
 
 
 # --------------------------------------------------------------------------- company & prices
@@ -1044,9 +1045,12 @@ def etf_popular():
 
 
 @app.get("/api/prices/{ticker}")
-def prices(ticker: str, ohlc: int = 0):
-    """Daily closes; ohlc=1 adds open, high and low (the candlestick chart)."""
-    rows = q("SELECT date, open, high, low, close, adj_close, volume FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date", (ticker.upper(),))
+def prices(ticker: str, ohlc: int = 0, since: str = ""):
+    """Daily closes; ohlc=1 adds open, high and low (the candlestick chart). since=YYYY-MM-DD: only from that day
+    (a Home block needs a year or five, not forty)."""
+    since = since if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since or "") else "0000"
+    rows = q("SELECT date, open, high, low, close, adj_close, volume FROM prices WHERE ticker=? AND close IS NOT NULL "
+             "AND date >= ? ORDER BY date", (ticker.upper(), since))
     out = dict(dates=[r["date"] for r in rows], close=[r["close"] for r in rows],
                adj=[r["adj_close"] for r in rows], volume=[r["volume"] for r in rows])
     if ohlc:
@@ -1268,8 +1272,8 @@ def _dcf_lender(cik, ttm):
     loans, assets = bal.get("loans_receivable"), bal.get("total_assets")
     prov = t.get("credit_loss_provision") if ttm.get("from_fy") is None else None
     rows = q("SELECT fiscal_year fy, item, value FROM financials WHERE cik=? AND period_type='FY' AND item IN "
-             "('loans_receivable','credit_loss_provision','operating_cf','investing_cf','capex') ORDER BY fiscal_year",
-             (cik,))
+             "('loans_receivable','credit_loss_provision','operating_cf','investing_cf','capex','net_income','d_and_a') "
+             "ORDER BY fiscal_year", (cik,))
     fy = {}
     for r in rows:
         fy.setdefault(r["fy"], {})[r["item"]] = r["value"]
@@ -1286,7 +1290,12 @@ def _dcf_lender(cik, ttm):
         return None
     lent = b["loans_receivable"] - a["loans_receivable"] + (b.get("credit_loss_provision") or 0)
     outside = -(b.get("investing_cf") or 0) - (b.get("capex") or 0)     # net outflow under investing besides capex
-    if lent <= 0 or outside < 0.5 * lent:                # the new loans are not under investing
+    # the new loans are under investing when investing shows the outflow, or when operating cash flow is not held
+    # back by them: at least about what the company earns plus depreciation. PayPal sells investments in the same
+    # years, so its investing cash flow can be positive although the loans are there; SoFi and CarMax lend from
+    # operating cash flow, which then falls far below their earnings.
+    earned = (b.get("net_income") or 0) + (b.get("d_and_a") or 0)
+    if lent <= 0 or (outside < 0.5 * lent and not (earned > 0 and ocf >= 0.9 * earned)):
         return None
     funded = bal.get("loan_funding_debt")
     # what the lender earns in cash without growing its balance sheet: net income (credit losses already taken
