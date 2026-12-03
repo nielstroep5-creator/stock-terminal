@@ -9,3 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels (Claude): DCF for lenders like MELI: credit losses + loan growth (mapping.py, server.py /api/dcf, ui Dcf.tsx) - since 2026-12-03
