@@ -167,3 +167,20 @@ def position(rows, ticker):
              for k in KEYS]
     return dict(ticker=t, kind=me.get("kind"), sector=sector(me), industry=industry(me), sector_n=len(sec),
                 industry_n=len(ind), metrics=metrics_info(), items=items)
+
+
+def peers(rows, tickers, n=5):
+    """Companies to compare with (Compare's "Add peers"): the largest companies of the same industry as the
+    companies in the chart, then of the same sector, leaving out what is already there. ETFs have none."""
+    have = {t.upper() for t in tickers}
+    mine = [r for r in rows if r["ticker"] in have]
+    if not mine:
+        return []
+    inds = {(sector(r), industry(r)) for r in mine if industry(r) != OTHER}
+    secs = {sector(r) for r in mine if sector(r) != OTHER}
+    def big(rs):
+        return sorted((r for r in rs if r["ticker"] not in have), key=lambda r: -(r.get("market_cap") or 0))
+    out = big(r for r in rows if (sector(r), industry(r)) in inds)
+    if len(out) < n:
+        out += [r for r in big(r for r in rows if sector(r) in secs) if r not in out]
+    return [dict(ticker=r["ticker"], name=r.get("name"), industry=industry(r)) for r in out[:n]]

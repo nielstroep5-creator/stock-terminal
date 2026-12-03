@@ -81,11 +81,21 @@ export function SideBySide({ tickers, colors }: { tickers: string[]; colors: str
     else hidden.add(l)
     setPref('state', 'cmpHidden', [...hidden].join('|'))
   }
+  // rows where no company has a value (an ETF has no P/E or margins) are left out; a heading goes with its rows
+  const empty = (r: RowDef) => !!info && !!r[1] && cols.every((c) => !has(info[c.t] ? r[1]!(info[c.t] as Info) : null))
+  const nEmpty = ROWS.filter((r) => !hidden.has(r[0]) && empty(r)).length
+  const rows = ROWS.filter((r, i) => {
+    if (hidden.has(r[0]) || empty(r)) return false
+    if (r[1]) return true
+    const next = ROWS.slice(i + 1)
+    const end = next.findIndex((x) => !x[1])
+    return next.slice(0, end < 0 ? undefined : end).some((x) => !hidden.has(x[0]) && !empty(x))
+  })
   return (
     <Card className="min-w-0">
       <div className="flex items-center gap-3 px-4 pt-3 pb-2">
         <h2 className="text-[15px] font-semibold">Side by side</h2>
-        <span className="text-xs text-muted-foreground">The best value in each row is green. Click a row name to sort the companies.</span>
+        <span className="text-xs text-muted-foreground">The best value in each row is green. Click a row name to sort the companies.{nEmpty > 0 && ` ${nEmpty} row${nEmpty === 1 ? '' : 's'} without data for these companies left out.`}</span>
         <div className="grow" />
         <Popover>
           <Hint label="Choose rows"><PopoverTrigger asChild><Button size="icon" aria-label="Choose rows"><Rows3 /></Button></PopoverTrigger></Hint>
@@ -112,7 +122,7 @@ export function SideBySide({ tickers, colors }: { tickers: string[]; colors: str
             </tr>
           </thead>
           <tbody>
-            {ROWS.filter((r) => !hidden.has(r[0])).map(([l, f, fm, better]) => {
+            {rows.map(([l, f, fm, better]) => {
               if (!f) return <tr key={l}><td colSpan={cols.length + 2} className="bg-panel text-[11px]! font-semibold tracking-wider text-muted-foreground uppercase">{l}</td></tr>
               const vals = cols.map((c) => (info?.[c.t] ? f(info[c.t] as Info) : null))
               const ok = vals.map((v) => has(v) && (fm !== 'x' || v > 0))

@@ -200,6 +200,7 @@ VALUATION = [
     ("dividend_yield", "Dividend yield", "pct"), ("market_cap", "Market cap", "usd"),
     ("enterprise_value", "Enterprise value", "usd"), ("p_ffo_ttm", "P/FFO (REIT)", "x"),
 ]
+VALUATION_KEYS = {k for k, _, _ in VALUATION}
 ANALYST_FIELDS = [
     ("forward_pe", "Forward P/E", "x"), ("target_upside", "Price target upside", "pct"),
     ("rev_growth_next", "Est. revenue growth, next FY", "pct"), ("eps_growth_next", "Est. EPS growth, next FY", "pct"),
@@ -259,13 +260,17 @@ _flag_cache = {}
 
 
 def flags_for(cik):
-    """{(item, ptype, fy, fq): message} from the validation checks (cached per database change)."""
-    stamp = DB_PATH.stat().st_mtime
-    hit = _flag_cache.get(cik)
-    if hit and hit[0] == stamp:
-        return hit[1]
+    """{(item, ptype, fy, fq): message} from the validation checks. Kept until this company's own numbers change:
+    the checks take about 0.7 s per company, and the database file changes all day (quotes, news, the daily
+    update), which used to throw them away and made a Compare chart of 10 companies take 7 s more."""
     from .. import validate
     c = db.connect()
+    stamp = (tuple(c.execute("SELECT COUNT(*), TOTAL(value), MAX(filed) FROM financials WHERE cik=?", (cik,)).fetchone()),
+             tuple(c.execute("SELECT COUNT(*), TOTAL(value) FROM segment_financials WHERE cik=?", (cik,)).fetchone()))
+    hit = _flag_cache.get(cik)
+    if hit and hit[0] == stamp:
+        c.close()
+        return hit[1]
     fin = pd.read_sql_query("SELECT * FROM financials WHERE cik=?", c, params=(cik,))
     flags = {}
     if not fin.empty:
@@ -1421,7 +1426,7 @@ def series(tickers: str, field: str, period: str = "TTM"):
                             period_label(period, r["fiscal_year"], r["fiscal_quarter"]), None, r["end_date"]])
         elif kind == "est":
             pts = estimates.snapshot_series(t, c, name)
-        elif kind == "val":
+        elif kind == "val" and name in VALUATION_KEYS:      # only known columns: the name goes into the query
             rows = q(f"SELECT date, {name} AS v FROM valuation_daily WHERE ticker=? ORDER BY date", (t,))
             if rows:
                 df = pd.DataFrame(rows).dropna(subset=["v"])
@@ -1431,6 +1436,13 @@ def series(tickers: str, field: str, period: str = "TTM"):
                     pts.append([p.end_time.strftime("%Y-%m-%d"), float(r.v), f"{p}"])
         out[t] = [p for p in pts if p[1] is not None]
     return out
+
+
+@app.get("/api/peers")
+def peers(tickers: str, n: int = 5):
+    """Compare's "Add peers": the largest companies in the same industry (then sector) as these tickers."""
+    ts = [x for x in tickers.upper().split(",") if x][:20]
+    return sectors.peers(screener.rows(DB_PATH.stat().st_mtime), ts, max(1, min(n, 10)))
 
 
 @app.get("/api/estimates_annual")

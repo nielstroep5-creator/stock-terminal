@@ -192,7 +192,7 @@ export function ChartBlock({ name, q }: { name: string; q: string }) {
       ) : view === 'price' ? (
         <PriceChart compact chart={chart} tickers={shown} colors={colors} full={false} exporter={exporter} />
       ) : groups ? (
-        <FinChart compact chart={chart} tickers={shown} colors={colors} fields={fields} full={false} exporter={exporter} onRange={() => {}} />
+        <FinChart compact chart={chart} tickers={shown} colors={colors} fields={fields} full={false} exporter={exporter} onChange={() => {}} legend={shown.length > 1 ? shown.map((t, i) => ({ t, color: colors[i], hidden: false })) : undefined} />
       ) : (
         <Bone className="h-[260px] w-full" />
       )}

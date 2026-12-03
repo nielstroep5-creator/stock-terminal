@@ -238,6 +238,16 @@ def server():
                       f"/api/fields?tickers={stock}", f"/api/series?tickers={stock}&field=item:revenue&period=FY",
                       f"/api/estimates_annual?tickers={stock}", f"/api/compare_table?tickers={stock}", f"/api/earnings/{stock}"):
                 get(p)
+        # Compare: saved charts, links and Home blocks name their numbers by key, so those keys must stay
+        keys = {f["key"] for g in get("/api/fields").json() for f in g["fields"]}
+        gone = [k for k in COMPARE_KEYS if k not in keys]
+        if gone:
+            raise RuntimeError(f"numbers that saved Compare charts use are gone from /api/fields: {gone}")
+        if stock:
+            # an unknown number (an old or edited link) gives no data, not an error; Add peers answers
+            if get(f"/api/series?tickers={stock}&field=val:no_such_number&period=FY").json() != {stock: []}:
+                raise RuntimeError("/api/series gave data for a number that does not exist")
+            get(f"/api/peers?tickers={stock}")
         etfs = get("/api/etfs").json()
         etf = next((e.get("ticker") for e in etfs if isinstance(e, dict) and e.get("ticker")), None)
         if etf:
@@ -861,6 +871,38 @@ def earnings_history():
     return "calendar times, quarters, EPS and revenue beat / miss, price move, next results, refresh rule"
 
 
+# Numbers that Compare's saved charts, links and Home blocks may name (keys of /api/fields): renaming one would
+# leave those charts empty, so the self-test makes sure they stay
+COMPARE_KEYS = ["item:revenue", "item:gross_profit", "item:operating_income", "item:net_income", "item:eps_diluted",
+                "item:fcf", "item:dps", "item:shares_diluted", "metric:revenue_yoy", "metric:eps_diluted_yoy",
+                "metric:gross_margin", "metric:operating_margin", "metric:net_margin", "metric:roic", "metric:roe",
+                "metric:revenue_cagr_5y", "val:pe_ttm", "val:ps_ttm", "val:ev_ebitda_ttm", "val:dividend_yield",
+                "val:market_cap", "est:forward_pe"]
+
+
+def compare_checks():
+    """Compare with made-up numbers: growth after a loss is left out (not +140%), Add peers picks the biggest
+    companies of the same industry, then the sector, and never one already in the chart."""
+    import pandas as pd
+    from . import metrics, sectors
+    w = pd.DataFrame({"end": pd.to_datetime(["2022-12-31", "2023-12-31", "2024-12-31"]),
+                      "net_income": [-50.0, 20.0, 30.0], "revenue": [100.0, 110.0, 121.0]})
+    out = metrics.compute_for(w, "FY")
+    ni, rev = list(out["net_income_yoy"]), list(out["revenue_yoy"])
+    assert pd.isna(ni[1]) and abs(ni[2] - 0.5) < 1e-9, f"net income growth after a loss: {ni}"
+    assert abs(rev[1] - 0.1) < 1e-9 and abs(rev[2] - 0.1) < 1e-9, rev
+    rows = [dict(ticker="A", sector="Tech", industry="Chips", market_cap=300),
+            dict(ticker="B", sector="Tech", industry="Chips", market_cap=500),
+            dict(ticker="C", sector="Tech", industry="Chips", market_cap=100),
+            dict(ticker="D", sector="Tech", industry="Software", market_cap=900),
+            dict(ticker="E", sector="Health", industry="Drugs", market_cap=999)]
+    p = [x["ticker"] for x in sectors.peers(rows, ["a"], 5)]
+    assert p == ["B", "C", "D"], p
+    assert [x["ticker"] for x in sectors.peers(rows, ["A", "B"], 1)] == ["C"]
+    assert sectors.peers(rows, ["SPY"], 5) == []
+    return "growth after a loss, Add peers"
+
+
 def sector_pages():
     """Sector and industry pages with made-up companies: medians, ranks (a loss has no P/E rank), groups."""
     from . import sectors
@@ -952,6 +994,7 @@ def main():
     check("earnings page (made-up results)", earnings_calendar)
     check("earnings tab on the stock page (made-up results)", earnings_history)
     check("sector pages (made-up companies)", sector_pages)
+    check("Compare (made-up numbers)", compare_checks)
     check("own trades without Trading 212 (made-up prices)", own_trades)
     check("version and release notes agree", version_notes)
     check("company data from another copy (swap at start)", data_swap)
