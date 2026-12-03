@@ -21,7 +21,7 @@ import { Logo } from '@/components/app/Logo'
 import { NewsCard } from '@/components/app/News'
 import { IndustryRankCard, sectorPath } from '@/components/app/IndustryRank'
 import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
-import { lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
+import { crosshair, lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
 import type { Latest } from '@/lib/latest'
 
 type Range = Settings['price_range']
@@ -168,6 +168,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
         ? { ...o.tooltip, formatter: (p: { dataIndex: number }[]) => { const d = candleData[p[0].dataIndex]; return `${day(dates[p[0].dataIndex])}<br>Open <b>${money(d[0])}</b> · Close <b>${money(d[1])}</b><br>Low <b>${money(d[2])}</b> · High <b>${money(d[3])}</b>` } }
         : {
             ...o.tooltip,
+            axisPointer: crosshair(c, (v) => (end.added && v === dates[dates.length - 1] ? latest!.label.split(',')[0] : day(String(v))), (v) => v.toFixed(2)),
             formatter: (p: { dataIndex: number; value: number }[]) => {
               const i = p[0].dataIndex
               return `${end.added && i === dates.length - 1 ? latest!.label : day(dates[i])}<br><b>${money(p[0].value)}</b>`
@@ -185,7 +186,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
         } : {
           type: 'line', data: close, showSymbol: false, lineStyle: { width: 1.7, color: col }, itemStyle: { color: col },
           areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: col + '30' }, { offset: 1, color: col + '00' }]) },
-          markLine: lastPriceLine(close[close.length - 1], col, money(close[close.length - 1])),
+          markLine: lastPriceLine(c, close[close.length - 1], close[close.length - 1].toFixed(2)),
           markPoint: {
             data: marks, animation: false,
             label: { show: true, fontSize: 9, fontWeight: 600, color: '#fff', formatter: (p: { data: { letter: string } }) => p.data.letter },

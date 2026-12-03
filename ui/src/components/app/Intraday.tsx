@@ -4,6 +4,7 @@ import { EChart, baseOption, useChartColors } from '@/components/chart/EChart'
 import type { ChartColors } from '@/components/chart/EChart'
 import { api } from '@/lib/api'
 import { money, pctSigned } from '@/lib/format'
+import { crosshair, tagLine } from '@/lib/latest'
 import { cn } from '@/lib/utils'
 
 /** The 1D and 5D ranges of the price charts: minute prices live from Yahoo (`/api/intraday/{symbol}`), with pre-market
@@ -154,6 +155,7 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
         splitLine: { show: !compact, interval: (i: number) => starts.has(i) && i > 0, lineStyle: { color: c.border } },
       }
   const ref = pct ? 0 : base
+  const axisNum = (x: number) => (Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('en-US') : x.toFixed(2))
   // the price line: green above the previous close and red below it (visualMap), filled to the previous close
   const updown = (main: boolean) => main && !pct
   const line = (data: (number | null)[][], color: string, name: string, main: boolean) => ({
@@ -166,12 +168,9 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
           markArea: areas.length ? { silent: true, data: areas } : undefined,
           markLine: d.prev_close !== null || pct
             ? {
-                symbol: 'none', silent: true, animation: false, lineStyle: { type: 'dotted', color: c.muted, width: 1 }, label: { show: !compact && !pct && one, position: 'insideStartTop', color: c.muted, fontSize: 11, formatter: `Previous close ${price(base)}` },
-                data: [
-                  { yAxis: ref },
-                  // the last price as a dashed line with its value in a tag on the axis
-                  ...(!pct && !compact ? [{ yAxis: last, lineStyle: { type: 'dashed', color: col, width: 1, opacity: 0.8 }, label: { show: true, position: 'end', formatter: price(last), color: '#fff', backgroundColor: col, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600 } }] : []),
-                ],
+                symbol: 'none', silent: true, animation: false, lineStyle: { type: 'dotted', color: c.muted, width: 1 }, label: { show: false },
+                // like Yahoo: the previous close and the last price as dashed lines, each with its value in a tag on the axis
+                data: !pct && !compact ? [tagLine(c, ref, axisNum(ref)), tagLine(c, last, axisNum(last))] : [{ yAxis: ref }],
               }
             : undefined,
         }
@@ -187,10 +186,11 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
       // the previous close always in view, so the dotted line is there to compare with
       min: (v: { min: number; max: number }) => Math.min(v.min, ref) - (Math.max(v.max, ref) - Math.min(v.min, ref)) * 0.04,
       max: (v: { min: number; max: number }) => Math.max(v.max, ref) + (Math.max(v.max, ref) - Math.min(v.min, ref)) * 0.04,
-      axisLabel: { ...o.yAxis.axisLabel, formatter: pct ? (x: number) => pctSigned(x, 1) : (x: number) => (Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('en-US') : x.toFixed(2)) },
+      axisLabel: { ...o.yAxis.axisLabel, formatter: pct ? (x: number) => pctSigned(x, 1) : axisNum },
     },
     tooltip: {
       ...o.tooltip, trigger: 'axis',
+      ...(compact ? {} : { axisPointer: crosshair(c, (v) => (one ? hhmm(clock(Number(v), off)) : when(d.t[Number(v)] ?? d.t[n - 1]).replace(` ${d.tz}`, '')), (v) => (pct ? pctSigned(v) : axisNum(v))) }),
       formatter: (ps: { dataIndex: number; seriesIndex: number; value: (number | null)[] }[]) => {
         const p = ps.find((x) => x.seriesIndex === 0 && x.value[1] !== null) ?? ps[0]
         const i = p.dataIndex
@@ -232,7 +232,7 @@ export function IntradayChart({ symbol, range, raw, vs, compact, price, scale = 
       <EChart option={option} className={className} />
       {note && d && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Times in {d.tz}.{d.extended ? ' Dotted background: pre-market, after hours and overnight.' : ''} Dotted line: {range === '1D' ? 'the previous close. Updates every minute.' : 'the close before these 5 days.'}
+          Times in {d.tz}.{d.extended ? ' Dotted background: pre-market, after hours and overnight.' : ''} Dashed lines: {range === '1D' ? 'the previous close and the last price. Updates every minute.' : 'the close before these 5 days and the last price.'}
           {d.session.includes(3) ? ' Yahoo keeps no overnight history, so the overnight line starts when the app first asked for it.' : ''}
         </p>
       )}

@@ -1,5 +1,6 @@
 import { EXT_LABEL, etDay, etTime } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
+import type { ChartColors } from '@/components/chart/EChart'
 
 /** The newest price there is: the pre-market / after-hours / overnight price when there is one (and the setting shows
  *  it), else the live price during the session. The longer price charts end on it and their % badges count to it, so
@@ -32,10 +33,31 @@ export function withLatest(dates: string[], vals: number[], latest: Latest | nul
   return { dates: [...dates, latest.date], vals: [...vals, v], added: true }
 }
 
+/** A price tag on the price axis, like Yahoo: light on a dark screen, dark on a light one. */
+export const axisTag = (c: ChartColors, text: string) => ({
+  show: true, position: 'end', formatter: text, color: c.card, backgroundColor: c.text, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600,
+})
+
+/** A dashed line across the chart with its value in a tag on the price axis: the newest price, the previous close. */
+export const tagLine = (c: ChartColors, value: number, text: string) => ({
+  yAxis: value, lineStyle: { type: 'dashed', color: c.muted, width: 1 }, label: axisTag(c, text),
+})
+
 /** The dashed line at the newest price with its value in a tag on the price axis (the same as on the 1D / 5D charts). */
-export function lastPriceLine(value: number, color: string, text: string) {
+export function lastPriceLine(c: ChartColors, value: number, text: string) {
+  return { symbol: 'none', silent: true, animation: false, data: [tagLine(c, value, text)] }
+}
+
+/** The crosshair under the mouse, like Yahoo: dashed lines, the time in a tag on the time axis and the price in a tag
+ *  on the price axis. */
+export function crosshair(c: ChartColors, xLabel: (v: number | string) => string, yLabel: (v: number) => string) {
   return {
-    symbol: 'none', silent: true, animation: false,
-    data: [{ yAxis: value, lineStyle: { type: 'dashed', color, width: 1, opacity: 0.8 }, label: { show: true, position: 'end', formatter: text, color: '#fff', backgroundColor: color, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600 } }],
+    type: 'cross',
+    lineStyle: { color: c.muted, type: 'dashed', width: 1 },
+    crossStyle: { color: c.muted, type: 'dashed', width: 1 },
+    label: {
+      color: c.card, backgroundColor: c.text, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600,
+      formatter: (p: { axisDimension: string; value: number | string }) => (p.axisDimension === 'x' ? xLabel(p.value) : yLabel(Number(p.value))),
+    },
   }
 }

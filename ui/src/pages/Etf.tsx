@@ -19,7 +19,7 @@ import { TabLinks } from '@/components/ui/tabs'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { big, dateAxis, day, fmt, money, niceName, pctSigned, tone } from '@/lib/format'
-import { lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
+import { crosshair, lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
 import type { Latest } from '@/lib/latest'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
@@ -341,6 +341,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
         ? { ...o.tooltip, formatter: (p: { dataIndex: number }[]) => { const d = view.ohlc![p[0].dataIndex]; return `${view.dates[p[0].dataIndex]}<br>Open <b>$${d[0].toFixed(2)}</b> · Close <b>$${d[1].toFixed(2)}</b><br>Low <b>$${d[2].toFixed(2)}</b> · High <b>$${d[3].toFixed(2)}</b>` } }
         : {
             ...o.tooltip,
+            axisPointer: crosshair(c, (v) => (view.added && v === view.dates[view.dates.length - 1] ? latest!.label.split(',')[0] : day(String(v))), (v) => (total ? `${v > 0 ? '+' : ''}${v.toFixed(2)}%` : v.toFixed(2))),
             formatter: (p: { dataIndex: number; value: number }[]) => {
               const i = p[0].dataIndex
               const x = p[0].value
@@ -351,7 +352,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
         ? { type: 'candlestick', data: view.ohlc, barMaxWidth: 10, itemStyle: { color: c.up, color0: c.down, borderColor: c.up, borderColor0: c.down } }
         : {
             type: 'line', data, showSymbol: false, lineStyle: { width: 1.6, color: col }, itemStyle: { color: col }, areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: col + '33' }, { offset: 1, color: col + '00' }]) },
-            markLine: lastPriceLine(data[data.length - 1], col, total ? pctSigned(data[data.length - 1] / 100) : money(data[data.length - 1])),
+            markLine: lastPriceLine(c, data[data.length - 1], total ? pctSigned(data[data.length - 1] / 100) : data[data.length - 1].toFixed(2)),
           }],
     }
   }, [view, c, total, vs, vsPx.data, t, latest])
