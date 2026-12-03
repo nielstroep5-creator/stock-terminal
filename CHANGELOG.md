@@ -33,6 +33,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   a Copy button copies the table for a spreadsheet.
 - Compare: Enter in the company box adds the ticker you typed even before the search answers; BRK.B finds BRK-B;
   Tab leaves the number search; the year slider works with the arrow, Home and End keys.
+- Compare: with many companies, no two get the same colour (a colour you picked for one is no longer handed out
+  again to another), and Indexed shows whole numbers (734, not 734.13).
 - Compare, Side by side: rows with no data for any of the companies are left out (with a note saying how many).
 - Home, Customize: Esc or Done leaves it; a removed block (or the switch back to the standard layout) can be undone
   from the message at the bottom; "Add" stays open so you can pick several blocks at once; each block's name is shown

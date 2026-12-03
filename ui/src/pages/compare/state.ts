@@ -85,4 +85,22 @@ export function numberColor(colors: string[], palette: string[], ti: number, mi:
 export const csvLine = (cells: unknown[]) => cells.map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(',')
 
 /** Each company's colour in a chart: its own chosen colour (pref state.cmpColors), else by its place in the chart. */
-export const tickerColor = (t: string, all: string[], cmap: Record<string, string>, palette: string[]) => cmap[t] || palette[Math.max(0, all.indexOf(t)) % palette.length]
+export const tickerColor = (t: string, all: string[], cmap: Record<string, string>, palette: string[]) => chartColors(all, cmap, palette)[t] ?? palette[0]
+
+const rgb = (hex: string) => { const h = hex.replace('#', ''); return h.length === 6 ? [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) : null }
+const near = (a: string, b: string) => { const x = rgb(a), y = rgb(b); return !!x && !!y && Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) < 70 }
+
+/** Every company's colour: a colour picked for it, else the palette in order, skipping colours that another
+    company in the chart already has (a picked red for AAPL made the 8th company red too). */
+export function chartColors(all: string[], cmap: Record<string, string>, palette: string[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  const taken = all.map((t) => cmap[t]).filter(Boolean)
+  const free = palette.filter((c) => !taken.some((x) => near(x, c)))
+  let i = 0
+  for (const t of all) {
+    if (cmap[t]) { out[t] = cmap[t]; continue }
+    out[t] = free.length ? free[i % free.length] : palette[all.indexOf(t) % palette.length]
+    i++
+  }
+  return out
+}

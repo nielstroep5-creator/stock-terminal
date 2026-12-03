@@ -21,7 +21,7 @@ import { ABOUT, matchNumbers } from './numbers'
 import type { Exporter } from './FinChart'
 import { PriceChart } from './PriceChart'
 import { SideBySide } from './SideBySide'
-import { EXTRA_COLORS, MAX_NUMBERS, PRICE_RANGES, colorMap, readChart, writeChart } from './state'
+import { EXTRA_COLORS, MAX_NUMBERS, PRICE_RANGES, chartColors, colorMap, readChart, writeChart } from './state'
 import type { Chart, ChartType, Field, FieldGroup, Mode, Period } from './state'
 import { Logo } from '@/components/app/Logo'
 import { useCombo } from '@/lib/combo'
@@ -247,7 +247,8 @@ export function ComparePage() {
 
   const cmap = colorMap(pref<string>('state', 'cmpColors', ''))
   const palette = [...c.series, ...EXTRA_COLORS]
-  const colorOf = (t: string) => cmap[t] || palette[chart.t.indexOf(t) % palette.length]
+  const auto = chartColors(chart.t, cmap, palette)
+  const colorOf = (t: string) => auto[t] ?? palette[0]
   const shownTickers = useMemo(() => chart.t.filter((t) => !chart.h.includes(t)), [chart.t, chart.h])
   const colorKey = shownTickers.map(colorOf).join()
   const shownColors = useMemo(() => colorKey.split(',').filter(Boolean), [colorKey])

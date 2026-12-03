@@ -1,5 +1,5 @@
 // How numbers are written, the same on every page (the same rules as the old screen).
-export type Fmt = 'pct' | 'pct2' | 'x' | 'usdps' | 'usd' | 'shares' | 'num'
+export type Fmt = 'pct' | 'pct2' | 'x' | 'usdps' | 'usd' | 'shares' | 'num' | 'idx'
 export type Unit = 'M' | 'B'
 
 const DASH = '–'
@@ -27,6 +27,9 @@ export function fmt(v: number | null | undefined, f: Fmt | string = 'num', opts:
       // 1,016% rather than 1016.0%: past 1,000% decimals add nothing
       if (a >= 10) return Math.round(v * 100).toLocaleString('en-US') + '%'
       return (v * 100).toFixed(f === 'pct2' ? 2 : 1) + '%'
+    case 'idx':
+      // an index (first year = 100): whole numbers past 100, one decimal below
+      return v.toLocaleString('en-US', { maximumFractionDigits: a >= 100 ? 0 : 1 })
     case 'x':
       return v.toFixed(a >= 100 ? 0 : 1) + (opts.noX ? '' : 'x')
     case 'usdps':

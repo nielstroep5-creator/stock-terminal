@@ -66,7 +66,7 @@ function axisFmt(x: number, unit: string) {
   const a = Math.abs(x)
   const sign = x < 0 ? '−' : ''
   const trim = (v: number, d = 2) => String(+v.toFixed(d))
-  if (unit === 'usd' || unit === 'shares' || unit === 'num') {
+  if (unit === 'usd' || unit === 'shares' || unit === 'num' || unit === 'idx') {
     if (a >= 1e12) return sign + trim(a / 1e12) + 'T'
     if (a >= 1e9) return sign + trim(a / 1e9) + 'B'
     if (a >= 1e6) return sign + trim(a / 1e6) + 'M'
@@ -258,7 +258,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
   const built = useMemo(() => {
     if (!loaded) return null
     const stacked = layout === 'stack' && fields.length > 1
-    const unitOf = (fi: Field) => (mode === 'value' ? fi.fmt : mode === 'growth' ? 'pct' : 'num')
+    const unitOf = (fi: Field) => (mode === 'value' ? fi.fmt : mode === 'growth' ? 'pct' : 'idx')
     const units = [...new Set(fields.map(unitOf))]
     const estBy = Object.fromEntries(tickers.map((t, i) => [t, (estOn && est[i]?.data) || []]))
     const missing: { t: string; label: string }[] = []
