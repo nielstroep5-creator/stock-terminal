@@ -7,9 +7,10 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
 ### Fixed
 - DCF for companies that lend to their customers (MercadoLibre, PayPal): their free cash flow leaves out the money
-  they lend, so the DCF made them look far too cheap. It now takes off the credit losses and charges every
-  projected year for the growth of the loan book (switch "Pay for the loan book", on by default). Refresh the stock
-  once to get the new numbers.
+  they lend and counts customer money coming in, so the DCF made them look far too cheap. They now start from
+  earnings (net income + depreciation - capex; the old starting points are one click away) and every projected
+  year pays for the growth of the loan book (switch "Pay for the loan book", on by default). Refresh the stock once
+  to get the new numbers.
 - A company or ETF without a logo (like SMH) now shows a small tile with its ticker in the logo's place, in every
   list, instead of an empty space.
 - Logos: the app also looks for the icon a company's home page names, and asks once more for every logo it could
