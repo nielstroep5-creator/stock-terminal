@@ -3,7 +3,7 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
-## 1.4.2 (not released yet)
+## 1.5.0 (2026-12-03)
 
 ### Highlights
 - Compare, polished: point at a year and one box lists every company and number for that year, best first, with
