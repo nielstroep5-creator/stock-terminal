@@ -1070,7 +1070,7 @@ def intraday_chart(symbol: str, range: str = "1D", raw: int = 0):
     if not re.fullmatch(r"[\w.\-^=]{1,20}", symbol):
         raise HTTPException(400, "bad symbol")
     sym = symbol.upper() if raw else quote.yahoo_symbol(symbol)
-    out = intraday.chart(sym, range)
+    out = intraday.chart(sym, range, ticker=None if raw else symbol.upper())
     if not out:
         raise HTTPException(404, "no intraday prices (offline, or Yahoo has none for this symbol)")
     return out

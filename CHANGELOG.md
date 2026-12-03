@@ -12,8 +12,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   highlights it with a click; "Add peers" suggests the biggest companies of the same industry; 5Y / 10Y / 20Y / Max
   buttons beside the year slider; and a log scale for companies of very different sizes.
 - 1D and 5D on the price charts (stock page, ETF page, your holdings and the stock / ETF blocks on Home): today in
-  1-minute steps that update every minute, or the past five trading days, live from Yahoo, with pre-market and after
-  hours shaded and a dotted line at the previous close. "vs S&P 500" and "vs Nasdaq" work there too. Home blocks
+  1-minute steps that update every minute, or the past five trading days, live from Yahoo, with pre-market, after
+  hours and overnight each shaded in their own colour (the hover shows the sunrise / sunset / moon icon) and a dotted
+  line at the previous close. Yahoo keeps no overnight history, so the overnight line starts when the app first asks. "vs S&P 500" and "vs Nasdaq" work there too. Home blocks
   now open on 1D (a block where you picked another range keeps it), and 1D / 5D can be the opening range in
   Settings > Price charts.
 

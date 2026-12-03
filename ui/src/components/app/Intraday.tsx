@@ -13,7 +13,9 @@ export type IntradayData = {
   range: IntradayRange
   t: number[] // unix seconds
   close: number[]
-  session: number[] // 0 pre-market, 1 regular session, 2 after hours
+  session: number[] // 0 pre-market, 1 regular session, 2 after hours, 3 overnight
+  day_starts: number[] // where each trading day starts
+  day0: number // midnight that starts the last trading day
   prev_close: number | null
   utc_offset: number // seconds: exchange clock = t + utc_offset
   tz: string
@@ -46,7 +48,21 @@ export function intradayChange(d: IntradayData | null | undefined): number | nul
   return base ? d.close[d.close.length - 1] / base - 1 : null
 }
 
-const SESSION = ['Pre-market', '', 'After hours']
+const SESSION = ['Pre-market', '', 'After hours', 'Overnight']
+// the sunrise / sunset / moon of the price line under the big price (lucide icons, drawn inline for the hover box)
+const ICON_PATHS = [
+  ['M12 2v8', 'm4.93 10.93 1.41 1.41', 'M2 18h2', 'M20 18h2', 'm19.07 10.93-1.41 1.41', 'M22 22H2', 'm8 6 4-4 4 4', 'M16 18a4 4 0 0 0-8 0'],
+  [],
+  ['M12 10V2', 'm4.93 10.93 1.41 1.41', 'M2 18h2', 'M20 18h2', 'm19.07 10.93-1.41 1.41', 'M22 22H2', 'm16 6-4 4-4-4', 'M16 18a4 4 0 0 0-8 0'],
+  ['M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401'],
+]
+// amber, orange and indigo like the price line (lighter on a dark background)
+const TINT = { light: ['#f59e0b', '', '#f97316', '#6366f1'], dark: ['#fbbf24', '', '#fb923c', '#a5b4fc'] }
+const isDark = () => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
+const sessionIcon = (s: number) => {
+  const col = TINT[isDark() ? 'dark' : 'light'][s]
+  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-2px;margin-right:4px">${ICON_PATHS[s].map((d) => `<path d="${d}"/>`).join('')}</svg>`
+}
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 /** The exchange's clock for a moment (read with getUTC*). */
@@ -57,7 +73,6 @@ const hhmm = (dt: Date, short = false) => {
   const h12 = h % 12 || 12
   return short && m === 0 ? `${h12} ${h < 12 ? 'AM' : 'PM'}` : `${h12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
 }
-const dayKey = (ts: number, off: number) => Math.floor((ts + off) / 86400)
 
 type Opts = { vs?: IntradayData | null; me?: string; vsName?: string; compact?: boolean; price?: (x: number) => string }
 
@@ -71,47 +86,53 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
   const vsBase = vs ? vs.prev_close ?? vs.close[0] : 1
   const last = d.close[n - 1]
   const col = pct ? c.primary : last >= base ? c.up : c.down
-  const shade = c.muted + '1c'
+  // shaded per session in the colour of its icon, light enough to read the line through
+  const shade = (s: number) => ({ color: TINT[isDark() ? 'dark' : 'light'][s] + (isDark() ? '1f' : '17') })
   const when = (ts: number) => {
     const dt = clock(ts, off)
     return `${one ? '' : `${WEEKDAYS[dt.getUTCDay()]} `}${MONTHS[dt.getUTCMonth()]} ${dt.getUTCDate()}, ${hhmm(dt)} ${d.tz}`
   }
   // x: 1D = the clock of the whole trading day (4 AM to 8 PM for US listings, so the line fills up as the day goes);
   // 5D = one step per 5 minutes, without the nights and weekends in between
-  const xs: number[] = one ? d.t : d.t.map((_, i) => i)
+  // 1D at night: the overnight prices after 8 PM on the same clock (Sunday night right after Friday's after hours)
+  const day0 = d.day0
+  const night = d.session.includes(3)
+  const nightX = (ts: number) => {
+    const start = Math.floor((ts + off - 20 * 3600) / 86400) * 86400 + 20 * 3600 - off // the 8 PM before it
+    return day0 + 20 * 3600 + (ts - start)
+  }
+  const xs: number[] = one ? d.t.map((ts, i) => (d.session[i] === 3 ? nightX(ts) : ts)) : d.t.map((_, i) => i)
+  const realT = new Map(xs.map((x, i) => [x, d.t[i]]))
   const mine = d.close.map((v, i) => [xs[i], pct ? v / base - 1 : v])
   let theirs: (number | null)[][] = []
   if (vs?.close.length) {
-    if (one) theirs = vs.t.map((ts, i) => [ts, vs.close[i] / vsBase - 1])
+    if (one) theirs = vs.t.map((ts, i) => [vs.session[i] === 3 ? nightX(ts) : ts, vs.close[i] / vsBase - 1])
     else {
       const at = new Map(vs.t.map((ts, i) => [ts, vs.close[i]]))
       theirs = d.t.map((ts, i) => [i, at.has(ts) ? (at.get(ts) as number) / vsBase - 1 : null])
     }
   }
-  // shaded: pre-market and after hours
+  // shaded: overnight, pre-market and after hours, each in its own tint
   const areas: object[] = []
-  const day0 = Math.floor((d.t[0] + off) / 86400) * 86400 - off
   if (d.extended && one && d.open_min !== null && d.close_min !== null) {
-    areas.push([{ xAxis: day0 + 4 * 3600 }, { xAxis: day0 + d.open_min * 60 }], [{ xAxis: day0 + d.close_min * 60 }, { xAxis: day0 + 20 * 3600 }])
+    if (night) areas.push([{ xAxis: day0 + 20 * 3600, itemStyle: shade(3) }, { xAxis: day0 + 28 * 3600 }])
+    areas.push([{ xAxis: day0 + 4 * 3600, itemStyle: shade(0) }, { xAxis: day0 + d.open_min * 60 }], [{ xAxis: day0 + d.close_min * 60, itemStyle: shade(2) }, { xAxis: day0 + 20 * 3600 }])
   } else if (d.extended) {
-    let s = -1
-    for (let i = 0; i <= n; i++) {
-      const out = i < n && d.session[i] !== 1
-      if (out && s < 0) s = i
-      if (!out && s >= 0) {
-        areas.push([{ xAxis: s }, { xAxis: Math.min(i, n - 1) }])
-        s = -1
-      }
+    let s = 0
+    for (let i = 1; i <= n; i++) {
+      if (i < n && d.session[i] === d.session[s]) continue
+      if (d.session[s] !== 1) areas.push([{ xAxis: s, itemStyle: shade(d.session[s]) }, { xAxis: Math.min(i, n - 1) }])
+      s = i
     }
   }
   // 5D: a label and a thin line where each day starts
-  const starts = new Set<number>()
-  if (!one) d.t.forEach((ts, i) => (i === 0 || dayKey(ts, off) !== dayKey(d.t[i - 1], off)) && starts.add(i))
+  const starts = new Set<number>(d.day_starts ?? [0])
   const xAxis = one
     ? {
         ...o.xAxis, type: 'value', show: !compact,
+        // 4 AM to 8 PM, on to 4 AM when there are overnight prices
         min: d.extended ? day0 + 4 * 3600 : Math.floor(d.t[0] / 3600) * 3600,
-        max: d.extended ? day0 + 20 * 3600 : Math.max(d.t[n - 1], Math.floor(d.t[0] / 3600) * 3600 + 3600),
+        max: d.extended ? day0 + (night ? 28 : 20) * 3600 : Math.max(d.t[n - 1], Math.floor(d.t[0] / 3600) * 3600 + 3600),
         interval: 2 * 3600,
         axisLabel: { ...o.xAxis.axisLabel, formatter: (v: number) => hhmm(clock(v, off), true), hideOverlap: true },
       }
@@ -128,7 +149,7 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
     ...(pct && !compact ? { endLabel: { show: true, formatter: () => `${name} ${pctSigned((data.filter((x) => x[1] !== null).pop()?.[1] as number) ?? 0)}`, color: '#fff', backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 } } : {}),
     ...(main
       ? {
-          markArea: areas.length ? { silent: true, itemStyle: { color: shade }, data: areas } : undefined,
+          markArea: areas.length ? { silent: true, data: areas } : undefined,
           markLine: d.prev_close !== null || pct
             ? { symbol: 'none', silent: true, animation: false, lineStyle: { type: 'dotted', color: c.muted, width: 1 }, label: { show: !compact && !pct && one, position: 'insideStartTop', color: c.muted, fontSize: 11, formatter: `Previous close ${price(base)}` }, data: [{ yAxis: ref }] }
             : undefined,
@@ -152,9 +173,9 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
       formatter: (ps: { dataIndex: number; seriesIndex: number; value: (number | null)[] }[]) => {
         const p = ps.find((x) => x.seriesIndex === 0) ?? ps[0]
         const i = p.dataIndex
-        const ts = one ? (p.value[0] as number) : d.t[i]
-        const ses = SESSION[d.session[p.seriesIndex === 0 ? i : 0]] ?? ''
-        const head = `${when(ts)}${ses && p.seriesIndex === 0 ? ` · ${ses}` : ''}`
+        const ts = one ? realT.get(p.value[0] as number) ?? (p.value[0] as number) : d.t[i]
+        const s = p.seriesIndex === 0 ? d.session[i] : 1
+        const head = `${when(ts)}${s !== 1 && SESSION[s] ? `<br>${sessionIcon(s)}${SESSION[s]}` : ''}`
         if (pct) return head + ps.filter((x) => x.value[1] !== null).map((x) => `<br>${x.seriesIndex === 0 ? me : vsName} <b>${pctSigned(x.value[1] as number)}</b>`).join('')
         const v = d.close[i]
         return `${head}<br><b>${price(v)}</b>${base ? ` <span style="color:${v >= base ? c.up : c.down}">${pctSigned(v / base - 1)}</span>` : ''}`
@@ -184,7 +205,8 @@ export function IntradayChart({ symbol, range, raw, vs, compact, price, scale = 
       <EChart option={option} className={className} />
       {note && d && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Times in {d.tz}.{d.extended ? ' Shaded: pre-market and after hours.' : ''} Dotted line: {range === '1D' ? 'the previous close. Updates every minute.' : 'the close before these 5 days.'}
+          Times in {d.tz}.{d.extended ? ' Shaded: overnight, pre-market and after hours.' : ''} Dotted line: {range === '1D' ? 'the previous close. Updates every minute.' : 'the close before these 5 days.'}
+          {d.session.includes(3) ? ' Yahoo keeps no overnight history, so the overnight line starts when the app first asked for it.' : ''}
         </p>
       )}
     </>
