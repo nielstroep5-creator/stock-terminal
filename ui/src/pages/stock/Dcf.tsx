@@ -321,9 +321,13 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         <Card className="flex flex-col gap-3 p-4">
           <H2 className="mb-0">Your assumptions</H2>
           <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
             <Hint label={`The free cash flow year 1 grows from. Last 12 months, the average of the last 3 fiscal years (smooths out a lumpy year), or your own number.${canEarn ? ` Earnings (for a lender like ${t}): net income + depreciation − capex. Its cash flow also holds the customer money and loans flowing in and out, which grow with the business and are not profit.` : ''}`}>
               <span tabIndex={0} className="w-fit cursor-help text-[13px] text-muted-foreground underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Starting free cash flow</span>
             </Hint>
+            <div className="grow" />
+            {start === 'own' ? <MoneyField value={saved.own ?? ttmFcf ?? 0} unit={unit} onChange={(v) => save({ own: v })} /> : <span className="num text-[13px] font-semibold">{usd(startFcf)}</span>}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <Segmented
                 label="Starting free cash flow"
@@ -336,8 +340,6 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
                   { value: 'own', label: 'Own' },
                 ]}
               />
-              <div className="grow" />
-              {start === 'own' ? <MoneyField value={saved.own ?? ttmFcf ?? 0} unit={unit} onChange={(v) => save({ own: v })} /> : <span className="num text-[13px] font-semibold">{usd(startFcf)}</span>}
             </div>
             {start !== 'own' && start !== 'earn' && (
               <label className="flex items-center gap-2 text-[13px]">
@@ -360,18 +362,20 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
                   {lender && lossAmt ? <span className="num text-xs text-muted-foreground">−{usd(lossAmt)}</span> : null}
                 </label>
                 {lender && ld.debt_share ? (
-                  <label className="flex items-center gap-2 pl-[42px] text-[13px]">
+                  <label className="flex items-center gap-2 text-[13px]">
                     <Switch checked={lenderDebt} onCheckedChange={(v) => save({ lenderDebt: v })} aria-label="Part of new loans paid with loan-backed debt" />
                     <Hint label={`Lenders borrow against their loans (securitizations, warehouse lines). On: the part of the loan book's growth that such debt pays for today (${fmt(ld.debt_share, 'pct')} for ${t}) is not counted as a cost to the shareholders.`}>
-                      <span tabIndex={0} className="cursor-help underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Part funded with loan-backed debt</span>
+                      <span tabIndex={0} className="cursor-help underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Part paid with loan-backed debt</span>
                     </Hint>
+                    <div className="grow" />
+                    <span className="num text-xs text-muted-foreground">{fmt(ld.debt_share, 'pct')}</span>
                   </label>
                 ) : null}
                 {lender && (
                   <p className="text-xs text-muted-foreground">
-                    {start === 'earn' && <>Net income + depreciation − capex = {usd(base)} (credit losses and stock pay are already costs in net income). </>}
+                    {start === 'earn' && <>Net income + depreciation − capex = {usd(base)}. </>}
                     {start !== 'own' && start !== 'earn' && <>Free cash flow {usd(startFcf)} − credit losses {usd(lossAmt)}{sbc && sbcAmt ? <> − stock pay {usd(sbcAmt)}</> : null} = {usd(base)}. </>}
-                    Each year also pays for the growth of the {usd(ld.loans)} loan book{lenderDebt ? `, ${fmt(1 - (ld.debt_share ?? 0), 'pct')} of it` : ''}.
+                    Each year also pays for {lenderDebt ? `${fmt(1 - (ld.debt_share ?? 0), 'pct')} of ` : ''}the growth of the {usd(ld.loans)} loan book.
                   </p>
                 )}
               </>
