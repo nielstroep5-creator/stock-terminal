@@ -9,6 +9,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - 1D and 5D price charts look like Yahoo's: pre-market, after hours and overnight on a dotted background instead of
   coloured bands, the line and fill green above the previous close and red below it, and the last price as a dashed
   line with a tag on the price axis.
+- Every price range now counts to the same newest price: after hours, pre-market or overnight (when Settings shows
+  those prices), the 1M, YTD, 1Y and longer charts end on that price and their % badge uses it, like the 1D and 5D
+  charts and like Yahoo. So 5D and 1M no longer disagree on a day a stock moves big after its earnings.
 
 ## 1.5.0 (2026-12-03)
 

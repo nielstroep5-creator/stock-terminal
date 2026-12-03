@@ -19,6 +19,8 @@ import { TabLinks } from '@/components/ui/tabs'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { big, dateAxis, day, fmt, money, niceName, pctSigned, tone } from '@/lib/format'
+import { lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
+import type { Latest } from '@/lib/latest'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
@@ -259,7 +261,7 @@ export function EtfPage() {
   )
 }
 
-function PriceCard({ t }: { t: string }) {
+function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const c = useChartColors()
   const { settings, pref, setPref } = useSettings()
   const range = pref('ui2', 'price_range', settings.price_range) as Range
@@ -283,8 +285,12 @@ function PriceCard({ t }: { t: string }) {
     while (i0 + 1 < d.dates.length && d.dates[i0 + 1] <= s) i0++
     if (range === 'Max') i0 = 0
     const src = total ? d.adj.map((v, i) => v ?? d.close[i]) : d.close
-    const dates = d.dates.slice(i0)
-    const vals = src.slice(i0)
+    // the line ends on the newest price (after hours, pre-market or live); a total-return line scaled like its last day
+    const n = d.dates.length
+    const scale = total && d.close[n - 1] ? (src[n - 1] ?? d.close[n - 1]) / d.close[n - 1] : 1
+    const end = vs === 'none' && !candles ? withLatest(d.dates.slice(i0), src.slice(i0), latest, scale) : { dates: d.dates.slice(i0), vals: src.slice(i0), added: false }
+    const dates = end.dates
+    const vals = end.vals
     const ohlc = candles && d.open && d.high && d.low
       ? vals.map((cl, k) => {
           const j = i0 + k
@@ -292,8 +298,9 @@ function PriceCard({ t }: { t: string }) {
           return [op, cl, d.low![j] ?? Math.min(op, cl), d.high![j] ?? Math.max(op, cl)]
         })
       : null
-    return { dates, vals, ohlc, change: vals[vals.length - 1] / vals[0] - 1 }
-  }, [px.data, range, total, candles])
+    const lastVal = candles && latest ? latest.price * scale : vals[vals.length - 1]
+    return { dates, vals, ohlc, change: lastVal / vals[0] - 1, added: end.added }
+  }, [px.data, range, total, candles, latest, vs])
   const option = useMemo(() => {
     if (!view) return null
     const o = baseOption(c)
@@ -327,17 +334,27 @@ function PriceCard({ t }: { t: string }) {
     const data = total ? view.vals.map((v) => (v / view.vals[0] - 1) * 100) : view.vals
     return {
       ...o,
-      grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
+      grid: { left: 8, right: view.ohlc ? 8 : 36, top: 12, bottom: 4, containLabel: true },
       xAxis: { ...o.xAxis, type: 'category', data: view.dates, boundaryGap: !!view.ohlc, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(view.dates) } },
       yAxis: { ...o.yAxis, position: 'right', scale: true, axisLabel: { ...o.yAxis.axisLabel, formatter: total ? (v: number) => `${v}%` : undefined } },
       tooltip: view.ohlc
         ? { ...o.tooltip, formatter: (p: { dataIndex: number }[]) => { const d = view.ohlc![p[0].dataIndex]; return `${view.dates[p[0].dataIndex]}<br>Open <b>$${d[0].toFixed(2)}</b> · Close <b>$${d[1].toFixed(2)}</b><br>Low <b>$${d[2].toFixed(2)}</b> · High <b>$${d[3].toFixed(2)}</b>` } }
-        : { ...o.tooltip, valueFormatter: (x: number) => (total ? `${x > 0 ? '+' : ''}${x.toFixed(2)}%` : `$${x.toFixed(2)}`) },
+        : {
+            ...o.tooltip,
+            formatter: (p: { dataIndex: number; value: number }[]) => {
+              const i = p[0].dataIndex
+              const x = p[0].value
+              return `${view.added && i === view.dates.length - 1 ? latest!.label : day(view.dates[i])}<br><b>${total ? `${x > 0 ? '+' : ''}${x.toFixed(2)}%` : `$${x.toFixed(2)}`}</b>`
+            },
+          },
       series: [view.ohlc
         ? { type: 'candlestick', data: view.ohlc, barMaxWidth: 10, itemStyle: { color: c.up, color0: c.down, borderColor: c.up, borderColor0: c.down } }
-        : { type: 'line', data, showSymbol: false, lineStyle: { width: 1.6, color: col }, itemStyle: { color: col }, areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: col + '33' }, { offset: 1, color: col + '00' }]) } }],
+        : {
+            type: 'line', data, showSymbol: false, lineStyle: { width: 1.6, color: col }, itemStyle: { color: col }, areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: col + '33' }, { offset: 1, color: col + '00' }]) },
+            markLine: lastPriceLine(data[data.length - 1], col, total ? pctSigned(data[data.length - 1] / 100) : money(data[data.length - 1])),
+          }],
     }
-  }, [view, c, total, vs, vsPx.data, t])
+  }, [view, c, total, vs, vsPx.data, t, latest])
   return (
     <Card className="flex min-w-0 flex-col p-4">
       <div className="mb-2 flex flex-wrap items-center gap-2" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
@@ -417,6 +434,9 @@ function DivChart({ info }: { info: EtfInfo }) {
 function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
   const c = useChartColors()
   const nav = useNavigate()
+  const { settings } = useSettings()
+  const ext = settings.show_extended ? info.quote?.extended : null
+  const latest = useMemo(() => latestPrice(info.price, info.price_live, ext), [info.price, info.price_live, ext])
   const p = info.profile
   const d = info.dividends
   const k = info.risk
@@ -430,7 +450,7 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
     <div className="flex flex-col gap-5">
       {!p && <Card className="p-3 text-[13px] text-muted-foreground">No fund details from Yahoo for {t}: only prices are shown.</Card>}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <PriceCard t={t} />
+        <PriceCard t={t} latest={latest} />
         <Card className="p-4">
           <H2>Key facts</H2>
           <Kv label="Expense ratio" tip="Yearly cost of the fund, taken from its assets. 0.10% = $1 per $1,000 invested.">{fmt(p?.expense_ratio, 'pct2')}</Kv>

@@ -21,6 +21,8 @@ import { Logo } from '@/components/app/Logo'
 import { NewsCard } from '@/components/app/News'
 import { IndustryRankCard, sectorPath } from '@/components/app/IndustryRank'
 import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
+import { lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
+import type { Latest } from '@/lib/latest'
 
 type Range = Settings['price_range']
 const RANGES: [Range, number, string][] = [
@@ -44,7 +46,7 @@ function sinceDate(range: Range, lastDate: string) {
   return new Date(last.getTime() - days * 864e5).toISOString().slice(0, 10)
 }
 
-/** Change over a range: the latest price (the live one when there is one, like the header and the Screener) against
+/** Change over a range: the latest price (after hours / pre-market when there is one, else the live one) against
     the last close on or before the start of the range, counted back from the last close. */
 function rangeChange(px: Prices, range: Range, live?: number | null): number | null {
   const n = px.close.length
@@ -61,7 +63,7 @@ function H2({ children }: { children: ReactNode }) {
 }
 
 /* ------------------------------------------------------------------ price chart */
-function PriceCard({ t, live }: { t: string; live?: number | null }) {
+function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const { settings, pref, setPref } = useSettings()
   const c = useChartColors()
   const candles = settings.chart_style === 'candles'
@@ -77,7 +79,7 @@ function PriceCard({ t, live }: { t: string; live?: number | null }) {
   // 1D / 5D: minute prices live from Yahoo (the same request as the chart, so asked once)
   const intra = isIntraday(range)
   const iq = useIntraday(t, range)
-  const change = intra ? intradayChange(iq.data) : px.data ? rangeChange(px.data, range, live) : null
+  const change = intra ? intradayChange(iq.data) : px.data ? rangeChange(px.data, range, latest?.price) : null
   const hasEvents = !!ev.data && (ev.data.earnings.length > 0 || ev.data.dividends.length > 0)
 
   const option = useMemo(() => {
@@ -85,11 +87,13 @@ function PriceCard({ t, live }: { t: string; live?: number | null }) {
     const all = px.data
     const since = sinceDate(range, all.dates[all.dates.length - 1])
     const i0 = Math.max(0, all.dates.findIndex((d) => d >= since))
-    const dates = all.dates.slice(i0)
-    const close = all.close.slice(i0)
+    const other = vs !== 'none' && vs !== t ? vsPx.data : undefined
+    // the line ends on the newest price (after hours, pre-market or live), not on the last stored close
+    const end = !candles && !other?.dates.length ? withLatest(all.dates.slice(i0), all.close.slice(i0), latest) : { dates: all.dates.slice(i0), vals: all.close.slice(i0), added: false }
+    const dates = end.dates
+    const close = end.vals
     const col = close[close.length - 1] >= close[0] ? c.up : c.down
     const o = baseOption(c)
-    const other = vs !== 'none' && vs !== t ? vsPx.data : undefined
     if (other?.dates.length) {
       // both lines from 0% on the first day of the range, so you see which did better
       const at = new Map(other.dates.map((d, i) => [d, other.close[i]]))
@@ -157,12 +161,18 @@ function PriceCard({ t, live }: { t: string; live?: number | null }) {
       : null
     return {
       ...o,
-      grid: { left: 4, right: 4, top: 14, bottom: 0, containLabel: true },
+      grid: { left: 4, right: candleData ? 4 : 36, top: 14, bottom: 0, containLabel: true },
       xAxis: { ...o.xAxis, type: 'category', data: dates, boundaryGap: !!candleData, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(dates) } },
       yAxis: { ...o.yAxis, position: 'right', scale: true },
       tooltip: candleData
         ? { ...o.tooltip, formatter: (p: { dataIndex: number }[]) => { const d = candleData[p[0].dataIndex]; return `${day(dates[p[0].dataIndex])}<br>Open <b>${money(d[0])}</b> · Close <b>${money(d[1])}</b><br>Low <b>${money(d[2])}</b> · High <b>${money(d[3])}</b>` } }
-        : { ...o.tooltip, valueFormatter: (x: number) => money(x) },
+        : {
+            ...o.tooltip,
+            formatter: (p: { dataIndex: number; value: number }[]) => {
+              const i = p[0].dataIndex
+              return `${end.added && i === dates.length - 1 ? latest!.label : day(dates[i])}<br><b>${money(p[0].value)}</b>`
+            },
+          },
       series: [
         candleData ? {
           type: 'candlestick', data: candleData, barMaxWidth: 10,
@@ -175,6 +185,7 @@ function PriceCard({ t, live }: { t: string; live?: number | null }) {
         } : {
           type: 'line', data: close, showSymbol: false, lineStyle: { width: 1.7, color: col }, itemStyle: { color: col },
           areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: col + '30' }, { offset: 1, color: col + '00' }]) },
+          markLine: lastPriceLine(close[close.length - 1], col, money(close[close.length - 1])),
           markPoint: {
             data: marks, animation: false,
             label: { show: true, fontSize: 9, fontWeight: 600, color: '#fff', formatter: (p: { data: { letter: string } }) => p.data.letter },
@@ -183,7 +194,7 @@ function PriceCard({ t, live }: { t: string; live?: number | null }) {
         },
       ],
     }
-  }, [px.data, ev.data, range, showEv, c, vs, vsPx.data, t, candles])
+  }, [px.data, ev.data, range, showEv, c, vs, vsPx.data, t, candles, latest])
 
   return (
     <Card className="flex min-w-0 flex-col gap-3 p-4" >
@@ -744,10 +755,13 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
     queryFn: () => api.get<Statements>(`/api/statements/${t}?period=FY`),
     enabled: info.has_financials,
   })
+  const { settings } = useSettings()
+  const ext = settings.show_extended ? info.quote?.extended : null
+  const latest = useMemo(() => latestPrice(info.price, info.price_live, ext), [info.price, info.price_live, ext])
   return (
     <>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {info.has_prices ? <PriceCard t={t} live={info.price_live ? info.price : null} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
+        {info.has_prices ? <PriceCard t={t} latest={latest} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
         <KeyNumbers info={info} />
       </div>
       {st.data && <Tiles st={st.data} />}
