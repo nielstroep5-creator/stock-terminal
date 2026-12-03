@@ -565,11 +565,28 @@ def update_one(ticker: str, force: int = 0):
         if sec_due and _jobs.get(t, {}).get("state") != "running":
             _jobs[t] = dict(ticker=t, state="running", lines=[], started=time.time(), kind="sec")
             threading.Thread(target=_run_job, args=(t, "stockterminal.update"), daemon=True).start()
+        elif force and _jobs.get(t, {}).get("state") != "running" and _rules_outdated(t):
+            # statements made with older data rules (new lines since): recalculate them in the background,
+            # the page reloads when it is done, as after a new filing
+            _jobs[t] = dict(ticker=t, state="running", lines=[], started=time.time(), kind="sec")
+            threading.Thread(target=_run_job, args=(t, "stockterminal.standardize"), daemon=True).start()
         _last_update[t] = dict(ticker=t, steps=steps, seconds=round(time.time() - t0, 2))
         return dict(ticker=t, steps=steps, seconds=round(time.time() - t0, 2),
                     sec=dict(due=sec_due, reason=sec_reason, **_sec_state(t)))
     finally:
         lock.release()
+
+
+def _rules_outdated(t):
+    c = company(t)
+    if not c or not c.get("cik") or not c.get("has_financials", True):
+        return False
+    from .. import standardize
+    conn = db.connect()
+    try:
+        return standardize.rules_outdated(conn, c["cik"])
+    finally:
+        conn.close()
 
 
 def _sec_state(t):

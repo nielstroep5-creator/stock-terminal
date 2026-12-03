@@ -1876,6 +1876,26 @@ def save_catalog(conn):
     conn.commit()
 
 
+def _rules_table(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS rules_version (cik INTEGER PRIMARY KEY, version INTEGER NOT NULL)")
+
+
+def set_rules_version(conn, cik):
+    """This company's statements now follow the current data rules (mapping.RULES_VERSION)."""
+    from .mapping import RULES_VERSION
+    _rules_table(conn)
+    conn.execute("INSERT OR REPLACE INTO rules_version VALUES (?,?)", (cik, RULES_VERSION))
+    conn.commit()
+
+
+def rules_outdated(conn, cik):
+    """True when this company was calculated with older data rules (or before they were tracked)."""
+    from .mapping import RULES_VERSION
+    _rules_table(conn)
+    row = conn.execute("SELECT version FROM rules_version WHERE cik=?", (cik,)).fetchone()
+    return (row[0] if row else 1) < RULES_VERSION
+
+
 def run(conn, tickers, fetch_raw=True):
     """fetch_raw=False (recalculating everything): a company from a starter pack is not downloaded again
     (that would take hours for the whole pack); only its ratios and valuation are recalculated."""
@@ -1919,6 +1939,7 @@ def run(conn, tickers, fetch_raw=True):
             if qr:
                 print(f"{t}: data quality {qr[0]}% ({qr[1] - qr[2]} of {qr[1]} checks passed)")
             db.log(conn, t, "standardize", "ok", n)
+            set_rules_version(conn, cik)
         except Exception as e:  # noqa: BLE001
             print(f"{t}: standardize failed: {e}")
             db.log(conn, t, "standardize", "error", None, str(e)[:500])

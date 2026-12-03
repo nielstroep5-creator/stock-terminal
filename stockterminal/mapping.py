@@ -29,6 +29,12 @@ Each item:
   nonbank    (optional) True = dropped for banks (they have their own line for it).
 """
 
+# Version of the data rules in this file. Raise it when a change here gives existing companies new or different
+# lines (a new item, a new tag). A company calculated with older rules is recalculated when its refresh button is
+# pressed (server.update_one), so nobody has to run a recalculation by hand.
+#   2 (2026-12-03): loans_receivable, loan_funding_debt, credit_loss_provision (DCF for lenders)
+RULES_VERSION = 2
+
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
 # Insurers and REITs are recognised by their SEC industry code (SIC): 63xx = insurance carriers,
