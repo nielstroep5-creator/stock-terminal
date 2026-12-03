@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowRight, ArrowUp, Bell, CalendarDays, ChartLine, Check, Download, GripVertical, LayoutDashboard, Layers, Plus, RotateCcw, SlidersHorizontal, Star, Wallet, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertRow } from '@/components/app/AlertMenu'
@@ -14,17 +14,19 @@ import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { useSettings } from '@/lib/settings'
 import { useRecent } from '@/lib/recent'
-import { cn } from '@/lib/utils'
+import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import type { CompanyRow } from '@/lib/api'
 import { Logo } from '@/components/app/Logo'
 import { DataSetupBody, useDataSetup } from '@/components/app/DataSetup'
 import { EXT_ICON, EXT_LABEL, EXT_TINT, ExtendedPrice } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
 import { Segmented } from '@/components/ui/segmented'
+import { Switch } from '@/components/ui/switch'
 import { Hint } from '@/components/ui/tooltip'
 import { useToast } from '@/lib/toast'
 import { AddBlock } from './dashboard/AddBlock'
-import { ChartBlock, GoneBlock, MoreLink, Section, TickerBlock } from './dashboard/blocks'
+import { ChartBlock, EditHint, GoneBlock, HomeEditing, HomeQuotes, MoreLink, Section, TickerBlock } from './dashboard/blocks'
+import type { Quote } from './dashboard/blocks'
 import { SIZES, SIZE_CLS, TITLE, useHomeLayout } from './dashboard/layout'
 import type { Block } from './dashboard/layout'
 
@@ -229,7 +231,7 @@ function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
   const markRead = useMarkRead()
   const q = useLatestAlerts(5)
   const d = q.data
-  if (!d || !d.items.length) return null
+  if (!d || !d.items.length) return inWeek ? null : <Section title="Alerts"><EditHint>Your latest alerts show here as soon as there is one. Set them up on the Alerts page or with the bell on a stock.</EditHint></Section>
   const card = (
     <Card className={cn('min-w-0', inWeek ? 'py-1' : 'py-2')}>
       {inWeek && (
@@ -256,7 +258,8 @@ function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
 function PortfolioBriefCard({ inWeek = false }: { inWeek?: boolean }) {
   const q = useQuery({ queryKey: ['portfolio', 'brief'], queryFn: () => api.get<PortfolioBrief>('/api/portfolio'), retry: false })
   const p = q.data
-  if (!(p?.connected || p?.source === 'own') || !p.totals) return null
+  if (!(p?.connected || p?.source === 'own') || !p.totals)
+    return inWeek ? null : <Section title="Portfolio"><EditHint>Your portfolio's value shows here once you connect Trading 212 or add your own trades on the Portfolio page.</EditHint></Section>
   const t = p.totals
   const cur = p.account_currency === 'USD' ? '$' : p.account_currency === 'EUR' ? '€' : p.account_currency === 'GBP' ? '£' : ''
   const card = (
@@ -308,7 +311,7 @@ function RecentRow({ changes }: { changes?: CompanyRow[] }) {
     retry: false,
   })
   for (const t of rest) ch.set(t, quotes.data?.[t]?.regular?.change_pct ?? null)
-  if (recent.length < 2) return null
+  if (recent.length < 2) return <EditHint>The stocks and ETFs you open last show here, once you have opened two.</EditHint>
   return (
     <nav aria-label="Recently viewed" className="flex flex-wrap items-center gap-2">
       <span className="mr-1 text-[13px] text-muted-foreground">Recently viewed</span>
@@ -363,9 +366,9 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
               <th className="@max-2xl:hidden">Next earnings</th>
             </tr>
           </thead>
-          <tbody>
-            {[...wl.data.rows].sort((a, b) => a.position - b.position).slice(0, 8).map((r) => (
-              <tr key={r.ticker} className="cursor-pointer" onClick={() => nav(r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`)}>
+          <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e)}>
+            {[...wl.data.rows].sort((a, b) => a.position - b.position).slice(0, 8).map((r, i) => (
+              <tr key={r.ticker} tabIndex={i === 0 ? 0 : -1} aria-label={`${r.ticker}, open`} className="cursor-pointer" onClick={() => nav(r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`)}>
                 <td>
                   <div className="flex max-w-[300px] items-center gap-2">
                     <Logo t={r.ticker} size={18} keep />
@@ -389,7 +392,7 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
 }
 
 /** The frame around a block while you customize Home: drag handle, size, move, remove. */
-function EditFrame({ b, i, n, layout, children, drag }: { b: Block; i: number; n: number; layout: ReturnType<typeof useHomeLayout>; children: ReactNode; drag: { from: number | null; over: number | null; start: (i: number) => void; enter: (i: number) => void; drop: (i: number) => void; end: () => void } }) {
+function EditFrame({ b, i, n, layout, children, drag, onMove, onRemove }: { b: Block; i: number; n: number; layout: ReturnType<typeof useHomeLayout>; children: ReactNode; drag: { from: number | null; over: number | null; start: (i: number) => void; enter: (i: number) => void; drop: (i: number) => void; end: () => void }; onMove: (from: number, to: number, what: string) => void; onRemove: (b: Block, what: string) => void }) {
   const { data: lists } = useWatchlists()
   const what = b.kind === 'ticker' ? b.t : b.kind === 'chart' ? b.name : b.kind === 'watchlist' ? (b.list !== undefined ? (lists?.find((l) => l.id === b.list)?.name ?? 'Watchlist') : 'Watchlist (the one open last)') : TITLE[b.kind]
   const btn = 'rounded p-1 text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 disabled:pointer-events-none'
@@ -400,12 +403,28 @@ function EditFrame({ b, i, n, layout, children, drag }: { b: Block; i: number; n
       onDrop={(e) => { e.preventDefault(); drag.drop(i) }}
     >
       <div draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.id); drag.start(i) }} onDragEnd={drag.end} className="flex cursor-grab items-center gap-1.5 rounded-lg border bg-card px-2 py-1 shadow-xs active:cursor-grabbing">
-        <GripVertical aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{what}</span>
-        <Segmented label={`Size of ${what}`} className="scale-90" value={b.size} onChange={(v) => layout.patch(b.id, { size: v })} options={SIZES} />
-        <Hint label="Move earlier"><button type="button" aria-label={`Move ${what} earlier`} className={btn} disabled={i === 0} onClick={() => layout.move(i, i - 1)}><ArrowUp className="size-4" /></button></Hint>
-        <Hint label="Move later"><button type="button" aria-label={`Move ${what} later`} className={btn} disabled={i === n - 1} onClick={() => layout.move(i, i + 1)}><ArrowDown className="size-4" /></button></Hint>
-        <Hint label="Remove from Home"><button type="button" aria-label={`Remove ${what} from Home`} className={cn(btn, 'hover:text-down')} onClick={() => layout.remove(b.id)}><X className="size-4" /></button></Hint>
+        {/* the handle also moves the block with the keyboard: arrow up / down (or Alt+arrow), like a watchlist row */}
+        <Hint label="Drag, or focus and use the arrow keys, to move">
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label={`Move ${what}: block ${i + 1} of ${n}. Arrow up or down to move it.`}
+            className="rounded p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+              e.preventDefault()
+              const to = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : i + 1
+              if (to >= 0 && to < n) onMove(i, to, what)
+            }}
+          >
+            <GripVertical aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          </span>
+        </Hint>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={what}>{what}</span>
+        <Segmented label={`Size of ${what} (on a wide window)`} className="scale-90 max-lg:hidden" value={b.size} onChange={(v) => layout.patch(b.id, { size: v })} options={SIZES} />
+        <Hint label="Move earlier"><button type="button" aria-label={`Move ${what} earlier`} className={btn} disabled={i === 0} onClick={() => onMove(i, i - 1, what)}><ArrowUp className="size-4" /></button></Hint>
+        <Hint label="Move later"><button type="button" aria-label={`Move ${what} later`} className={btn} disabled={i === n - 1} onClick={() => onMove(i, i + 1, what)}><ArrowDown className="size-4" /></button></Hint>
+        <Hint label="Remove from Home"><button type="button" aria-label={`Remove ${what} from Home`} className={cn(btn, 'hover:text-down')} onClick={() => onRemove(b, what)}><X className="size-4" /></button></Hint>
       </div>
       <div className="min-h-10">{children}</div>
     </div>
@@ -413,13 +432,41 @@ function EditFrame({ b, i, n, layout, children, drag }: { b: Block; i: number; n
 }
 
 export function HomePage() {
-  const { settings } = useSettings()
+  const { settings, pref, setPref } = useSettings()
+  // a small block moves up into a gap the row above left (a half-width block next to a full-width one)
+  const dense = pref('ui2', 'home_dense', true)
   const layout = useHomeLayout()
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
   const [from, setFrom] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
   const drag = { from, over, start: (i: number) => setFrom(i), enter: (i: number) => setOver(i), drop: (i: number) => { if (from !== null) layout.move(from, i); setFrom(null); setOver(null) }, end: () => { setFrom(null); setOver(null) } }
+  // what a screen reader hears after a block moved or went (the arrows and the keyboard handle)
+  const [said, setSaid] = useState('')
+  const undo = useRef<Block[] | null>(null)
+  const onMove = (a: number, b: number, what: string) => {
+    layout.move(a, b)
+    setSaid(`${what} moved to place ${b + 1} of ${layout.blocks.length}`)
+    // keep the keyboard on the moved block's handle (React keeps the element, the page may scroll)
+    window.setTimeout(() => document.querySelector<HTMLElement>(`[data-block="${layout.blocks[a].id}"] [role="button"][tabindex="0"]`)?.focus(), 0)
+  }
+  const onRemove = (b: Block, what: string) => {
+    undo.current = layout.blocks
+    layout.remove(b.id)
+    setSaid(`${what} removed from Home`)
+    toast(<span className="inline-flex items-center gap-3">{what} removed <button type="button" className="font-semibold underline" onClick={() => { if (undo.current) layout.save(undo.current); undo.current = null }}>Undo</button></span>)
+  }
+  // Esc leaves Customize (when no pop-up is open: there Esc closes the pop-up)
+  useEffect(() => {
+    if (!editing) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !adding && !document.querySelector('[role="dialog"]')) setEditing(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editing, adding])
+  // one live-quote request for every stock / ETF block (each block used to ask on its own, every minute)
+  const tickerList = layout.blocks.filter((b) => b.kind === 'ticker').map((b) => (b as { t: string }).t).sort().join(',')
+  const blockQuotes = useQuery({ queryKey: ['quotes', 'home', tickerList], queryFn: () => api.get<Record<string, Quote | null>>(`/api/quotes?tickers=${encodeURIComponent(tickerList)}`), enabled: !!tickerList, refetchInterval: 60_000, retry: false })
+  const sharedQuotes = useMemo(() => ({ data: blockQuotes.data, loading: blockQuotes.isLoading }), [blockQuotes.data, blockQuotes.isLoading])
   const market = useQuery({ queryKey: ['market'], queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market'), refetchInterval: 60_000, retry: false })
   const companies = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), refetchInterval: 60_000, retry: false })
   const toast = useToast()
@@ -530,7 +577,24 @@ export function HomePage() {
         <div className="flex items-center gap-2 self-center">
           {editing ? (
             <>
-              {layout.custom && <Button variant="ghost" onClick={() => { layout.reset(); toast('Home is back to the standard layout') }}><RotateCcw /> Standard layout</Button>}
+              {layout.custom && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    const before = layout.blocks
+                    layout.reset()
+                    toast(<span className="inline-flex items-center gap-3">Home is back to the standard layout <button type="button" className="font-semibold underline" onClick={() => layout.save(before)}>Undo</button></span>)
+                  }}
+                >
+                  <RotateCcw /> Standard layout
+                </Button>
+              )}
+              <Hint label="On: a smaller block moves up into the gap a row left open, so Home has no holes. Off: blocks stay strictly in your order.">
+                <label className="mr-1 flex items-center gap-2 text-[13px]">
+                  <Switch checked={dense} onCheckedChange={(v) => setPref('ui2', 'home_dense', v)} aria-label="Fill gaps" />
+                  Fill gaps
+                </label>
+              </Hint>
               <Button onClick={() => setAdding(true)}><Plus /> Add</Button>
               <Button variant="default" onClick={() => setEditing(false)}><Check /> Done</Button>
             </>
@@ -544,10 +608,15 @@ export function HomePage() {
 
       {empty && <GetStarted />}
 
-      <div className="grid grid-cols-1 items-start gap-x-4 gap-y-7 lg:grid-cols-12">
+      {editing && <p className="-mt-3 text-[13px] text-muted-foreground">Drag a block by its bar (or focus the handle and use the arrow keys), pick its size, or remove it. Esc or Done when you are finished.</p>}
+      <div aria-live="polite" className="sr-only">{said}</div>
+
+      <HomeEditing.Provider value={editing}>
+      <HomeQuotes.Provider value={tickerList ? sharedQuotes : null}>
+      <div className={cn('grid grid-cols-1 items-start gap-x-4 gap-y-7 lg:grid-cols-12', dense && 'lg:grid-flow-row-dense')}>
         {layout.blocks.map((b, i) => (
-          <div key={b.id} className={cn('@container min-w-0', SIZE_CLS[b.size], !editing && 'empty:hidden')}>
-            {editing ? <EditFrame b={b} i={i} n={layout.blocks.length} layout={layout} drag={drag}>{render(b)}</EditFrame> : render(b)}
+          <div key={b.id} data-block={b.id} className={cn('@container min-w-0', SIZE_CLS[b.size], !editing && 'empty:hidden')}>
+            {editing ? <EditFrame b={b} i={i} n={layout.blocks.length} layout={layout} drag={drag} onMove={onMove} onRemove={onRemove}>{render(b)}</EditFrame> : render(b)}
           </div>
         ))}
         {editing && (
@@ -562,7 +631,9 @@ export function HomePage() {
           </Card>
         )}
       </div>
-      <AddBlock open={adding} onClose={() => setAdding(false)} blocks={layout.blocks} onAdd={(b) => { layout.add(b); setAdding(false); toast(`Added to Home: ${b.kind === 'ticker' ? b.t : b.kind === 'chart' ? b.name : TITLE[b.kind]}`) }} />
+      </HomeQuotes.Provider>
+      </HomeEditing.Provider>
+      <AddBlock open={adding} onClose={() => setAdding(false)} blocks={layout.blocks} onAdd={(b) => { layout.add(b); setSaid(`Added to Home: ${b.kind === 'ticker' ? b.t : b.kind === 'chart' ? b.name : TITLE[b.kind]}`) }} />
     </main>
   )
 }

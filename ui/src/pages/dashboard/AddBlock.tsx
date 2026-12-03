@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { Logo } from '@/components/app/Logo'
 import { useWatchlists } from '@/components/app/WatchStar'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { SearchHit } from '@/lib/api'
@@ -44,7 +45,7 @@ export function AddBlock({ open, onClose, blocks, onAdd }: { open: boolean; onCl
       <DialogContent className="top-[8vh] flex max-h-[84vh] max-w-lg flex-col p-0">
         <div className="border-b px-5 pt-4 pb-3">
           <DialogTitle className="text-base font-semibold">Add to Home</DialogTitle>
-          <DialogDescription className="text-[13px] text-muted-foreground">Pick what you want to see. You can move and resize it afterwards.</DialogDescription>
+          <DialogDescription className="text-[13px] text-muted-foreground">Pick as many as you like: each goes to the end of Home. You can move and resize them afterwards.</DialogDescription>
         </div>
         <div className="overflow-y-auto px-4 pb-4">
           <div className={head}><Search className="size-3.5" /> A stock or ETF</div>
@@ -79,6 +80,10 @@ export function AddBlock({ open, onClose, blocks, onAdd }: { open: boolean; onCl
             <Item key={f.kind} title={f.title} text={f.text} on={has((b) => b.kind === f.kind)} onClick={() => add({ id: newId(), kind: f.kind, size: f.size })} />
           ))}
           <div className={cn('px-2 pt-2 text-xs text-muted-foreground')}>Tip: "Add to Home" on a stock or ETF page, and the pin in Compare's saved charts, do the same.</div>
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t px-5 py-3">
+          <span className="mr-auto text-xs text-muted-foreground">{blocks.length} {blocks.length === 1 ? 'block' : 'blocks'} on Home</span>
+          <Button variant="default" onClick={() => { onClose(); setQ('') }}>Done</Button>
         </div>
       </DialogContent>
     </Dialog>

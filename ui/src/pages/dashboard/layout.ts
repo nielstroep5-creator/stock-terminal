@@ -59,8 +59,13 @@ export function parseLayout(text: string): Block[] | null {
   try {
     const raw = JSON.parse(text)
     if (!Array.isArray(raw)) return null
-    return raw.filter((b) => b && typeof b.id === 'string' && KIND_OK.has(b.kind) && SIZE_OK.has(b.size)
-      && (b.kind !== 'ticker' || typeof b.t === 'string') && (b.kind !== 'chart' || (typeof b.name === 'string' && typeof b.q === 'string'))) as Block[]
+    const seen = new Set<string>()
+    return raw.filter((b) => {
+      const ok = b && typeof b.id === 'string' && !seen.has(b.id) && KIND_OK.has(b.kind) && SIZE_OK.has(b.size)
+        && (b.kind !== 'ticker' || typeof b.t === 'string') && (b.kind !== 'chart' || (typeof b.name === 'string' && typeof b.q === 'string'))
+      if (ok) seen.add(b.id) // two blocks with one id (a file edited by hand) would mix up moving and removing
+      return ok
+    }) as Block[]
   } catch {
     return null
   }
