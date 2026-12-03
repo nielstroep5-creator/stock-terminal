@@ -231,7 +231,7 @@ function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
   const markRead = useMarkRead()
   const q = useLatestAlerts(5)
   const d = q.data
-  if (!d || !d.items.length) return inWeek ? null : <Section title="Alerts"><EditHint>Your latest alerts show here as soon as there is one. Set them up on the Alerts page or with the bell on a stock.</EditHint></Section>
+  if (!d || !d.items.length) return inWeek ? null : <EditHint title="Alerts">Your latest alerts show here as soon as there is one. Set them up on the Alerts page or with the bell on a stock.</EditHint>
   const card = (
     <Card className={cn('min-w-0', inWeek ? 'py-1' : 'py-2')}>
       {inWeek && (
@@ -259,7 +259,7 @@ function PortfolioBriefCard({ inWeek = false }: { inWeek?: boolean }) {
   const q = useQuery({ queryKey: ['portfolio', 'brief'], queryFn: () => api.get<PortfolioBrief>('/api/portfolio'), retry: false })
   const p = q.data
   if (!(p?.connected || p?.source === 'own') || !p.totals)
-    return inWeek ? null : <Section title="Portfolio"><EditHint>Your portfolio's value shows here once you connect Trading 212 or add your own trades on the Portfolio page.</EditHint></Section>
+    return inWeek ? null : <EditHint title="Portfolio">Your portfolio's value shows here once you connect Trading 212 or add your own trades on the Portfolio page.</EditHint>
   const t = p.totals
   const cur = p.account_currency === 'USD' ? '$' : p.account_currency === 'EUR' ? '€' : p.account_currency === 'GBP' ? '£' : ''
   const card = (

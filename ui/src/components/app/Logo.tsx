@@ -101,8 +101,9 @@ export function Logo({ t, size = 20, fallback, className }: {
 
 /** The ticker in a tile the size of a logo, for a company or ETF without one. */
 function TickerTile({ t, size, style, className }: { t: string; size: number; style: string; className?: string }) {
-  const text = t.split(/[.-]/)[0].slice(0, 4)
-  const scale = text.length <= 2 ? 0.44 : text.length === 3 ? 0.36 : 0.29
+  // small tiles (a list row) get the first letter only: four letters at 16 px are a smudge, and the ticker is next to it
+  const text = t.split(/[.-]/)[0].slice(0, size < 20 ? 1 : 4)
+  const scale = text.length === 1 ? 0.56 : text.length === 2 ? 0.44 : text.length === 3 ? 0.36 : 0.29
   return (
     <span
       aria-hidden

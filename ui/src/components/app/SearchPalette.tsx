@@ -58,7 +58,7 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   const squash = (x: string) => x.toLowerCase().replace(/[^a-z0-9%]/g, '')
   const numbers = low.length >= 2
     ? (fieldList.data ?? [])
-        .filter((f) => squash(f.label).includes(squash(low)) || (low.length >= 3 && squash(f.key).includes(squash(low))) || (squash(low).length >= 2 && squash(low) === squash(f.label.replace(/ ratio$/i, ''))))
+        .filter((f) => squash(f.label).includes(squash(low)) || (low.length >= 3 && squash(f.key).includes(squash(low))) || (squash(low).length >= 2 && squash(low.replace(/ ratio$/, '')) === squash(f.label.replace(/ ratio$/i, ''))))
         .sort((a, b) => Number(squash(b.label).startsWith(squash(low))) - Number(squash(a.label).startsWith(squash(low))))
         .slice(0, 3)
     : []
@@ -69,9 +69,10 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   }
   const openHit = (h: SearchHit) => go(h.loaded ? `/${h.etf ? 'etf' : 'stock'}/${h.ticker}` : `/load/${h.ticker}`)
   // A word ("dividend", "dark", "pe ratio") that names a page or a setting shows those first, above companies
-  // that merely contain the word and are not even in the app; a ticker or a loaded company still comes first.
+  // that merely contain the word and are not even in the app; a loaded company still comes first, and so does a
+  // ticker that is not in the app unless it is also a number ("roic": the Screener sorted by ROIC, not an unknown ETF).
   const top = hits[0]
-  const wordFirst = low.length >= 3 && pages.length + groups.length + settings.length + numbers.length > 0 && !(top && (top.loaded || top.ticker.toLowerCase() === low))
+  const wordFirst = low.length >= 3 && pages.length + groups.length + settings.length + numbers.length > 0 && !(top && (top.loaded || (top.ticker.toLowerCase() === low && !numbers.length)))
   const firstWord = numbers.length && !pages.length ? `n-${numbers[0].key}` : pages.length ? `p-${pages[0].to}` : groups.length ? `g-${groups[0].sector}|${groups[0].industry ?? ''}` : settings.length ? `s-${settings[0].id}` : ''
   const first = !low && recent.length ? `r-${recent[0].t}` : wordFirst ? firstWord : fresh && hits.length ? `t-${hits[0].ticker}` : firstWord
 

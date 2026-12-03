@@ -26,6 +26,10 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   grid, so a mix of sizes no longer leaves empty space.
 - Home chart blocks: the date slider under a Compare chart is left out in the small Home block, so the chart is not
   squeezed.
+- Home: an Alerts or Portfolio block with nothing to show yet stays out of sight outside Customize (it showed a bare
+  title); a stock block names its sector under the ticker instead of "Stock".
+- Search: "pe ratio" finds P/E, and "roic" offers the Screener sorted by ROIC before an unknown fund called ROIC.
+- Logos: a small ticker tile (in a list row) shows the first letter, readable instead of four tiny letters.
 - The refresh button says "Recalculating the statements with the newest data rules" while it does that.
 
 ### Fixed

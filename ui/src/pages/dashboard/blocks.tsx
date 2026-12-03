@@ -53,8 +53,10 @@ export function Section({ title, side, children }: { title: ReactNode; side?: Re
 }
 
 /** What a block that is empty for now will show, only while customizing (outside it the block stays out of sight). */
-export function EditHint({ children }: { children: ReactNode }) {
-  return useContext(HomeEditing) ? <Card className="p-4 text-[13px] text-muted-foreground">{children}</Card> : null
+export function EditHint({ title, children }: { title?: string; children: ReactNode }) {
+  if (!useContext(HomeEditing)) return null
+  const hint = <Card className="p-4 text-[13px] text-muted-foreground">{children}</Card>
+  return title ? <Section title={title}>{hint}</Section> : hint
 }
 
 /** One stock or ETF: price, today, a small price chart over the range you pick, and for a company its size and P/E. */
@@ -110,7 +112,7 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
         <Logo t={t} size={28} />
         <button type="button" onClick={() => nav(to)} className="min-w-0 flex-1 rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
           <div className="font-semibold">{t}</div>
-          <div className="truncate text-xs text-muted-foreground">{etf ? 'ETF' : 'Stock'}</div>
+          <div className="truncate text-xs text-muted-foreground">{etf ? 'ETF' : row?.sector || 'Stock'}</div>
         </button>
         <div className="text-right">
           <div className="num text-lg leading-tight font-bold">{fmt(price, 'usdps')}</div>
