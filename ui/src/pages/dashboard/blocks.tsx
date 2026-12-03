@@ -17,12 +17,13 @@ import { useSettings } from '@/lib/settings'
 import { FinChart } from '@/pages/compare/FinChart'
 import type { Exporter } from '@/pages/compare/FinChart'
 import { PriceChart } from '@/pages/compare/PriceChart'
+import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
 import { EXTRA_COLORS, colorMap, readChart, sinceDate, tickerColor } from '@/pages/compare/state'
 import type { Field, FieldGroup } from '@/pages/compare/state'
 
 type Prices = { dates: string[]; close: number[] }
 export type Quote = { regular?: { price: number; change_pct: number } | null }
-const RANGES = ['1M', '6M', 'YTD', '1Y', '5Y'] as const
+const RANGES = ['1D', '5D', '1M', '6M', 'YTD', '1Y', '5Y'] as const
 export type TickerRange = (typeof RANGES)[number]
 
 /** True while Home is being customized: the frame's bar names the block, so the block's own title steps back, and
@@ -103,6 +104,10 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
       series: [{ type: 'line', showSymbol: false, data: view.close, lineStyle: { width: 1.6, color: col }, itemStyle: { color: col }, areaStyle: { color: col + '24' } }],
     }
   }, [view, c])
+  // 1D (the standard) / 5D: minute prices live from Yahoo, asked again every minute
+  const intra = isIntraday(range)
+  const iq = useIntraday(t, range)
+  const rangeCh = intra ? intradayChange(iq.data) : view?.change ?? null
   const to = etf ? `/etf/${t}` : `/stock/${t}`
   const title = etf ? name || '' : niceName(row?.name || name || '')
   return (
@@ -122,9 +127,11 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Segmented label={`Range of the ${t} chart`} className="scale-90 origin-left" value={range} onChange={onRange} options={RANGES.map((r) => ({ value: r, label: r }))} />
         <span className="grow" />
-        {view && <span className="num text-xs text-muted-foreground">{range}: <span className={view.change >= 0 ? 'text-up' : 'text-down'}>{pctSigned(view.change)}</span></span>}
+        {rangeCh !== null && <span className="num text-xs text-muted-foreground">{range}: <span className={rangeCh >= 0 ? 'text-up' : 'text-down'}>{pctSigned(rangeCh)}</span></span>}
       </div>
-      {option ? (
+      {intra ? (
+        <IntradayChart symbol={t} range={range} compact className="h-[110px]" />
+      ) : option ? (
         <EChart option={option} className="h-[110px]" />
       ) : (
         <div className="flex h-[110px] items-center justify-center px-2 text-center text-xs text-muted-foreground">

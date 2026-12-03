@@ -9,6 +9,7 @@ import { Bars, H2, Kv } from '@/components/app/bits'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
 import { HomePin } from '@/components/app/HomePin'
+import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
 import { BAR_TIP, EChart, FOCUS_SELF, baseOption, echarts, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -48,9 +49,9 @@ type Holdings = { count: number; top10: N; category?: string; total_assets: N; p
 type Prices = { dates: string[]; close: number[]; adj: (number | null)[]; open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[] }
 type Range = Settings['price_range']
 
-const RANGES: [Range, number][] = [['1M', 31], ['3M', 92], ['6M', 183], ['YTD', 0], ['1Y', 365], ['3Y', 1096], ['5Y', 1826], ['10Y', 3652], ['Max', 1e6]]
+const RANGES: [Range, number][] = [['1D', 1], ['5D', 7], ['1M', 31], ['3M', 92], ['6M', 183], ['YTD', 0], ['1Y', 365], ['3Y', 1096], ['5Y', 1826], ['10Y', 3652], ['Max', 1e6]]
 const since = (range: Range, last: string) => (range === 'YTD' ? `${last.slice(0, 4)}-01-01` : new Date(new Date(last).getTime() - (RANGES.find(([k]) => k === range)?.[1] ?? 1e6) * 864e5).toISOString().slice(0, 10))
-const RANGE_WORDS: Record<string, string> = { '1M': 'past month', '3M': 'past 3 months', '6M': 'past 6 months', YTD: 'this year', '1Y': 'past year', '3Y': 'past 3 years', '5Y': 'past 5 years', '10Y': 'past 10 years', Max: 'all time' }
+const RANGE_WORDS: Record<string, string> = { '1D': 'today', '5D': 'past 5 days', '1M': 'past month', '3M': 'past 3 months', '6M': 'past 6 months', YTD: 'this year', '1Y': 'past year', '3Y': 'past 3 years', '5Y': 'past 5 years', '10Y': 'past 10 years', Max: 'all time' }
 const has = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const dash = <span className="text-muted-foreground">–</span>
 const monthYear = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
@@ -269,6 +270,9 @@ function PriceCard({ t }: { t: string }) {
   const vs = vsPref === t ? 'none' : vsPref
   const candles = settings.chart_style === 'candles' && !total && vs === 'none'
   const [hover, setHover] = useState(false)
+  // 1D / 5D: minute prices live from Yahoo (price only: no dividends within a day)
+  const intra = isIntraday(range)
+  const iq = useIntraday(t, range)
   const px = useQuery({ queryKey: ['company', t, 'prices', candles ? 'ohlc' : 'close'], queryFn: () => api.get<Prices>(`/api/prices/${t}${candles ? '?ohlc=1' : ''}`) })
   const vsPx = useQuery({ queryKey: ['company', vs, 'prices', 'close'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vs !== 'none', retry: false })
   const view = useMemo(() => {
@@ -338,13 +342,19 @@ function PriceCard({ t }: { t: string }) {
     <Card className="flex min-w-0 flex-col p-4">
       <div className="mb-2 flex flex-wrap items-center gap-2" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
         <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} />
-        {view && (settings.range_change === 'always' || hover) && (
-          <ChangePill value={view.change} arrow={false}>
-            {pctSigned(view.change)} {RANGE_WORDS[range]}{total ? ' with dividends' : ''}
-          </ChangePill>
-        )}
+        {intra
+          ? iq.data && (settings.range_change === 'always' || hover) && (
+              <ChangePill value={intradayChange(iq.data)} arrow={false}>
+                {pctSigned(intradayChange(iq.data))} {RANGE_WORDS[range]}
+              </ChangePill>
+            )
+          : view && (settings.range_change === 'always' || hover) && (
+              <ChangePill value={view.change} arrow={false}>
+                {pctSigned(view.change)} {RANGE_WORDS[range]}{total ? ' with dividends' : ''}
+              </ChangePill>
+            )}
         <div className="grow" />
-        <Segmented label="Price or total return" value={mode} onChange={(v) => setPref('ui2', 'etf_mode', v)} options={[{ value: 'price', label: 'Price' }, { value: 'total', label: 'Total return' }]} />
+        {!intra && <Segmented label="Price or total return" value={mode} onChange={(v) => setPref('ui2', 'etf_mode', v)} options={[{ value: 'price', label: 'Price' }, { value: 'total', label: 'Total return' }]} />}
         <Segmented
           label="Compare with"
           value={vs}
@@ -363,7 +373,7 @@ function PriceCard({ t }: { t: string }) {
           </Button>
         </Hint>
       </div>
-      {option ? <EChart option={option} className="h-auto min-h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading…' : 'No prices'}</div>}
+      {intra ? <IntradayChart symbol={t} range={range} vs={vs !== 'none' ? vs : undefined} className="h-auto min-h-[300px] flex-1" /> : option ? <EChart option={option} className="h-auto min-h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading…' : 'No prices'}</div>}
     </Card>
   )
 }

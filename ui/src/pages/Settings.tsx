@@ -295,7 +295,7 @@ function Control({ id }: { id: string }) {
           label="Range when a chart opens"
           value={settings.price_range}
           onChange={set('price_range')}
-          options={(['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y', '10Y', 'Max'] as const).map((r) => ({ value: r, label: r }))}
+          options={(['1D', '5D', '1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y', '10Y', 'Max'] as const).map((r) => ({ value: r, label: r }))}
         />
       )
     case 'show_extended':

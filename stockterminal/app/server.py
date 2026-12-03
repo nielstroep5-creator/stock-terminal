@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import alerts, allocation, analysis, costs, db, quality, dividends, etf, events, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
+from .. import alerts, allocation, analysis, costs, db, quality, dividends, etf, events, intraday, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
 from ..config import DATA_DIR, DB_PATH, ROOT, module_cmd
 from ..mapping import INDUSTRY_SIC, ITEMS
 from ..metrics import NEEDS_POSITIVE_BASE
@@ -888,7 +888,7 @@ def market_overview(range: str = "1D"):
 
 
 @app.get("/api/intraday")
-def intraday(tickers: str, range: str = "1D"):
+def intraday_compare(tickers: str, range: str = "1D"):
     """Intraday prices for Compare (1D: 5-minute bars, 5D: 30-minute bars), straight from Yahoo and only
     kept in memory for a few minutes (see market.py). {ticker: {t: [unix seconds], close: [...]} or null}."""
     if range not in ("1D", "5D"):
@@ -1055,6 +1055,19 @@ def prices(ticker: str, ohlc: int = 0, since: str = ""):
                adj=[r["adj_close"] for r in rows], volume=[r["volume"] for r in rows])
     if ohlc:
         out.update(open=[r["open"] for r in rows], high=[r["high"] for r in rows], low=[r["low"] for r in rows])
+    return out
+
+
+@app.get("/api/intraday/{symbol}")
+def intraday_chart(symbol: str, range: str = "1D", raw: int = 0):
+    """The 1D / 5D price chart, live from Yahoo (minute prices incl. pre-market and after hours). raw=1: the symbol is
+    already a Yahoo symbol (a holding such as VUSA.L), else a ticker of the app (BRK.B -> BRK-B)."""
+    if not re.fullmatch(r"[\w.\-^=]{1,20}", symbol):
+        raise HTTPException(400, "bad symbol")
+    sym = symbol.upper() if raw else quote.yahoo_symbol(symbol)
+    out = intraday.chart(sym, range)
+    if not out:
+        raise HTTPException(404, "no intraday prices (offline, or Yahoo has none for this symbol)")
     return out
 
 

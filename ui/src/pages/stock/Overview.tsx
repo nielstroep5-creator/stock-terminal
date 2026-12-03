@@ -20,9 +20,12 @@ import type { AccuracyItem, ChartEvents, CompanyInfo, McapCheck, Peer, Peers, Pr
 import { Logo } from '@/components/app/Logo'
 import { NewsCard } from '@/components/app/News'
 import { IndustryRankCard, sectorPath } from '@/components/app/IndustryRank'
+import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
 
 type Range = Settings['price_range']
 const RANGES: [Range, number, string][] = [
+  ['1D', 1, 'today'],
+  ['5D', 7, 'past 5 days'],
   ['1M', 31, 'past month'],
   ['3M', 92, 'past 3 months'],
   ['6M', 183, 'past 6 months'],
@@ -71,7 +74,10 @@ function PriceCard({ t, live }: { t: string; live?: number | null }) {
   const vsPx = useQuery({ queryKey: ['company', vs, 'prices'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vs !== 'none' && vs !== t, retry: false })
   const [hover, setHover] = useState(false)
 
-  const change = px.data ? rangeChange(px.data, range, live) : null
+  // 1D / 5D: minute prices live from Yahoo (the same request as the chart, so asked once)
+  const intra = isIntraday(range)
+  const iq = useIntraday(t, range)
+  const change = intra ? intradayChange(iq.data) : px.data ? rangeChange(px.data, range, live) : null
   const hasEvents = !!ev.data && (ev.data.earnings.length > 0 || ev.data.dividends.length > 0)
 
   const option = useMemo(() => {
@@ -199,7 +205,7 @@ function PriceCard({ t, live }: { t: string; live?: number | null }) {
             { value: 'QQQ', label: 'vs Nasdaq', hint: 'Both as % change from the start of the range: this company and the Nasdaq 100 (QQQ)' },
           ]}
         />
-        {hasEvents && vs === 'none' && (
+        {hasEvents && vs === 'none' && !intra && (
           <IconToggle on={showEv} onChange={(v) => setPref('ui2', 'price_events', v)} label="Earnings (E) and dividends (D) on the chart" text="Events">
             <Flag />
           </IconToggle>
@@ -212,7 +218,7 @@ function PriceCard({ t, live }: { t: string; live?: number | null }) {
           </Button>
         </Hint>
       </div>
-      {option ? <EChart option={option} className="h-auto min-h-[320px] flex-1" /> : <div className="flex h-[320px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading prices…' : 'No prices for this company.'}</div>}
+      {intra ? <IntradayChart symbol={t} range={range} vs={vs !== 'none' ? vs : undefined} className="h-auto min-h-[320px] flex-1" /> : option ? <EChart option={option} className="h-auto min-h-[320px] flex-1" /> : <div className="flex h-[320px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading prices…' : 'No prices for this company.'}</div>}
     </Card>
   )
 }

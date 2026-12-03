@@ -577,7 +577,7 @@ export function HomePage() {
           </Section>
         )
       case 'ticker':
-        return <TickerBlock t={b.t} name={b.name} etf={b.etf} range={b.r ?? '1Y'} onRange={(r) => layout.patch(b.id, { r })} />
+        return <TickerBlock t={b.t} name={b.name} etf={b.etf} range={b.r ?? '1D'} onRange={(r) => layout.patch(b.id, { r })} />
       case 'chart':
         return <ChartBlock name={b.name} q={b.q} />
     }

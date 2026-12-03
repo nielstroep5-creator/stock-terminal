@@ -5,6 +5,13 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
 ## 1.4.2 (not released yet)
 
+### Highlights
+- 1D and 5D on the price charts (stock page, ETF page, your holdings and the stock / ETF blocks on Home): today in
+  1-minute steps that update every minute, or the past five trading days, live from Yahoo, with pre-market and after
+  hours shaded and a dotted line at the previous close. "vs S&P 500" and "vs Nasdaq" work there too. Home blocks
+  now open on 1D (a block where you picked another range keeps it), and 1D / 5D can be the opening range in
+  Settings > Price charts.
+
 ### Improved
 - Home, Customize: Esc or Done leaves it; a removed block (or the switch back to the standard layout) can be undone
   from the message at the bottom; "Add" stays open so you can pick several blocks at once; each block's name is shown

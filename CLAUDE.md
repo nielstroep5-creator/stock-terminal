@@ -72,6 +72,7 @@ pull requests. Follow these rules so the app keeps working for everyone who down
   - `watchlist.py`: the Watchlist page (named lists in `pf_watchlists` / `pf_watch`; `tickers()` = everything watched)
   - `alerts.py`: alerts (price limits, moves, results, dividend, analysts) for the portfolio, the watchlists and any stock with a bell alert, in the
     app (`pf_alerts`) and on the phone (ntfy); run by `daily.py` and "Check now"; rules in prefs `alerts` / `alerts_stock`
+  - `intraday.py`: the 1D / 5D price charts (Yahoo minute prices incl. pre-market and after hours, in memory only), `/api/intraday/{symbol}`
   - `news.py`: news per stock from Yahoo (stock page Overview, holding page), cached half an hour in `news_cache`
   - `summary.py`: the morning / weekly summary to the phone (holdings, movers, the week ahead), sent after the alerts check
   - `logos.py`: company logos (GitHub logo set by ticker, else the website icon), cached in `data/logos/`, served at `/api/logo/{t}`

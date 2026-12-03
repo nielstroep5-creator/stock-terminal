@@ -7,7 +7,7 @@ export type Size = 's' | 'm' | 'l' | 'xl'
 export type Block =
   | { id: string; kind: 'recent' | 'markets' | 'week' | 'movers' | 'links' | 'portfolio' | 'coming' | 'alerts'; size: Size }
   | { id: string; kind: 'watchlist'; size: Size; list?: number }
-  | { id: string; kind: 'ticker'; size: Size; t: string; name?: string; etf?: boolean; r?: '1M' | '6M' | 'YTD' | '1Y' | '5Y' }
+  | { id: string; kind: 'ticker'; size: Size; t: string; name?: string; etf?: boolean; r?: '1D' | '5D' | '1M' | '6M' | 'YTD' | '1Y' | '5Y' }
   | { id: string; kind: 'chart'; size: Size; name: string; q: string }
 export type Kind = Block['kind']
 
