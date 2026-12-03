@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ExternalLink } from 'lucide-react'
-import { useMemo, useRef } from 'react'
+import { createContext, useContext, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
 import { Logo } from '@/components/app/Logo'
+import { Bone } from '@/components/app/Skeleton'
 import { EChart, useChartColors } from '@/components/chart/EChart'
 import { ChangePill } from '@/components/ui/pill'
 import { Segmented } from '@/components/ui/segmented'
@@ -20,30 +21,57 @@ import { EXTRA_COLORS, colorMap, readChart, sinceDate, tickerColor } from '@/pag
 import type { Field, FieldGroup } from '@/pages/compare/state'
 
 type Prices = { dates: string[]; close: number[] }
-type Quote = { regular?: { price: number; change_pct: number } | null }
+export type Quote = { regular?: { price: number; change_pct: number } | null }
 const RANGES = ['1M', '6M', 'YTD', '1Y', '5Y'] as const
 export type TickerRange = (typeof RANGES)[number]
 
+/** True while Home is being customized: the frame's bar names the block, so the block's own title steps back, and
+ *  blocks that hide themselves when they have nothing to show say what they will show instead. */
+export const HomeEditing = createContext(false)
+/** Live quotes of every stock / ETF block on Home, asked for in one request (instead of one per block). */
+export const HomeQuotes = createContext<{ data?: Record<string, Quote | null>; loading: boolean } | null>(null)
+
 /** Every Home block: a title (15px, the same height whatever sits on the right) above its card(s). */
 export function Section({ title, side, children }: { title: ReactNode; side?: ReactNode; children: ReactNode }) {
+  const editing = useContext(HomeEditing)
   return (
     <section className="flex min-w-0 flex-col gap-3">
-      <div className="flex min-h-7 min-w-0 items-center gap-3">
-        <h2 className="min-w-0 shrink-0 truncate text-[15px] font-semibold">{title}</h2>
-        {side && <div className="flex min-w-0 flex-1 items-center gap-3 truncate">{side}</div>}
-      </div>
+      {editing ? (
+        <>
+          <h2 className="sr-only">{title}</h2>
+          {side && <div className="flex min-h-7 min-w-0 items-center gap-3 truncate px-1">{side}</div>}
+        </>
+      ) : (
+        <div className="flex min-h-7 min-w-0 items-center gap-3">
+          <h2 className="min-w-0 shrink-0 truncate text-[15px] font-semibold">{title}</h2>
+          {side && <div className="flex min-w-0 flex-1 items-center gap-3 truncate">{side}</div>}
+        </div>
+      )}
       {children}
     </section>
   )
+}
+
+/** What a block that is empty for now will show, only while customizing (outside it the block stays out of sight). */
+export function EditHint({ title, children }: { title?: string; children: ReactNode }) {
+  if (!useContext(HomeEditing)) return null
+  const hint = <Card className="p-4 text-[13px] text-muted-foreground">{children}</Card>
+  return title ? <Section title={title}>{hint}</Section> : hint
 }
 
 /** One stock or ETF: price, today, a small price chart over the range you pick, and for a company its size and P/E. */
 export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?: string; etf?: boolean; range: TickerRange; onRange: (r: TickerRange) => void }) {
   const nav = useNavigate()
   const c = useChartColors()
-  const px = useQuery({ queryKey: ['company', t, 'prices'], queryFn: () => api.get<Prices>(`/api/prices/${t}`), staleTime: 60_000 })
-  const live = useQuery({ queryKey: ['quotes', t], queryFn: () => api.get<Record<string, Quote | null>>(`/api/quotes?tickers=${encodeURIComponent(t)}`), refetchInterval: 60_000, retry: false })
-  const companies = useQuery({ queryKey: ['companies'], queryFn: () => api.get<CompanyRow[]>('/api/companies'), enabled: !etf })
+  // only the years the range needs (a full history is 40 years of prices for an old company)
+  const years = range === '5Y' ? 5 : 1
+  const since = useMemo(() => new Date(Date.now() - (years * 366 + 14) * 864e5).toISOString().slice(0, 10), [years])
+  const px = useQuery({ queryKey: ['company', t, 'prices', 'since', years], queryFn: () => api.get<Prices>(`/api/prices/${t}?since=${since}`), staleTime: 60_000 })
+  const shared = useContext(HomeQuotes)
+  const own = useQuery({ queryKey: ['quotes', t], queryFn: () => api.get<Record<string, Quote | null>>(`/api/quotes?tickers=${encodeURIComponent(t)}`), refetchInterval: 60_000, retry: false, enabled: !shared })
+  const live = shared ?? { data: own.data, loading: own.isLoading }
+  // the same list Home already asks for (one request for every block)
+  const companies = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), enabled: !etf, refetchInterval: 60_000, retry: false })
   const row = companies.data?.find((r) => r.ticker === t)
   const p = px.data
   const n = p?.close.length ?? 0
@@ -84,7 +112,7 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
         <Logo t={t} size={28} />
         <button type="button" onClick={() => nav(to)} className="min-w-0 flex-1 rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
           <div className="font-semibold">{t}</div>
-          <div className="truncate text-xs text-muted-foreground">{etf ? 'ETF' : 'Stock'}</div>
+          <div className="truncate text-xs text-muted-foreground">{etf ? 'ETF' : row?.sector || 'Stock'}</div>
         </button>
         <div className="text-right">
           <div className="num text-lg leading-tight font-bold">{fmt(price, 'usdps')}</div>
@@ -96,11 +124,17 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
         <span className="grow" />
         {view && <span className="num text-xs text-muted-foreground">{range}: <span className={view.change >= 0 ? 'text-up' : 'text-down'}>{pctSigned(view.change)}</span></span>}
       </div>
-      {option ? <EChart option={option} className="h-[110px]" /> : <div className="flex h-[110px] items-center justify-center text-xs text-muted-foreground">{px.isLoading ? 'Loading…' : 'No prices yet.'}</div>}
-      {!etf && row && (
+      {option ? (
+        <EChart option={option} className="h-[110px]" />
+      ) : (
+        <div className="flex h-[110px] items-center justify-center px-2 text-center text-xs text-muted-foreground">
+          {px.isLoading ? <Bone className="h-full w-full" /> : !etf && companies.data && !row ? `${t} is not in the app any more. Remove this block, or load ${t} again with the search.` : 'No prices yet: they come with the next update.'}
+        </div>
+      )}
+      {!etf && (row || companies.isLoading) && (
         <div className="num flex gap-4 border-t pt-2 text-xs text-muted-foreground">
-          <span>Market cap <b className="text-foreground">{row.market_cap ? big(row.market_cap) : '–'}</b></span>
-          <span>P/E <b className="text-foreground">{fmt(row.pe_ttm, 'x')}</b></span>
+          <span>Market cap <b className="text-foreground">{row?.market_cap ? big(row.market_cap) : '–'}</b></span>
+          <span>P/E <b className="text-foreground">{fmt(row?.pe_ttm, 'x')}</b></span>
         </div>
       )}
     </Card>
@@ -135,7 +169,7 @@ export function ChartBlock({ name, q }: { name: string; q: string }) {
       title={name}
       side={
         <>
-          <span className="min-w-0 truncate text-muted-foreground">{what}</span>
+          <span className="min-w-0 truncate text-muted-foreground">{what}{typeof saved !== 'string' ? ' · no longer in your saved charts' : ''}</span>
           <span className="grow" />
           <Hint label="Open in Compare">
             <Link to={`/compare?${query}`} aria-label={`Open ${name} in Compare`} className="rounded p-1 text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
@@ -153,7 +187,7 @@ export function ChartBlock({ name, q }: { name: string; q: string }) {
       ) : groups ? (
         <FinChart compact chart={chart} tickers={shown} colors={colors} fields={fields} full={false} exporter={exporter} onRange={() => {}} />
       ) : (
-        <div className="flex h-[260px] items-center justify-center text-muted-foreground">Loading…</div>
+        <Bone className="h-[260px] w-full" />
       )}
     </Card>
     </Section>

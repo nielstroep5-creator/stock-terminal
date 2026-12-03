@@ -112,37 +112,68 @@ def _check_git():
                 notes=None, can_install=True)
 
 
+def _get_json(url):
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                               "User-Agent": f"StockTerminal/{__version__}"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        return json.load(r)
+
+
+def _releases():
+    """Every release GitHub lists, plus the newest one asked for on its own. The two requests run side by side and
+    each may fail on its own: GitHub's list can lag behind for a while after a release (1.4.0 was missing from it for
+    over 15 minutes) or answer slowly or with "rate limit" while /releases/latest answers, and the other way round.
+    Raises only when neither gave anything."""
+    from concurrent.futures import ThreadPoolExecutor
+    base = f"https://api.github.com/repos/{RELEASES_REPO}/releases"
+    with ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(_get_json, f"{base}?per_page=20"), pool.submit(_get_json, f"{base}/latest")]
+        got, errors = [], []
+        for j in jobs:
+            try:
+                got.append(j.result())
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+    out, ids = [], set()
+    for g in got:
+        for x in g if isinstance(g, list) else [g] if isinstance(g, dict) else []:
+            if isinstance(x, dict) and x.get("tag_name") and (x.get("id"), x["tag_name"]) not in ids:
+                ids.add((x.get("id"), x["tag_name"]))
+                out.append(x)
+    if not got:
+        raise errors[0]
+    return out
+
+
+def _asset(rel, kind):
+    """The download of this release for Windows ("setup": the installer) or the Mac ("mac": the app zip), or None."""
+    for a in rel.get("assets") or []:
+        n = (a.get("name") or "").lower()
+        if (kind == "setup" and n.startswith("stock-terminal-setup") and n.endswith(".exe")) or \
+                (kind == "mac" and n.startswith("stock-terminal-") and n.endswith("-mac.zip")):
+            return a.get("browser_download_url")
+    return None
+
+
 def _check_installed():
     """Newest release in the download repository. Test versions (1.0.0-rc1) are only offered to someone who
     runs a test or development version themselves; everyone else gets finished versions only."""
-    url = f"https://api.github.com/repos/{RELEASES_REPO}/releases?per_page=20"
-    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
-                                               "User-Agent": f"StockTerminal/{__version__}"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        releases = json.load(r)
-    # GitHub's release list can lag behind for a while after a release (1.4.0 was missing from it for over 15
-    # minutes), while the newest release itself is there: ask for that one too
-    try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{RELEASES_REPO}/releases/latest",
-                                     headers={"Accept": "application/vnd.github+json", "User-Agent": f"StockTerminal/{__version__}"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            newest = json.load(r)
-        if isinstance(newest, dict) and newest.get("tag_name") and all(x.get("id") != newest.get("id") for x in releases):
-            releases.append(newest)
-    except Exception:  # noqa: BLE001 - the list alone still works
-        pass
+    releases = _releases()
     testing = "-" in __version__
     rels = [x for x in releases if not x.get("draft") and (testing or not x.get("prerelease"))
             and (x.get("tag_name") or "").startswith("v")]          # data-... releases hold starter packs
+    # a release whose download for this computer is not uploaded yet (the build takes ~15 minutes after the tag) is
+    # not offered yet: the pop-up would send people to a page without the file
+    kind = "setup" if sys.platform == "win32" else "mac" if sys.platform == "darwin" else None
+    if kind:
+        rels = [x for x in rels if _asset(x, kind)]
     if not rels:
         return dict(available=False, latest=__version__, target=__version__, changes=[], notes=None,
                     can_install=False)
     rel = max(rels, key=lambda x: _version_key((x.get("tag_name") or "").lstrip("v")))
     latest = (rel.get("tag_name") or "").lstrip("v")
     newer = _version_key(latest) > _version_key(__version__)
-    setup = next((a["browser_download_url"] for a in rel.get("assets") or []
-                  if a.get("name", "").lower().startswith("stock-terminal-setup") and a["name"].lower().endswith(".exe")),
-                 None)
+    setup = _asset(rel, "setup")
     from . import release_notes
     changes, total = release_notes.highlights(rel.get("body"))     # the highlights as text, not the raw markdown
     return dict(available=newer, latest=latest or __version__, target=latest, changes=changes,
@@ -162,7 +193,8 @@ def check(refresh=False):
         try:
             res = {**base, **(_check_git() if m == "git" else _check_installed())}
         except Exception as e:  # noqa: BLE001 - offline, GitHub down, ...: say so, never break the page
-            res = {**base, "available": False, "error": f"Could not check for updates: {str(e)[:200]}"}
+            from .config import plain_error
+            res = {**base, "available": False, "error": f"Could not check for updates: {plain_error(e)}."}
         res["checked_at"] = time.strftime("%Y-%m-%d %H:%M")
         _cache.update(at=time.time(), result=res)
         return res

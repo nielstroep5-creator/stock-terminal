@@ -5,12 +5,52 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
 ## 1.4.2 (not released yet)
 
+### Improved
+- Home, Customize: Esc or Done leaves it; a removed block (or the switch back to the standard layout) can be undone
+  from the message at the bottom; "Add" stays open so you can pick several blocks at once; each block's name is shown
+  once (in its bar) instead of twice; blocks that are empty for now (Recently viewed, Alerts, Portfolio) say what they
+  will show instead of an empty frame; a block moves with the keyboard (focus its handle, arrow up or down) and a
+  screen reader hears where it went.
+- Home with many stock and ETF blocks opens faster: one request for all their live prices instead of one per block
+  every minute, and only the years of prices a block shows instead of the whole history.
+- Home: a stock block whose company is no longer in the app, or a Compare chart that is no longer saved, says so.
+  The watchlist block's rows work with the keyboard (arrows, Enter, J / K).
+- Earnings tab: when the app has no revenue estimates for the quarters shown yet (it saves them itself from the day
+  it is installed), the two empty revenue columns make way for one line that says why; the next results day says
+  how many days away it is; the legend names "In line"; a Copy button copies the table for a spreadsheet; a link
+  goes to the Earnings calendar; grey blocks while it loads; and a note when Yahoo could not be reached.
+- DCF for lenders: a short note at the top says why MercadoLibre, PayPal and similar companies are valued from
+  their earnings and pay for the growth of their loan book, and the starting point is called "Earnings" there.
+- Logos: a logo that is downloaded for the first time shows the ticker tile meanwhile instead of an empty tile.
+- Home, Customize: a "Fill gaps" switch (on by default, remembered) lets smaller blocks move up into holes in the
+  grid, so a mix of sizes no longer leaves empty space.
+- Home chart blocks: the date slider under a Compare chart is left out in the small Home block, so the chart is not
+  squeezed.
+- Home no longer jumps around while it loads: Markets, watchlists and Portfolio keep their place with grey blocks
+  (a watchlist said "This list is empty" for a moment), and a stock block keeps room for its market cap line.
+- Home: an Alerts or Portfolio block with nothing to show yet stays out of sight outside Customize (it showed a bare
+  title); a stock block names its sector under the ticker instead of "Stock".
+- Search: "pe ratio" finds P/E, and "roic" offers the Screener sorted by ROIC before an unknown fund called ROIC.
+- Logos: a small ticker tile (in a list row) shows the first letter, readable instead of four tiny letters.
+- The refresh button says "Recalculating the statements with the newest data rules" while it does that.
+
 ### Fixed
+- The number keys 1 to 9 only switch tabs: on Home they opened a recently viewed stock, on Sectors and Settings a
+  link of the page.
+- Two app windows (or a browser next to the app) no longer undo each other's view choices and Home layout: each
+  saves only what it changed.
+- Update check: a failing or slow list of releases on GitHub no longer hides a new version, a version whose installer
+  is still being uploaded is not offered yet, and "no internet" is said in plain words.
+- Earnings tab of a company that reports in another currency: the fallback of the last four quarters (when Yahoo's
+  calendar is not there) is converted to US dollars too.
 - DCF for companies that lend to their customers (MercadoLibre, PayPal): their free cash flow leaves out the money
   they lend and counts customer money coming in, so the DCF made them look far too cheap. They now start from
   earnings (net income + depreciation - capex; the old starting points are one click away) and every projected
   year pays for the growth of the loan book (switch "Pay for the loan book", on by default). Press the refresh
   button on the stock once to get the new numbers.
+- DCF: PayPal (and similar lenders whose investing cash flow is positive) is now recognised as a lender too.
+- DCF: a company whose starting free cash flow is negative (Amazon after a big build-out year) no longer shows
+  projected bars going deeper into the red; the chart stops at the past and says the model needs a positive start.
 - The refresh button on a stock page also recalculates the company's statements when a newer version of the app
   added lines to them (like the loan lines above), so new numbers show up without recalculating by hand.
 - A company or ETF without a logo (like SMH) now shows a small tile with its ticker in the logo's place, in every

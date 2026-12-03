@@ -30,12 +30,12 @@ the Portfolio page (`src/pages/portfolio/`) and the stock page (`src/pages/stock
 | Loading: grey blocks in the page's shape | `StockSkeleton`, `TableSkeleton` (whole page), `TableBones` (a table inside a page), `Bone` | `components/app/Skeleton.tsx` |
 | A type-ahead box (type, pick a suggestion) | `useCombo(open, at, n)`: spread `input`, `list`, `option(i)` for screen readers | `lib/combo.ts` |
 | Copy a table to paste in Excel | `copyRows(rows)` next to the CSV button, toast "Copied" | `lib/utils.ts` |
-| A block on Home (its kinds, sizes, the saved layout) | `useHomeLayout()`, new kinds in `Block` / `FIXED` and `render` in `pages/Home.tsx` | `pages/dashboard/layout.ts` |
+| A block on Home (its kinds, sizes, the saved layout) | `useHomeLayout()`, new kinds in `Block` / `FIXED` and `render` in `pages/Home.tsx`; its title through `Section`, and what an empty block will show through `EditHint` (seen only while customizing) | `pages/dashboard/layout.ts`, `blocks.tsx` |
 | Remember an opened stock / ETF (Home and search) | `<TrackRecent t kind name />` next to `Title` | `lib/recent.ts` |
 | A company's / ETF's logo next to its ticker (`keep` in lists so tickers line up; `fallback` = what shows without one) | `Logo` | `components/app/Logo.tsx` |
 | Buttons | `Button` (variants: `outline` default, `default` = blue, `ghost`, `link`; sizes `sm`, `icon`) | `components/ui/button.tsx` |
 | Choose one of a few (1Y / 5Y, Bars / Lines) | `Segmented` (always give `label`) | `components/ui/segmented.tsx` |
-| Tabs of a page | `TabLinks`: each tab is its own address (`/portfolio/xray`) | `components/ui/tabs.tsx` |
+| Tabs of a page | `TabLinks`: each tab is its own address (`/portfolio/xray`); the keys 1–9 open its tabs (only a `TabLinks` row, marked `data-tabs`) | `components/ui/tabs.tsx` |
 | On / off | `Switch`, or `IconToggle` for an icon button | `components/ui/` |
 | Tooltip | `Hint` | `components/ui/tooltip.tsx` |
 | Green / red change badge | `ChangePill` | `components/ui/pill.tsx` |
@@ -98,6 +98,8 @@ Every switch, tab, sort order and range must be remembered across restarts, per 
   `ROWS` in `src/pages/Settings.tsx`; read it with `settings.x`, change it with `update({ x })`.
   The Settings search and the Ctrl+K search find it by itself.
 - Never use localStorage or sessionStorage: the app window forgets them.
+- `setPref` / `setPrefGroup` send only what changed (`prefs_changes`), so two windows never undo each other's choices.
+  Don't send the whole `prefs` object yourself.
 - Limits of the settings file: a value up to 2000 characters, 200 keys per group.
 
 ## A new page

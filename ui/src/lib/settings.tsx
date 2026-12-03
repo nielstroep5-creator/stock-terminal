@@ -48,6 +48,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [failed, setFailed] = useState(false)
   const latest = useRef<Settings | null>(null)
   const timer = useRef<number | undefined>(undefined)
+  // the view choices changed since the last save: only these go to the server, so a second window (or an old copy
+  // of the settings in this one) never overwrites what was chosen elsewhere
+  const pending = useRef<{ group: string; key?: string; value: unknown }[]>([])
+  const flush = useCallback(() => {
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      const changes = pending.current
+      pending.current = []
+      if (changes.length) api.put('/api/settings', { prefs_changes: changes }).catch(savePrefsFailed)
+    }, 400)
+  }, [])
 
   useEffect(() => {
     api
@@ -84,22 +95,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (groupObj[key] === value) return
     latest.current = { ...cur, prefs: { ...cur.prefs, [group]: { ...groupObj, [key]: value } } }
     setSettings(latest.current)
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => {
-      if (latest.current) api.put('/api/settings', { prefs: latest.current.prefs }).catch(savePrefsFailed)
-    }, 400)
-  }, [])
+    pending.current.push({ group, key, value })
+    flush()
+  }, [flush])
 
   const setPrefGroup = useCallback((group: string, value: PrefValue | Record<string, PrefValue>) => {
     const cur = latest.current
     if (!cur || JSON.stringify(cur.prefs[group]) === JSON.stringify(value)) return
     latest.current = { ...cur, prefs: { ...cur.prefs, [group]: value } }
     setSettings(latest.current)
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => {
-      if (latest.current) api.put('/api/settings', { prefs: latest.current.prefs }).catch(savePrefsFailed)
-    }, 400)
-  }, [])
+    pending.current.push({ group, value })
+    flush()
+  }, [flush])
 
   const value = useMemo<Ctx | null>(() => {
     if (!settings) return null

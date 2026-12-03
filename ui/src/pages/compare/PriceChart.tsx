@@ -208,10 +208,11 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact }: 
     if (ax) series.push(parts.tickSeries(ax))
     return {
       ...o,
-      grid: { left: 8, right: log ? 150 : 84, top: 20, bottom: 44, containLabel: true },
+      grid: { left: 8, right: log ? 150 : 84, top: 20, bottom: compact ? 8 : 44, containLabel: true },
       title: { show: false, text: fullTitle, left: 'center', top: 0, textStyle: { fontSize: 13, color: c.text } },
       legend: { show: false, left: 0, top: 22, textStyle: { color: c.text }, data: tickers },
-      dataZoom: [{ type: 'slider', height: 8, bottom: 14, brushSelect: false, filterMode: 'filter', showDetail: false, showDataShadow: false, borderColor: 'transparent', backgroundColor: c.border, fillerColor: c.primary, borderRadius: 4, handleIcon: 'path://M512 512m-448 0a448 448 0 1 0 896 0a448 448 0 1 0 -896 0Z', handleSize: 18, handleStyle: { color: '#ffffff', borderColor: c.primary, borderWidth: 4, shadowBlur: 3, shadowColor: 'rgba(0,0,0,.25)' }, moveHandleSize: 0 }],
+      // the small chart on Home: no date slider (the range is the saved chart's; open it in Compare to change it)
+      dataZoom: compact ? [] : [{ type: 'slider', height: 8, bottom: 14, brushSelect: false, filterMode: 'filter', showDetail: false, showDataShadow: false, borderColor: 'transparent', backgroundColor: c.border, fillerColor: c.primary, borderRadius: 4, handleIcon: 'path://M512 512m-448 0a448 448 0 1 0 896 0a448 448 0 1 0 -896 0Z', handleSize: 18, handleStyle: { color: '#ffffff', borderColor: c.primary, borderWidth: 4, shadowBlur: 3, shadowColor: 'rgba(0,0,0,.25)' }, moveHandleSize: 0 }],
       xAxis: { ...o.xAxis, type: 'category', data: keys, boundaryGap: false, ...parts.tickPlan(0, keys.length - 1, live()?.getWidth() ?? 1000) },
       yAxis: ax ? { ...o.yAxis, position: 'right', scale: false, min: ax.min, max: ax.max, axisLabel: { show: false }, splitLine: { show: false } } : { ...o.yAxis, position: 'right', axisLabel: { color: c.muted, fontSize: 11, formatter: (x: number) => roundPct(x) } },
       tooltip: {
@@ -230,7 +231,7 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact }: 
       series,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [m, parts, c, colors, log])
+  }, [m, parts, c, colors, log, compact])
 
   // dragging the zoom bar: every line starts again at 0% on the first day in view
   useEffect(() => { setView('') }, [option])

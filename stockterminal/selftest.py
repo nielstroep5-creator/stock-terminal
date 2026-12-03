@@ -886,6 +886,54 @@ def sector_pages():
     return "medians, ranks, losses left out, sectors and industries"
 
 
+def update_check():
+    """Update check with made-up GitHub answers: a lagging or failing release list, a release whose installer is not
+    uploaded yet, offline (nothing is downloaded)."""
+    import io
+    import json as js
+    from . import appupdate as A
+    from . import settings as st
+
+    def rel(tag, id, assets=True, pre=False):
+        return dict(id=id, tag_name=tag, prerelease=pre, draft=False, html_url="https://example.com/r", body="## Highlights\n- New\n",
+                    assets=[dict(name=f"Stock-Terminal-Setup-{tag[1:]}.exe", browser_download_url="https://example.com/s.exe"),
+                            dict(name=f"Stock-Terminal-{tag[1:]}-mac.zip", browser_download_url="https://example.com/m.zip")] if assets else [])
+    saved = (A.urllib.request.urlopen, A.__version__, A.mode, A._cache.copy())
+
+    def run(lst, latest, platform="win32"):
+        def fake(req, timeout=None):
+            ans = latest if req.full_url.endswith("/latest") else lst
+            if isinstance(ans, Exception):
+                raise ans
+            return io.BytesIO(js.dumps(ans).encode())
+        A.urllib.request.urlopen, A.__version__, A.mode = fake, "1.4.1", (lambda: "installed")
+        A._cache.clear()
+        old = A.sys.platform
+        A.sys.platform = platform
+        try:
+            return A.check(refresh=True)
+        finally:
+            A.sys.platform = old
+    try:
+        new, cur = rel("v1.4.2", 3), rel("v1.4.1", 2)
+        assert run([cur], new)["latest"] == "1.4.2", "the newest release missing from GitHub's list was not found"
+        assert run(OSError("HTTP Error 403: rate limit exceeded"), new)["available"], "a failing list hid the newest release"
+        r = run([rel("v1.4.2", 3, assets=False), cur], rel("v1.4.2", 3, assets=False))
+        assert not r["available"], "a release without its installer was offered"
+        r = run(OSError("getaddrinfo failed"), OSError("getaddrinfo failed"))
+        assert r.get("error") and "internet" in r["error"], f"offline error not in plain words: {r.get('error')}"
+    finally:
+        A.urllib.request.urlopen, A.__version__, A.mode = saved[0], saved[1], saved[2]
+        A._cache.clear()
+        A._cache.update(saved[3])
+    # view choices from two windows: each sends only what it changed, so neither undoes the other
+    p = {"ui2": {"home_layout": "[1]", "a": 1}, "charts": {"x": "t=AAPL"}}
+    p = st._apply_pref_changes(p, [{"group": "ui2", "key": "a", "value": 2}])
+    p = st._apply_pref_changes(p, [{"group": "charts", "value": {"y": "t=MSFT"}}, {"group": 5}])
+    assert p == {"ui2": {"home_layout": "[1]", "a": 2}, "charts": {"y": "t=MSFT"}}, f"view choices merged wrongly: {p}"
+    return "lagging or failing release list, installer not uploaded yet, offline, view choices of two windows"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -907,6 +955,7 @@ def main():
     check("own trades without Trading 212 (made-up prices)", own_trades)
     check("version and release notes agree", version_notes)
     check("company data from another copy (swap at start)", data_swap)
+    check("update check and saved view choices (made-up answers)", update_check)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

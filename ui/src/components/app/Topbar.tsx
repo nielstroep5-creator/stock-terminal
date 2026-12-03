@@ -65,7 +65,8 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
         setKeysOpen((o) => !o)
       } else if (!typing && !e.altKey && !e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key) && !document.querySelector('[role="dialog"]')) {
         // the n-th tab of the page's tab row (a stock: 1 Overview, 2 Financials, ...)
-        const tab = document.querySelectorAll<HTMLAnchorElement>('main nav a[href]')[0]?.closest('nav')?.querySelectorAll<HTMLAnchorElement>('a[href]')[+e.key - 1]
+        // only a real tab row (TabLinks): Home's recently viewed and the Sectors path are lists of links too
+        const tab = document.querySelector('main nav[data-tabs]')?.querySelectorAll<HTMLAnchorElement>('a[href]')[+e.key - 1]
         if (tab) {
           e.preventDefault()
           tab.click()

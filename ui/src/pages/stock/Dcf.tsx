@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Minus, Plus, RotateCcw } from 'lucide-react'
+import { Landmark, Minus, Plus, RotateCcw } from 'lucide-react'
+import { Bone } from '@/components/app/Skeleton'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Card } from '@/components/app/Page'
@@ -256,14 +257,28 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
       },
       series: [
         { name: 'Reported', type: 'bar', ...BAR_FIT, ...FOCUS_SELF, itemStyle: { color: c.primary, borderRadius: [3, 3, 0, 0] }, data: [...past, ...m.flows.map(() => null)] },
-        { name: 'Projected', type: 'bar', ...BAR_FIT, ...FOCUS_SELF, barGap: '-100%', itemStyle: { color: c.primary + 'b3', decal: STRIPES, borderRadius: [3, 3, 0, 0] }, data: [...past.map(() => null), ...m.flows.map((f) => f.fcf)] },
-        { name: 'Worth today', type: 'line', symbol: 'circle', symbolSize: 5, silent: true, lineStyle: { width: 1.5, type: 'dashed', color: c.muted }, itemStyle: { color: c.muted }, data: [...past.map(() => null), ...m.flows.map((f) => f.pv)] },
+        // nothing positive to grow: projecting a loss 10 years forward (a deeper loss every year) says nothing
+        { name: 'Projected', type: 'bar', ...BAR_FIT, ...FOCUS_SELF, barGap: '-100%', itemStyle: { color: c.primary + 'b3', decal: STRIPES, borderRadius: [3, 3, 0, 0] }, data: [...past.map(() => null), ...m.flows.map((f) => (base > 0 ? f.fcf : null))] },
+        { name: 'Worth today', type: 'line', symbol: 'circle', symbolSize: 5, silent: true, lineStyle: { width: 1.5, type: 'dashed', color: c.muted }, itemStyle: { color: c.muted }, data: [...past.map(() => null), ...m.flows.map((f) => (base > 0 ? f.pv : null))] },
       ],
     }
   }, [m, hist, base, sbc, lender, start, c, d]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const head = <div className="flex flex-wrap items-center gap-2">{switcher}</div>
-  if (!d) return <>{head}<Card><Empty>{q.isError ? 'Could not load the numbers for the DCF.' : 'Loading…'}</Empty></Card></>
+  if (!d)
+    return (
+      <>
+        {head}
+        {q.isError ? (
+          <Card><Empty>Could not load the numbers for the DCF.</Empty></Card>
+        ) : (
+          <div aria-busy className="flex flex-col gap-5">
+            <Bone className="h-[92px] rounded-xl" />
+            <div className="grid gap-5 lg:grid-cols-[340px_minmax(0,1fr)]"><Bone className="h-[420px] rounded-xl" /><Bone className="h-[420px] rounded-xl" /></div>
+          </div>
+        )}
+      </>
+    )
   if (!d.ok) return <>{head}<Card><Empty>No financial statements for {t}, so there is nothing to value.</Empty></Card></>
   if (d.kind)
     return (
@@ -300,13 +315,28 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         )}
       </div>
 
+      {ld && (
+        <Card className="flex items-start gap-3 p-4 text-[13px]">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground"><Landmark className="size-4" /></span>
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">{t} lends money to its customers, so this DCF works a little differently</div>
+            <p className="mt-0.5 text-muted-foreground">
+              It has a loan book of {usd(ld.loans)}. The money it lends out is not in its free cash flow, while the customer money flowing in is, so free
+              cash flow makes a lender look much cheaper than it is. That is why the model starts from earnings{canEarn ? '' : ' (here: free cash flow minus its credit losses)'} and
+              every projected year pays for the growth of the loan book. Free cash flow is one click away under "Starting point"; the switches below turn the loan book off or let
+              loan-backed debt pay for part of it.
+            </p>
+          </div>
+        </Card>
+      )}
+
       <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 md:grid-cols-4">
         <Stat label="Fair value per share" tip="What one share is worth if free cash flow grows the way you set it, valued at your discount rate." value={m && base > 0 ? money(m.perShare) : '–'} sub={m && base > 0 ? `equity ${usd(m.equity)}` : 'needs positive cash flow'} />
         <Stat label="Price" value={money(price)} sub={d.price_date ? day(d.price_date) : undefined} />
         <Stat
           label={upside !== null && base > 0 && upside < 0 ? 'Price above fair value' : 'Upside to fair value'}
           tip="Fair value against today's price. Positive: the model says the stock is cheap; negative: expensive."
-          value={<span className={tone(upside)}>{base > 0 ? pctSigned(upside, 1) : '–'}</span>}
+          value={<span className={base > 0 ? tone(upside) : undefined}>{base > 0 ? pctSigned(upside, 1) : '–'}</span>}
           sub={upside !== null && base > 0 ? (upside >= 0 ? 'cheaper than your model' : 'dearer than your model') : undefined}
         />
         <Stat
@@ -323,14 +353,14 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
             <Hint label={`The free cash flow year 1 grows from. Last 12 months, the average of the last 3 fiscal years (smooths out a lumpy year), or your own number.${canEarn ? ` Earnings (for a lender like ${t}): net income + depreciation − capex. Its cash flow also holds the customer money and loans flowing in and out, which grow with the business and are not profit.` : ''}`}>
-              <span tabIndex={0} className="w-fit cursor-help text-[13px] text-muted-foreground underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Starting free cash flow</span>
+              <span tabIndex={0} className="w-fit cursor-help text-[13px] text-muted-foreground underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">{start === 'earn' ? 'Starting point: earnings' : 'Starting free cash flow'}</span>
             </Hint>
             <div className="grow" />
             {start === 'own' ? <MoneyField value={saved.own ?? ttmFcf ?? 0} unit={unit} onChange={(v) => save({ own: v })} /> : <span className="num text-[13px] font-semibold">{usd(startFcf)}</span>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Segmented
-                label="Starting free cash flow"
+                label="Starting point"
                 value={start}
                 onChange={(v) => save({ start: v, own: v === 'own' ? (saved.own ?? ttmFcf ?? 0) : saved.own })}
                 options={[
@@ -341,6 +371,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
                 ]}
               />
             </div>
+            {start === 'earn' && <p className="text-xs text-muted-foreground">Net income already counts stock-based pay and credit losses as costs.</p>}
             {start !== 'own' && start !== 'earn' && (
               <label className="flex items-center gap-2 text-[13px]">
                 <Switch checked={sbc} onCheckedChange={(v) => save({ sbc: v })} aria-label="Count stock-based pay as a cost" />

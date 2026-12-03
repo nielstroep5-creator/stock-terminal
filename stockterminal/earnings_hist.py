@@ -370,6 +370,9 @@ def build(conn, ticker, company=None, today=None, refresh_now=False):
     if not results:                                       # Yahoo's calendar never came: the last four quarters
         for qe, est_, act in conn.execute("SELECT quarter_end, eps_estimate, eps_actual FROM earnings_surprises "
                                           "WHERE ticker=? ORDER BY quarter_end DESC", (t,)):
+            if cur != "USD":                               # Yahoo's numbers are in the reporting currency
+                fxr = rate(qe[:10])
+                est_, act = (est_ * fxr if est_ is not None and fxr else None), (act * fxr if act is not None and fxr else None)
             ep = pct(act, est_)
             qd = _day(qe)
             k = next(((fy, fq) for (fy, fq), v in qs.items() if qd and abs((_day(v["end"]) - qd).days) <= 20), None)
