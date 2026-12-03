@@ -1201,7 +1201,8 @@ def dcf(ticker: str, live: int = 0):
         bal = latest_by_item("financials", "item", cik, "FY",
                              ["cash_and_sti", "total_debt", "noncontrolling_interest", "shares_outstanding"])
     rows = q("SELECT fiscal_year fy, item, value, end_date FROM financials WHERE cik=? AND period_type='FY' "
-             "AND item IN ('fcf','revenue','sbc','credit_loss_provision') ORDER BY fiscal_year", (cik,))
+             "AND item IN ('fcf','revenue','sbc','credit_loss_provision','net_income','d_and_a','capex') "
+             "ORDER BY fiscal_year", (cik,))
     years = {}
     for r in rows:
         y = years.setdefault(r["fy"], dict(fy=r["fy"], end=r["end_date"]))
@@ -1271,7 +1272,11 @@ def _dcf_lender(cik, ttm):
     if lent <= 0 or outside < 0.5 * lent:                # the new loans are not under investing
         return None
     funded = bal.get("loan_funding_debt")
-    return dict(provision=prov, loans=loans, debt_share=min(1.0, funded / loans) if funded and funded > 0 else None,
+    # what the lender earns in cash without growing its balance sheet: net income (credit losses already taken
+    # off) + depreciation - capex. Its operating cash flow also holds the customer money and loans flowing in.
+    e = latest_by_item("financials", "item", cik, "FY" if ttm.get("from_fy") else "TTM", ["net_income", "d_and_a", "capex"])
+    earnings = (e["net_income"] + (e.get("d_and_a") or 0) - (e.get("capex") or 0)) if e.get("net_income") is not None else None
+    return dict(provision=prov, earnings=earnings, loans=loans, debt_share=min(1.0, funded / loans) if funded and funded > 0 else None,
                 lent_fy=dict(fy=years[-1], lent=lent, investing=outside))
 
 

@@ -16,9 +16,9 @@ import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
 type N = number | null | undefined
-type Year = { fy: number; end: string; fcf?: N; revenue?: N; sbc?: N; credit_loss_provision?: N }
+type Year = { fy: number; end: string; fcf?: N; revenue?: N; sbc?: N; credit_loss_provision?: N; net_income?: N; d_and_a?: N; capex?: N }
 /** A company that lends to its customers with the new loans under investing (MercadoLibre): see /api/dcf. */
-type Lender = { provision: number; loans: number; debt_share?: N; lent_fy: { fy: number; lent: number; investing: number } }
+type Lender = { provision: number; earnings?: N; loans: number; debt_share?: N; lent_fy: { fy: number; lent: number; investing: number } }
 export type DcfData = {
   ok: boolean
   reason?: string
@@ -39,7 +39,8 @@ export type DcfData = {
   lender?: Lender | null
 }
 
-type Start = 'ttm' | 'avg3' | 'own'
+/** earn (lenders only): net income + depreciation − capex, what it makes without growing its balance sheet */
+type Start = 'ttm' | 'avg3' | 'own' | 'earn'
 /** What one stock remembers (group "dcf", key = ticker): only what was changed, the rest follows the defaults. */
 type Saved = { start?: Start; own?: number; sbc?: boolean; g1?: number; g2?: number; lender?: boolean; lenderDebt?: boolean }
 /** loans / loanShare: a lender's loan book, and the part of its growth that costs the shareholders cash (0 = not counted). */
@@ -197,20 +198,22 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
   const sug = useMemo(() => (d?.ok ? suggested(d) : null), [d])
   const g1 = saved.g1 ?? sug?.g ?? 0.05
   const g2 = saved.g2 ?? r1(Math.round(((g1 + gt) / 2) * 200) / 200)
-  const start: Start = saved.start ?? 'ttm'
+  const ld = d?.lender ?? null
+  const canEarn = typeof ld?.earnings === 'number'
+  const start: Start = saved.start === 'earn' && !canEarn ? 'ttm' : (saved.start ?? (canEarn ? 'earn' : 'ttm'))
   const sbc = saved.sbc ?? false
 
   const hist = d?.history ?? []
   const last3 = hist.slice(-3)
   const avg = (k: 'fcf' | 'sbc' | 'credit_loss_provision') => (last3.length ? last3.reduce((a, y) => a + (y[k] ?? 0), 0) / last3.length : null)
   const ttmFcf = d?.ttm.fcf ?? null
-  const startFcf = start === 'avg3' ? avg('fcf') : start === 'own' ? (saved.own ?? ttmFcf) : ttmFcf
-  const sbcAmt = start === 'avg3' ? avg('sbc') : start === 'own' ? 0 : (d?.ttm.sbc ?? null)
-  // a lender (MercadoLibre): free cash flow minus its credit losses, and every year pays for the growth of its loan book
-  const ld = d?.lender ?? null
+  const startFcf = start === 'avg3' ? avg('fcf') : start === 'own' ? (saved.own ?? ttmFcf) : start === 'earn' ? (ld?.earnings ?? 0) : ttmFcf
+  const sbcAmt = start === 'avg3' ? avg('sbc') : start === 'own' || start === 'earn' ? 0 : (d?.ttm.sbc ?? null)
+  // a lender (MercadoLibre): free cash flow minus its credit losses (or its earnings), and every year pays for the
+  // growth of its loan book
   const lender = !!ld && (saved.lender ?? true)
   const lenderDebt = lender && !!ld?.debt_share && (saved.lenderDebt ?? false)
-  const lossAmt = !lender || start === 'own' ? 0 : start === 'avg3' ? (avg('credit_loss_provision') ?? 0) : (ld?.provision ?? 0)
+  const lossAmt = !lender || start === 'own' || start === 'earn' ? 0 : start === 'avg3' ? (avg('credit_loss_provision') ?? 0) : (ld?.provision ?? 0)
   const base = (startFcf ?? 0) - (sbc && sbcAmt ? sbcAmt : 0) - lossAmt
   const unit: 1e6 | 1e9 = Math.abs(ttmFcf ?? 0) >= 1e9 ? 1e9 : 1e6
 
@@ -225,7 +228,14 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
   const option = useMemo(() => {
     if (!m) return null
     const labels = [...hist.map((y) => `FY${String(y.fy).slice(2)}`), d?.ttm.from_fy ? 'Start' : 'TTM', ...m.flows.map((_, i) => `Yr ${i + 1}`)]
-    const past = [...hist.map((y) => (y.fcf ?? 0) - (sbc ? (y.sbc ?? 0) : 0) - (lender ? (y.credit_loss_provision ?? 0) : 0)), base]
+    const past = [
+      ...hist.map((y) =>
+        start === 'earn'
+          ? (y.net_income ?? 0) + (y.d_and_a ?? 0) - (y.capex ?? 0)
+          : (y.fcf ?? 0) - (sbc ? (y.sbc ?? 0) : 0) - (lender ? (y.credit_loss_provision ?? 0) : 0),
+      ),
+      base,
+    ]
     const o = baseOption(c)
     const nPast = past.length
     return {
@@ -237,7 +247,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         ...o.tooltip, ...BAR_TIP,
         formatter: (ps: { dataIndex: number }[]) => {
           const i = ps[0].dataIndex
-          if (i < nPast) return `<b>${i < hist.length ? `FY${hist[i].fy}` : 'Starting point'}</b><br>Free cash flow${sbc ? ' after stock pay' : ''}${lender ? ' after credit losses' : ''}: <b>${usd(past[i])}</b>`
+          if (i < nPast) return `<b>${i < hist.length ? `FY${hist[i].fy}` : 'Starting point'}</b><br>${start === 'earn' ? 'Net income + depreciation − capex' : `Free cash flow${sbc ? ' after stock pay' : ''}${lender ? ' after credit losses' : ''}`}: <b>${usd(past[i])}</b>`
           const f = m.flows[i - nPast]
           const g = growthOf(x, i - nPast + 1)
           const lent = f.loans ? `<br>of which growth of the loan book: <b>${usd(-f.loans)}</b>` : ''
@@ -250,7 +260,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         { name: 'Worth today', type: 'line', symbol: 'circle', symbolSize: 5, silent: true, lineStyle: { width: 1.5, type: 'dashed', color: c.muted }, itemStyle: { color: c.muted }, data: [...past.map(() => null), ...m.flows.map((f) => f.pv)] },
       ],
     }
-  }, [m, hist, base, sbc, lender, c, d]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [m, hist, base, sbc, lender, start, c, d]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const head = <div className="flex flex-wrap items-center gap-2">{switcher}</div>
   if (!d) return <>{head}<Card><Empty>{q.isError ? 'Could not load the numbers for the DCF.' : 'Loading…'}</Empty></Card></>
@@ -311,7 +321,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         <Card className="flex flex-col gap-3 p-4">
           <H2 className="mb-0">Your assumptions</H2>
           <div className="flex flex-col gap-2">
-            <Hint label="The free cash flow year 1 grows from. Last 12 months, the average of the last 3 fiscal years (smooths out a lumpy year), or your own number.">
+            <Hint label={`The free cash flow year 1 grows from. Last 12 months, the average of the last 3 fiscal years (smooths out a lumpy year), or your own number.${canEarn ? ` Earnings (for a lender like ${t}): net income + depreciation − capex. Its cash flow also holds the customer money and loans flowing in and out, which grow with the business and are not profit.` : ''}`}>
               <span tabIndex={0} className="w-fit cursor-help text-[13px] text-muted-foreground underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Starting free cash flow</span>
             </Hint>
             <div className="flex flex-wrap items-center gap-2">
@@ -320,6 +330,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
                 value={start}
                 onChange={(v) => save({ start: v, own: v === 'own' ? (saved.own ?? ttmFcf ?? 0) : saved.own })}
                 options={[
+                  ...(canEarn ? [{ value: 'earn' as const, label: 'Earnings' }] : []),
                   { value: 'ttm', label: d.ttm.from_fy ? `FY${d.ttm.from_fy}` : 'Last 12m' },
                   ...(last3.length === 3 ? [{ value: 'avg3' as const, label: '3Y avg' }] : []),
                   { value: 'own', label: 'Own' },
@@ -328,7 +339,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
               <div className="grow" />
               {start === 'own' ? <MoneyField value={saved.own ?? ttmFcf ?? 0} unit={unit} onChange={(v) => save({ own: v })} /> : <span className="num text-[13px] font-semibold">{usd(startFcf)}</span>}
             </div>
-            {start !== 'own' && (
+            {start !== 'own' && start !== 'earn' && (
               <label className="flex items-center gap-2 text-[13px]">
                 <Switch checked={sbc} onCheckedChange={(v) => save({ sbc: v })} aria-label="Count stock-based pay as a cost" />
                 <Hint label="Free cash flow does not count shares handed to employees as a cost, but they dilute you. On: stock-based pay is taken off the starting cash flow.">
@@ -342,7 +353,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
               <>
                 <label className="flex items-center gap-2 text-[13px]">
                   <Switch checked={lender} onCheckedChange={(v) => save({ lender: v })} aria-label="Pay for the loan book" />
-                  <Hint label={`${t} lends money to its customers. Its operating cash flow adds back the expected loan losses as "non-cash", and the money it lends out sits under investing, so free cash flow never pays for the loans. On: the credit losses come off the starting cash flow, and every projected year also pays for the growth of the loan book (loan book × that year's growth). At 0% growth that costs nothing extra.`}>
+                  <Hint label={`${t} lends money to its customers. Its operating cash flow adds back the expected loan losses as "non-cash", and the money it lends out sits under investing, so free cash flow never pays for the loans. On: the credit losses come off the starting free cash flow (Earnings already has them as a cost), and every projected year also pays for the growth of the loan book (loan book × that year's growth). At 0% growth that costs nothing extra.`}>
                     <span tabIndex={0} className="cursor-help underline decoration-dotted decoration-border underline-offset-4 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">Pay for the loan book</span>
                   </Hint>
                   <div className="grow" />
@@ -358,7 +369,8 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
                 ) : null}
                 {lender && (
                   <p className="text-xs text-muted-foreground">
-                    {start !== 'own' && <>Free cash flow {usd(startFcf)} − credit losses {usd(lossAmt)}{sbc && sbcAmt ? <> − stock pay {usd(sbcAmt)}</> : null} = {usd(base)}. </>}
+                    {start === 'earn' && <>Net income + depreciation − capex = {usd(base)} (credit losses and stock pay are already costs in net income). </>}
+                    {start !== 'own' && start !== 'earn' && <>Free cash flow {usd(startFcf)} − credit losses {usd(lossAmt)}{sbc && sbcAmt ? <> − stock pay {usd(sbcAmt)}</> : null} = {usd(base)}. </>}
                     Each year also pays for the growth of the {usd(ld.loans)} loan book{lenderDebt ? `, ${fmt(1 - (ld.debt_share ?? 0), 'pct')} of it` : ''}.
                   </p>
                 )}
@@ -396,7 +408,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         </Card>
 
         <Card className="min-w-0 p-4">
-          <H2 side={<span className="text-xs text-muted-foreground">{[sbc ? 'Free cash flow after stock-based pay' : 'Free cash flow', lender ? 'after credit losses and loan growth' : ''].filter(Boolean).join(' ')} · dashed: worth today</span>}>Free cash flow, past and projected</H2>
+          <H2 side={<span className="text-xs text-muted-foreground">{start === 'earn' ? `Net income + depreciation − capex${lender ? ', after loan growth' : ''}` : [sbc ? 'Free cash flow after stock-based pay' : 'Free cash flow', lender ? 'after credit losses and loan growth' : ''].filter(Boolean).join(' ')} · dashed: worth today</span>}>Free cash flow, past and projected</H2>
           {option ? <EChart option={option} className="h-[300px]" focusPeriod /> : <Empty>Set a discount rate above the long-term growth.</Empty>}
           <div className="mt-3 grid gap-x-6 sm:grid-cols-2">
             <Kv label="Past 5 years, free cash flow" tip="Yearly growth over the last five fiscal years.">{d.cagr.fcf != null ? `${pctSigned(d.cagr.fcf, 1)} a year` : '–'}</Kv>
