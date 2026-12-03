@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
@@ -13,6 +13,8 @@ const theme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' 
 
 // Tickers without a logo, so a list that draws again doesn't ask the server again.
 const none = new Set<string>()
+// Logos that have loaded once: drawn at once from then on, without the ticker tile in between.
+const seen = new Set<string>()
 
 /**
  * A company's or ETF's logo (stockterminal/logos.py, downloaded once into data/logos). Shown next to the ticker,
@@ -31,6 +33,16 @@ export function Logo({ t, size = 20, fallback, className }: {
   const { settings } = useSettings()
   const bg = useSyncExternalStore(subscribe, theme)
   const [, redraw] = useState(0)
+  const [loaded, setLoaded] = useState(false)
+  // a logo that takes long (downloaded for the first time) shows the ticker tile meanwhile; a stored one comes
+  // within a blink, and a tile flashing by on every start would look nervous
+  const [slow, setSlow] = useState(false)
+  const k = (t || '').toUpperCase()
+  useEffect(() => {
+    if (seen.has(k) || none.has(k)) return
+    const id = window.setTimeout(() => setSlow(true), 350)
+    return () => window.clearTimeout(id)
+  }, [k])
   const style = settings.logo_style ?? 'dark'
   if (!t || settings.show_logos === false) {
     return fallback ?? null
@@ -46,11 +58,14 @@ export function Logo({ t, size = 20, fallback, className }: {
       loading="lazy"
       decoding="async"
       draggable={false}
-      className="size-full object-contain"
+      className={cn('size-full object-contain', !seen.has(key) && !loaded && slow && 'opacity-0')}
       onLoad={(e) => {
         if (e.currentTarget.naturalWidth <= 1) {
           none.add(key) // the server's "no logo" answer is an empty 1x1 picture
           redraw((n) => n + 1)
+        } else {
+          seen.add(key)
+          setLoaded(true)
         }
       }}
       onError={() => {
@@ -59,6 +74,15 @@ export function Logo({ t, size = 20, fallback, className }: {
       }}
     />
   )
+  // the first time a logo is fetched (it is downloaded then, a second or two) the ticker tile shows in its place
+  const waiting = !seen.has(key) && !loaded
+  if (waiting && slow)
+    return (
+      <span className={cn('relative inline-flex shrink-0', className)} style={{ width: size, height: size }}>
+        <TickerTile t={key} size={size} style={style} />
+        <span className="absolute inset-0">{img}</span>
+      </span>
+    )
   if (style === 'plain') return <span className={cn('inline-flex shrink-0', className)} style={{ width: size, height: size }}>{img}</span>
   return (
     <span
