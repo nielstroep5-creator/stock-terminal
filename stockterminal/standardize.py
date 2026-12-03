@@ -29,6 +29,7 @@ from .mapping import BANK_MARKERS, INDUSTRY_SIC, NOT_FOR_INSURERS
 BANK_ITEMS = [i["key"] for i in ITEMS if i["bank"]]
 INSURER_ITEMS = [i["key"] for i in ITEMS if i["insurer"]]
 REIT_ITEMS = [i["key"] for i in ITEMS if i["reit"]]
+NONBANK_ITEMS = [i["key"] for i in ITEMS if i["nonbank"]]
 
 
 def industry_of(conn, cik):
@@ -1671,7 +1672,7 @@ def standardize_company(conn, cik, ticker):
     fy_keys = sorted(pk for pk in results if pk[0] == "FY" and results[pk])
     bank = bool(fy_keys) and all(m in results[fy_keys[-1]] for m in BANK_MARKERS)
     # for a bank the generic interest lines are replaced by the bank's total interest lines
-    drop = list(BANK_ITEMS if not bank else ("interest_income", "interest_expense", "ebitda"))
+    drop = list(BANK_ITEMS if not bank else ("interest_income", "interest_expense", "ebitda", *NONBANK_ITEMS))
     # insurer / REIT lines only for those; an insurer has no gross profit or operating income
     industry = None if bank else industry_of(conn, cik)
     drop += [k for k in INSURER_ITEMS if industry != "insurer"]

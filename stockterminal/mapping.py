@@ -26,6 +26,7 @@ Each item:
   bank       (optional) True = only kept for banks (see is_bank); banks get these lines instead
              of gross profit / operating income, which a bank does not have.
   insurer / reit  (optional) True = only kept for insurers / REITs (see INDUSTRY_SIC).
+  nonbank    (optional) True = dropped for banks (they have their own line for it).
 """
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
@@ -253,6 +254,17 @@ ITEMS = [
          tags=["LoansAndLeasesReceivableNetReportedAmount",
                "FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss"],
          formulas=["loans_gross - loan_loss_allowance"]),
+    # Loans a company that is not a bank makes to its customers (MercadoLibre's Mercado Pago, PayPal, SoFi).
+    # The DCF uses it: a growing loan book costs cash that free cash flow does not show (see /api/dcf).
+    dict(key="loans_receivable", label="Loans Receivable", statement="balance", kind="instant", nonbank=True,
+         tags=["NotesReceivableNet", "LoansAndLeasesReceivableNetReportedAmount",
+               "FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss",
+               "NotesAndLoansReceivableNetCurrent + NotesAndLoansReceivableNetNoncurrent",
+               "NotesAndLoansReceivableNetCurrent"]),
+    # Debt backed by such loans (securitizations, warehouse lines): a lender funds part of a growing loan book
+    # with it, so the DCF can count only the rest as a cost (switch on the DCF).
+    dict(key="loan_funding_debt", label="Loan-backed Debt", statement="balance", kind="instant", nonbank=True,
+         tags=["CollateralizedFinancings", "WarehouseAgreementBorrowings"]),
     dict(key="total_current_assets", label="Total Current Assets", statement="balance", kind="instant",
          tags=["AssetsCurrent"]),
     dict(key="long_term_investments", label="Long-term Investments", statement="balance", kind="instant",
@@ -347,6 +359,13 @@ ITEMS = [
     dict(key="sbc", label="Stock-based Compensation", statement="cashflow", kind="flow",
          tags=["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense", "ext:sbc"],
          statement_label=r"^(stock|share)[- ]based compensation"),
+    # Expected loan / bad-debt losses, added back in operating cash flow as "non-cash". For a lender whose new
+    # loans sit under investing (MercadoLibre) this is the yearly cost of its loan book (see /api/dcf).
+    dict(key="credit_loss_provision", label="Provision for Credit Losses", statement="cashflow", kind="flow",
+         nonbank=True, tags=["ProvisionForDoubtfulAccounts", "ProvisionForLoanLeaseAndOtherLosses",
+                             "ProvisionForLoanAndLeaseLosses", "ProvisionForCreditLosses",
+                             "ProvisionForLoanLossesExpensed", "ext:credit_loss_provision"],
+         statement_label=r"^provisions? for (doubtful accounts|credit losses|loan losses|transaction and (credit|loan) losses)"),
     dict(key="operating_cf", label="Operating Cash Flow", statement="cashflow", kind="flow",
          tags=["NetCashProvidedByUsedInOperatingActivities",
                "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"]),
@@ -411,3 +430,4 @@ for _i in ITEMS:
     _i.setdefault("bank", False)
     _i.setdefault("insurer", False)
     _i.setdefault("reit", False)
+    _i.setdefault("nonbank", False)
