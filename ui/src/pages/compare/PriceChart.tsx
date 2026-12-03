@@ -22,7 +22,8 @@ const when = (ts: Key) => new Date(+ts * 1000).toLocaleString('en-US', { timeZon
 const roundPct = (r: number) => {
   const v = r * 100
   const a = Math.abs(v)
-  return (v > 0 ? '+' : v < 0 ? '-' : '') + (a >= 100 ? Math.round(a).toLocaleString('en-US') : +a.toFixed(1)) + '%'
+  // past +10,000% a short form (+19.9K%): the long ones ran into the line labels
+  return (v > 0 ? '+' : v < 0 ? '−' : '') + (a >= 10000 ? `${+(a / 1000).toFixed(a >= 100000 ? 0 : 1)}K` : a >= 100 ? Math.round(a).toLocaleString('en-US') : +a.toFixed(1)) + '%'
 }
 const sgn = (v: number) => (Math.abs(v) >= 10 ? roundPct(v) : (v > 0 ? '+' : '') + fmt(v, 'pct2'))
 const UNITS: [string, number][] = [['day', 1], ['week', 1], ['week', 2], ['month', 1], ['month', 2], ['month', 3], ['month', 6], ['year', 1], ['year', 2], ['year', 5], ['year', 10]]
@@ -137,7 +138,7 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact }: 
       while (ticks.length > 8) ticks = ticks.filter((x, i) => i % 2 === 0 || x === 1)
       return { min: lo, max: hi, ticks }
     }
-    const tickSeries = (ax: { ticks: number[] }) => ({ name: '', type: 'line', data: [], silent: true, tooltip: { show: false }, markLine: { symbol: 'none', silent: true, animation: false, lineStyle: { color: c.border, type: 'solid', width: 1 }, label: { position: 'end', color: c.muted, fontSize: 11 }, data: ax.ticks.map((x) => ({ yAxis: Math.log10(x), label: { formatter: roundPct(x - 1) } })) } })
+    const tickSeries = (ax: { ticks: number[] }) => ({ name: '', type: 'line', data: [], silent: true, tooltip: { show: false }, markLine: { symbol: 'none', silent: true, animation: false, lineStyle: { color: c.border, type: 'solid', width: 1 }, label: { position: 'start', color: c.muted, fontSize: 11 }, data: ax.ticks.map((x) => ({ yAxis: Math.log10(x), label: { formatter: roundPct(x - 1) } })) } })
     // dates on calendar boundaries with a step that fits the days in view and the width of the chart
     const tickPlan = (a: number, b: number, w: number) => {
       const room = Math.max(4, Math.floor((w - 160) / 80))
@@ -208,7 +209,7 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact }: 
     if (ax) series.push(parts.tickSeries(ax))
     return {
       ...o,
-      grid: { left: 8, right: log ? 150 : 84, top: 20, bottom: compact ? 8 : 44, containLabel: true },
+      grid: { left: log ? 70 : 8, right: 92, top: 20, bottom: compact ? 8 : 44, containLabel: true },
       title: { show: false, text: fullTitle, left: 'center', top: 0, textStyle: { fontSize: 13, color: c.text } },
       legend: { show: false, left: 0, top: 22, textStyle: { color: c.text }, data: tickers },
       // the small chart on Home: no date slider (the range is the saved chart's; open it in Compare to change it)
@@ -261,7 +262,7 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact }: 
       const ds = m.build(0)
       return [csvLine(['Date', ...tickers]), ...m.keys.map((k, i) => csvLine([intra ? when(k) : k, ...ds.map((d) => (d[i]?.value === null || d[i] === undefined ? '' : +(((log ? 10 ** (d[i].value as number) - 1 : (d[i].value as number)) * 100).toFixed(4)))) ]))].join('\r\n')
     },
-    png: () => {
+    png: async () => {
       const ch = live()
       if (!ch) return null
       ch.setOption({ title: { show: true, text: view || fullTitle }, legend: { show: true }, grid: { top: 64 } })

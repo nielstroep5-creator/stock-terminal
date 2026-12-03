@@ -92,6 +92,8 @@ export const BAR_TIP = { axisPointer: { type: 'none' } }
 
 // the series under the mouse right now (one chart is hovered at a time), read by axisTip
 let hovered: string | null = null
+/** The name of the series under the mouse (for a tooltip that builds its own rows, like Compare's). */
+export const hoveredSeries = () => hovered
 const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 type TipParam = { seriesName: string; seriesIndex: number; color: string; value: unknown; axisValueLabel: string }
 

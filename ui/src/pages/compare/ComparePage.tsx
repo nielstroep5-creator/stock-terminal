@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Bookmark, BookmarkPlus, Pin, ChartColumn, ChartLine, Check, ChevronDown, Eye, EyeOff, FileSpreadsheet, Hash, ImageDown, Maximize2, Minimize2, Pencil, Plus, Search, Telescope, Trash2, X } from 'lucide-react'
+import { Bookmark, BookmarkPlus, Pin, ChartColumn, ChartLine, Check, ChevronDown, Eye, EyeOff, FileSpreadsheet, Hash, ImageDown, Maximize2, Minimize2, Pencil, Plus, Search, Telescope, Trash2, TrendingUp, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
@@ -16,7 +16,8 @@ import { niceName } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
-import { FinChart, Shape } from './FinChart'
+import { FinChart, Shape, hasEstimates } from './FinChart'
+import { ABOUT, matchNumbers } from './numbers'
 import type { Exporter } from './FinChart'
 import { PriceChart } from './PriceChart'
 import { SideBySide } from './SideBySide'
@@ -31,21 +32,24 @@ const itemCls = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left
 const chip = 'inline-flex h-8 items-center gap-1.5 rounded-md border bg-card pr-1 pl-2 text-[13px]'
 const chipBtn = 'rounded p-1 text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
 
-/** Every number you can chart, by group, filtered by what you type. Arrow keys and Enter work from the input above it. */
-function NumberList({ groups, q, at, current, onPick, onHover }: { groups: FieldGroup[]; q: string; at: number; current?: string; onPick: (key: string) => void; onHover: (i: number) => void }) {
-  const shown = matchNumbers(groups, q)
+/** Every number you can chart, by group, best match first for what you type, each with a line on what it is.
+    Arrow keys and Enter work from the input above it; the list itself is not a row of Tab stops. */
+function NumberList({ shown, at, current, onPick, onHover, option }: { shown: ReturnType<typeof matchNumbers>; at: number; current?: string; onPick: (key: string) => void; onHover: (i: number) => void; option: (i: number) => object }) {
   let group = ''
-  if (!shown.length) return <div className="px-2 py-4 text-center text-[13px] text-muted-foreground">No number with that name</div>
+  if (!shown.length) return <div className="px-2 py-4 text-center text-[13px] text-muted-foreground">No number with that name. Try another word, like "sales", "profit" or "yield".</div>
   return (
     <>
       {shown.map((f, i) => {
-        const head = f.group !== group ? ((group = f.group), <div className={cn(label11, 'px-2 pt-2 pb-1')}>{f.group}</div>) : null
+        const head = f.group !== group ? ((group = f.group), <div aria-hidden className={cn(label11, 'px-2 pt-2 pb-1')}>{f.group}</div>) : null
         return (
-          <div key={f.key}>
+          <div key={`${f.group}:${f.key}`}>
             {head}
-            <button type="button" ref={i === at ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(f.key)} onMouseMove={() => i !== at && onHover(i)} className={cn(itemCls, i === at && 'bg-secondary')}>
-              <span className="flex-1">{f.label}</span>
-              {f.key === current && <Check className="size-3.5 text-primary" />}
+            <button type="button" {...option(i)} ref={i === at ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(f.key)} onMouseMove={() => i !== at && onHover(i)} className={cn(itemCls, 'items-start', i === at && 'bg-secondary')}>
+              <span className="min-w-0 flex-1">
+                <span className="block">{f.label}</span>
+                {ABOUT[f.key] && <span className="block truncate text-xs text-muted-foreground">{ABOUT[f.key]}</span>}
+              </span>
+              {f.key === current && <Check className="mt-0.5 size-3.5 text-primary" />}
             </button>
           </div>
         )
@@ -53,31 +57,29 @@ function NumberList({ groups, q, at, current, onPick, onHover }: { groups: Field
     </>
   )
 }
-function matchNumbers(groups: FieldGroup[], q: string) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-  return groups.flatMap((g) => g.fields.map((f) => ({ ...f, group: g.group }))).filter((f) => words.every((w) => `${f.label} ${f.group}`.toLowerCase().includes(w)))
-}
-/** An input with the list of numbers under it. */
+/** An input with the list of numbers under it (typed words like "sales", "fcf" or "pe" work too). */
 function NumberSearch({ groups, current, onPick, placeholder, autoFocus, floating }: { groups: FieldGroup[]; current?: string; onPick: (key: string) => void; placeholder: string; autoFocus?: boolean; floating?: boolean }) {
   const [q, setQ] = useState('')
   const [at, setAt] = useState(0)
   const [open, setOpen] = useState(!floating)
-  const shown = matchNumbers(groups, q)
-  const pick = (k: string) => { onPick(k); setQ(''); if (floating) setOpen(false) }
+  const shown = useMemo(() => matchNumbers(groups, q), [groups, q])
+  const combo = useCombo(open, at, shown.length)
+  const pick = (k: string) => { onPick(k); setQ(''); setAt(0); if (floating) setOpen(false) }
   return (
     <div className={cn('relative', floating && 'min-w-64 flex-1')}>
       <Search className="pointer-events-none absolute top-[17px] left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
-        value={q} autoFocus={autoFocus} placeholder={placeholder} spellCheck={false} autoComplete="off" aria-label={placeholder} className="pl-8"
+        value={q} autoFocus={autoFocus} placeholder={placeholder} spellCheck={false} autoComplete="off" aria-label={placeholder} className="pl-8" {...combo.input}
         onChange={(e) => { setQ(e.target.value); setAt(0); setOpen(true) }} onFocus={() => setOpen(true)} onBlur={() => floating && window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, shown.length - 1)) }
+          if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setAt((i) => Math.min(i + 1, shown.length - 1)) }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)) }
-          else if (e.key === 'Enter' && shown[at]) pick(shown[at].key)
+          else if (e.key === 'Enter' && shown[at]) { e.preventDefault(); pick(shown[at].key) }
           else if (e.key === 'Escape' && floating) setOpen(false)
+          else if (e.key === 'Tab' && floating) setOpen(false)
         }}
       />
-      {open && <div className={cn('max-h-[360px] overflow-y-auto p-1', floating && 'absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover shadow-lg')}><NumberList groups={groups} q={q} at={at} current={current} onPick={pick} onHover={setAt} /></div>}
+      {open && <div {...combo.list} aria-label="Numbers" className={cn('max-h-[360px] overflow-y-auto p-1', floating && 'absolute top-full left-0 z-40 mt-1 w-full min-w-80 rounded-lg border bg-popover shadow-lg')}><NumberList shown={shown} at={at} current={current} onPick={pick} onHover={setAt} option={combo.option} /></div>}
     </div>
   )
 }
@@ -87,10 +89,18 @@ function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHi
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState(0)
-  const { data: hits = [] } = useQuery({ queryKey: ['find', q], queryFn: () => api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(q)}&limit=8`), enabled: q.trim().length > 0, placeholderData: keepPreviousData })
+  const { data: hits = [], isPlaceholderData, isFetching } = useQuery({ queryKey: ['find', q], queryFn: () => api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(q)}&limit=8`), enabled: q.trim().length > 0, placeholderData: keepPreviousData })
   const shown = q.trim() ? hits : []
   const combo = useCombo(open, at, shown.length)
   const pick = (h: SearchHit) => { onPick(h); setQ(''); setOpen(false) }
+  // Enter before the suggestions are there: look the ticker up and add it when it is an exact match
+  const quick = async () => {
+    const want = q.trim().toUpperCase()
+    if (!want) return
+    const got = await api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(want)}&limit=8`).catch(() => [] as SearchHit[])
+    const hit = got.find((h) => h.ticker.toUpperCase() === want) ?? got[0]
+    if (hit) pick(hit)
+  }
   return (
     <div className="relative min-w-64 flex-1">
       <Plus className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -100,7 +110,7 @@ function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHi
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, shown.length - 1)) }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)) }
-          else if (e.key === 'Enter' && shown[at]) pick(shown[at])
+          else if (e.key === 'Enter') { if (shown[at] && !isPlaceholderData && !isFetching) pick(shown[at]); else void quick() }
           else if (e.key === 'Escape') setOpen(false)
         }}
       />
@@ -120,11 +130,22 @@ function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHi
   )
 }
 
-function SavedCharts({ charts, onOpen, onChange }: { charts: Record<string, string>; onOpen: (query: string) => void; onChange: (charts: Record<string, string>) => void }) {
+/** What a saved chart holds, in a few words: "AAPL, MSFT · Revenue + Gross margin · annual". */
+function describe(q: string, labelOf: (k: string) => string) {
+  const ch = readChart(new URLSearchParams(q))
+  const ts = ch.t.length > 4 ? `${ch.t.slice(0, 4).join(', ')} +${ch.t.length - 4}` : ch.t.join(', ')
+  const what = ch.v === 'price' ? `${ch.pm === 'total' ? 'total return' : 'price'} · ${ch.r}` : `${ch.f.map(labelOf).join(' + ')} · ${{ FY: 'annual', Q: 'quarterly', TTM: 'TTM' }[ch.p]}`
+  return `${ts || 'no companies'} · ${what}`
+}
+
+function SavedCharts({ charts, onOpen, onChange, labelOf }: { charts: Record<string, string>; onOpen: (query: string) => void; onChange: (charts: Record<string, string>) => void; labelOf: (k: string) => string }) {
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState('')
   const [name, setName] = useState('')
-  const names = Object.keys(charts).sort((a, b) => a.localeCompare(b))
+  const [find, setFind] = useState('')
+  const all = Object.keys(charts).sort((a, b) => a.localeCompare(b))
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean)
+  const names = all.filter((n) => { const text = `${n} ${describe(charts[n], labelOf)}`.toLowerCase(); return words.every((w) => text.includes(w)) })
   const home = useHomeLayout()
   const toast = useToast()
   // a chart on Home follows its saved chart: renamed with it, taken off Home when it is deleted
@@ -145,18 +166,23 @@ function SavedCharts({ charts, onOpen, onChange }: { charts: Record<string, stri
     else { home.add({ id: newId(), kind: 'chart', size: 'm', name: n, q: charts[n] }); toast(`"${n}" is now on Home`) }
   }
   return (
-    <Popover open={open} onOpenChange={(o) => { setOpen(o); setRenaming('') }}>
-      <PopoverTrigger asChild><Button><Bookmark /> Saved charts{names.length ? <span className="num rounded bg-secondary px-1.5 text-[11px] text-muted-foreground">{names.length}</span> : null}</Button></PopoverTrigger>
-      <PopoverContent className="max-h-[420px] w-80 overflow-y-auto p-1">
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); setRenaming(''); setFind('') }}>
+      <PopoverTrigger asChild><Button><Bookmark /> Saved charts{all.length ? <span className="num rounded bg-secondary px-1.5 text-[11px] text-muted-foreground">{all.length}</span> : null}</Button></PopoverTrigger>
+      <PopoverContent className="max-h-[460px] w-96 overflow-y-auto p-1">
         <div className={cn(label11, 'px-2 pt-1 pb-1.5')}>Saved charts</div>
-        {!names.length && <div className="px-2 py-3 text-[13px] text-muted-foreground">No saved charts yet. Use "Save chart" to keep the current one.</div>}
+        {all.length > 6 && <Input autoFocus value={find} placeholder="Find a chart: name, ticker or number" aria-label="Find a saved chart" spellCheck={false} className="mx-1 mb-1 h-8 w-[calc(100%-0.5rem)]" onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && names[0]) { setOpen(false); onOpen(charts[names[0]]) } }} />}
+        {!all.length && <div className="px-2 py-3 text-[13px] text-muted-foreground">No saved charts yet. Use "Save chart" to keep the current one.</div>}
+        {all.length > 0 && !names.length && <div className="px-2 py-3 text-[13px] text-muted-foreground">No saved chart matches "{find}".</div>}
         {names.map((n) => (
           <div key={n} className="group flex items-center gap-0.5 rounded-md hover:bg-secondary">
             {renaming === n ? (
               <Input autoFocus value={name} maxLength={60} className="m-0.5 h-7" onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} onBlur={() => rename(n)} onKeyDown={(e) => { if (e.key === 'Enter') rename(n); if (e.key === 'Escape') setRenaming('') }} />
             ) : (
               <>
-                <button type="button" className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-left text-[13px] outline-none focus-visible:bg-secondary" onClick={() => { setOpen(false); onOpen(charts[n]) }}>{n}</button>
+                <button type="button" className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left text-[13px] outline-none focus-visible:bg-secondary" onClick={() => { setOpen(false); onOpen(charts[n]) }}>
+                  <span className="block truncate">{n}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{describe(charts[n], labelOf)}</span>
+                </button>
                 <Hint label={home.hasChart(n) ? 'On Home. Click to take it off.' : 'Show on Home'}><button type="button" aria-label={home.hasChart(n) ? `Take ${n} off Home` : `Show ${n} on Home`} aria-pressed={home.hasChart(n)} className={cn(chipBtn, home.hasChart(n) ? 'text-primary' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')} onClick={() => pin(n)}><Pin className={cn("size-3.5", home.hasChart(n) && "fill-current")} /></button></Hint>
                 <Hint label="Rename"><button type="button" aria-label={`Rename ${n}`} className={cn(chipBtn, 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')} onClick={() => { setRenaming(n); setName(n) }}><Pencil className="size-3.5" /></button></Hint>
                 <Hint label="Delete"><button type="button" aria-label={`Delete ${n}`} className={cn(chipBtn, 'mr-1 opacity-0 group-hover:opacity-100 hover:text-down focus-visible:opacity-100')} onClick={() => remove(n)}><Trash2 className="size-3.5" /></button></Hint>
@@ -184,7 +210,7 @@ export function ComparePage() {
   // "Compare" in the menu, without an address: open where you left it; the very first time: your two largest companies
   const empty = [...params.keys()].length === 0
   const last = typeof settings.prefs.compare === 'string' ? settings.prefs.compare : ''
-  const top = useQuery({ queryKey: ['companies'], queryFn: () => api.get<{ ticker: string; name: string }[]>('/api/companies') })
+  const top = useQuery({ queryKey: ['companies'], queryFn: () => api.get<{ ticker: string; name: string; in_screener?: number }[]>('/api/companies') })
   useEffect(() => {
     if (!empty) return
     if (last) setParams(last, { replace: true })
@@ -201,8 +227,23 @@ export function ComparePage() {
   // only ETFs (no financial statements): open on the price comparison
   const view = chart.v || (chart.t.length && groups && !groups.length ? 'price' : 'fin')
   const all = useMemo(() => (groups ?? []).flatMap((g) => g.fields), [groups])
-  const fields = useMemo<Field[]>(() => chart.f.map((k) => all.find((f) => f.key === k) ?? { key: k, label: (k.split(':').pop() || k).replace(/_/g, ' '), fmt: 'num' }), [chart.f, all])
+  // a number these companies don't have (an old link): named in plain words and marked, so the chart can say so
+  const fields = useMemo<Field[]>(() => chart.f.map((k) => all.find((f) => f.key === k) ?? { key: k, label: (k.split(':').pop() || k).replace(/_/g, ' '), fmt: 'num', unknown: !!groups }), [chart.f, all, groups])
+  const labelOf = (k: string) => all.find((f) => f.key === k)?.label ?? (k.split(':').pop() || k).replace(/_/g, ' ')
   const nameOf = useMemo(() => Object.fromEntries((top.data ?? []).map((r) => [r.ticker, niceName(r.name)])), [top.data])
+  // ETFs and funds have no financial statements: the chart says why they have no line (the same answer the
+  // side-by-side table asks for, so no extra request)
+  const kinds = useQuery({ queryKey: ['compare-table', tk], queryFn: () => api.get<Record<string, { is_etf?: boolean } | null>>(`/api/compare_table?tickers=${tk}&live=1`), enabled: chart.t.length > 0, staleTime: 60_000 })
+  const noFin = useMemo(() => new Set(chart.t.filter((t) => kinds.data?.[t]?.is_etf)), [chart.t, kinds.data])
+  // an old link or a habit: BRK.B is BRK-B in this app
+  useEffect(() => {
+    if (!top.data) return
+    const known = new Set(top.data.map((r) => r.ticker))
+    const fixed = chart.t.map((t) => (!known.has(t) && t.includes('.') && known.has(t.replace(/\./g, '-')) ? t.replace(/\./g, '-') : t))
+    if (fixed.some((t, i) => t !== chart.t[i])) go({ t: [...new Set(fixed)], h: chart.h.map((t) => t.replace(/\./g, '-')) }, true)
+  }, [top.data, tk]) // eslint-disable-line react-hooks/exhaustive-deps
+  // "Add peers": the largest companies of the same industry
+  const peers = useQuery({ queryKey: ['compare-peers', tk], queryFn: () => api.get<{ ticker: string; name: string }[]>(`/api/peers?tickers=${encodeURIComponent(tk)}`), enabled: !!tk && chart.t.length < 10, staleTime: 600_000 })
 
   const cmap = colorMap(pref<string>('state', 'cmpColors', ''))
   const palette = [...c.series, ...EXTRA_COLORS]
@@ -240,7 +281,7 @@ export function ComparePage() {
   }
   const doExport = async (kind: 'png' | 'csv') => {
     const ex = exporter.current
-    const data = kind === 'png' ? ex?.png() : ex?.csv()
+    const data = kind === 'png' ? await ex?.png() : ex?.csv()
     if (!ex || !data) return
     try {
       const j = await api.post<{ path: string }>('/api/export', { kind, name: `Compare ${ex.title.replace(/[·]/g, '-')} ${new Date().toISOString().slice(0, 10)}`, data })
@@ -254,6 +295,8 @@ export function ComparePage() {
     if (!chart.t.includes(h.ticker)) go({ t: [...chart.t, h.ticker] })
   }
   const setType = (i: number, v: ChartType) => go({ c: chart.c.map((x, j) => (j === i ? v : x)) })
+  const toggleHidden = (t: string) => go({ h: chart.h.includes(t) ? chart.h.filter((x) => x !== t) : [...chart.h, t] })
+  const estPossible = hasEstimates(chart.f, chart.p, chart.p === 'FY' && (chart.y || settings.compare_years) === 'cal')
 
   if (empty) return <Page title="Compare"><Card className="p-4 text-muted-foreground">Loading…</Card></Page>
   return (
@@ -263,15 +306,16 @@ export function ComparePage() {
         <>
           <Segmented label="What to compare" value={view} onChange={(v) => go({ v })} options={[{ value: 'fin', label: 'Financials' }, { value: 'price', label: 'Price & return' }]} />
           <div className="grow" />
-          <SavedCharts charts={charts} onOpen={(q) => setParams(q)} onChange={(next) => setPrefGroup('charts', next)} />
+          <SavedCharts charts={charts} labelOf={labelOf} onOpen={(q) => setParams(q)} onChange={(next) => setPrefGroup('charts', next)} />
           <Popover open={saving} onOpenChange={(o) => { setSaving(o); if (o) setSaveName(`${chart.t.join(', ')}: ${view === 'price' ? 'price & return' : fields.map((f) => f.label).join(' + ')}`.slice(0, 60)) }}>
             <PopoverTrigger asChild><Button variant="default"><BookmarkPlus /> Save chart</Button></PopoverTrigger>
             <PopoverContent className="w-80">
               <div className="px-1 pb-2 text-[13px] font-semibold">Save this chart as</div>
               <div className="flex gap-1.5">
-                <Input autoFocus value={saveName} maxLength={60} spellCheck={false} className="h-8" onChange={(e) => setSaveName(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => e.key === 'Enter' && saveChart()} />
-                <Button variant="default" disabled={!saveName.trim()} onClick={saveChart}>Save</Button>
+                <Input autoFocus value={saveName} maxLength={60} spellCheck={false} className="h-8" aria-describedby="cmp-save-note" onChange={(e) => setSaveName(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => e.key === 'Enter' && saveChart()} />
+                <Button variant="default" disabled={!saveName.trim()} onClick={saveChart}>{charts[saveName.trim()] !== undefined ? 'Replace' : 'Save'}</Button>
               </div>
+              {charts[saveName.trim()] !== undefined && <p id="cmp-save-note" className="px-1 pt-2 text-xs text-flag">A saved chart already has this name. Saving replaces it{home.hasChart(saveName.trim()) ? ', also on Home' : ''}.</p>}
             </PopoverContent>
           </Popover>
         </>
@@ -279,7 +323,7 @@ export function ComparePage() {
     >
       <Card className="flex flex-col gap-3 p-3">
         <div className="flex flex-wrap gap-2">
-          {view === 'fin' && (chart.f.length < MAX_NUMBERS ? <NumberSearch floating groups={(groups ?? []).map((g) => ({ ...g, fields: g.fields.filter((f) => !chart.f.includes(f.key)) }))} placeholder="Add a number: revenue, margin, ROIC, P/E" onPick={(k) => go({ f: [...chart.f, k], c: [...chart.c, 'line'] })} /> : <div className="flex min-w-64 flex-1 items-center rounded-md border border-dashed px-3 text-[13px] text-muted-foreground">Three numbers is the most one chart can hold. Remove one to add another.</div>)}
+          {view === 'fin' && (chart.f.length < MAX_NUMBERS ? <NumberSearch floating groups={(groups ?? []).map((g) => ({ ...g, fields: g.fields.filter((f) => !chart.f.includes(f.key)) }))} placeholder="Add a number: revenue, margin, ROIC, P/E" onPick={(k) => go({ f: [...chart.f, k], c: [...chart.c, 'line'] })} /> : <div className="flex min-w-64 flex-1 items-center rounded-md border border-dashed px-3 text-[13px] text-muted-foreground">Four numbers is the most one chart can hold. Remove one to add another.</div>)}
           <TickerSearch have={chart.t} onPick={addCompany} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -301,19 +345,27 @@ export function ComparePage() {
                 <Logo t={t} size={16} />
                 <span className="font-semibold">{t}</span>
                 {nameOf[t] && <span className="max-w-40 truncate text-muted-foreground">{nameOf[t]}</span>}
-                <Hint label={hidden ? 'Show in the chart' : 'Hide from the chart'}><button type="button" aria-label={`${hidden ? 'Show' : 'Hide'} ${t}`} aria-pressed={!hidden} className={chipBtn} onClick={() => go({ h: hidden ? chart.h.filter((x) => x !== t) : [...chart.h, t] })}>{hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}</button></Hint>
+                <Hint label={hidden ? 'Show in the chart' : 'Hide from the chart'}><button type="button" aria-label={`${hidden ? 'Show' : 'Hide'} ${t}`} aria-pressed={!hidden} className={chipBtn} onClick={() => toggleHidden(t)}>{hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}</button></Hint>
                 <Hint label="Remove"><button type="button" aria-label={`Remove ${t}`} className={cn(chipBtn, 'hover:text-down')} onClick={() => go({ t: chart.t.filter((x) => x !== t), h: chart.h.filter((x) => x !== t) })}><X className="size-3.5" /></button></Hint>
               </span>
             )
           })}
           {!chart.t.length && <span className="text-[13px] text-muted-foreground">None yet. Add one with the box above.</span>}
+          {peers.data && peers.data.length > 0 && chart.t.length < 10 && (
+            <span className="ml-auto inline-flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+              <Hint label="The largest companies of the same industry"><span>Add peers:</span></Hint>
+              {peers.data.map((p) => (
+                <Hint key={p.ticker} label={`Add ${niceName(p.name)}`}><button type="button" className="inline-flex h-6 items-center gap-1 rounded-full border bg-card px-2 font-medium text-foreground outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring" onClick={() => go({ t: [...chart.t, p.ticker] })}><Plus className="size-3" />{p.ticker}</button></Hint>
+              ))}
+            </span>
+          )}
         </div>
         {view === 'fin' && (
           <div className="flex flex-wrap items-center gap-2">
             <span className={cn(label11, 'w-20')}>Numbers</span>
             {fields.map((f, i) => (
               <span key={f.key} className={chip}>
-                <Shape i={i} color={shownTickers.length === 1 ? [shownColors[0], ...c.series.filter((x) => x !== shownColors[0])][i] : c.muted} />
+                <Shape i={i} color={shownTickers.length === 1 ? [shownColors[0], ...c.series.filter((x) => x !== shownColors[0])][i % c.series.length] : c.muted} />
                 <Popover open={changing === i} onOpenChange={(o) => setChanging(o ? i : -1)}>
                   <Hint label="Change this number"><PopoverTrigger asChild><button type="button" className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring">{f.label}<ChevronDown className="size-3.5 text-muted-foreground" /></button></PopoverTrigger></Hint>
                   <PopoverContent align="start" className="w-80 p-1"><NumberSearch autoFocus groups={groups ?? []} current={f.key} placeholder="Search a number" onPick={(k) => { setChanging(-1); if (!chart.f.includes(k)) go({ f: chart.f.map((x, j) => (j === i ? k : x)) }) }} /></PopoverContent>
@@ -344,7 +396,8 @@ export function ComparePage() {
           {view === 'fin' && (
             <>
               <IconToggle on={chart.vl !== 'off'} onChange={(on) => go({ vl: on ? 'auto' : 'off' })} label="Numbers on the chart" text="Labels"><Hash /></IconToggle>
-              <IconToggle on={chart.e} onChange={(on) => go({ e: on })} label="Analyst estimates for the coming years (annual revenue and EPS)" text="Estimates"><Telescope /></IconToggle>
+              <IconToggle on={chart.e} disabled={!estPossible} onChange={(on) => go({ e: on })} label={estPossible ? 'Analyst estimates for the coming years (annual revenue and EPS)' : 'Analyst estimates exist only for annual revenue, EPS and their growth: pick Annual and one of those numbers'} text="Estimates"><Telescope /></IconToggle>
+              <IconToggle on={chart.ls} onChange={(on) => go({ ls: on })} label="Log scale: the same % change looks the same size, so a small company next to a big one stays readable" text="Log"><TrendingUp /></IconToggle>
               <span className="mx-1 h-5 w-px bg-border" />
             </>
           )}
@@ -354,7 +407,7 @@ export function ComparePage() {
           </div>
         </div>
         {view === 'fin' ? (
-          <FinChart chart={chart} tickers={shownTickers} colors={shownColors} fields={fields} full={full} exporter={exporter} onRange={(r) => go(r, true)} />
+          <FinChart chart={chart} tickers={shownTickers} colors={shownColors} fields={fields} full={full} exporter={exporter} onChange={(ch, replace) => go(ch, replace)} legend={chart.t.map((t) => ({ t, color: colorOf(t), hidden: chart.h.includes(t) }))} onToggle={toggleHidden} noFin={noFin} />
         ) : (
           <PriceChart chart={chart} tickers={shownTickers} colors={shownColors} full={full} exporter={exporter} />
         )}
