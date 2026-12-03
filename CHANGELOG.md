@@ -6,6 +6,11 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 ## 1.4.2 (not released yet)
 
 ### Highlights
+- Compare, polished: point at a year and one box lists every company and number for that year, best first, with
+  the fiscal year it belongs to; the number search understands everyday words ("sales", "profit", "debt", "pe") and
+  explains each number in one line; a legend above the chart shows each company's latest value and hides or
+  highlights it with a click; "Add peers" suggests the biggest companies of the same industry; 5Y / 10Y / 20Y / Max
+  buttons beside the year slider; and a log scale for companies of very different sizes.
 - 1D and 5D on the price charts (stock page, ETF page, your holdings and the stock / ETF blocks on Home): today in
   1-minute steps that update every minute, or the past five trading days, live from Yahoo, with pre-market and after
   hours shaded and a dotted line at the previous close. "vs S&P 500" and "vs Nasdaq" work there too. Home blocks
@@ -13,6 +18,22 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   Settings > Price charts.
 
 ### Improved
+- Compare: charts of many companies load quickly again (the data checks behind the warning triangles were redone
+  every time the database changed, which took up to 10 seconds for 6 companies).
+- Compare: notes under the chart say why a line is missing (an ETF has no financial statements, an old link names a
+  number that no longer exists), where growth after a loss is left out, and when one company is so much bigger
+  that the others hug the bottom (with "Show as Indexed" and "use a log scale" buttons).
+- Compare, Growth %: a few figures from a tiny base (+4,000% after an almost-zero quarter) run off the chart instead
+  of flattening every other line; the hover box still shows them.
+- Compare: the chart stays in place (a little faded) while new numbers load instead of going blank; in a stacked
+  chart each company keeps its own colour in every panel; bars start at zero; Estimates is greyed out with a reason
+  when there are none.
+- Compare: saving a chart under a name that exists asks to replace it; saved charts can be searched and show what
+  they contain; the picture export includes the title and legend; the CSV gives percentages as 12.3, not 0.123, and
+  a Copy button copies the table for a spreadsheet.
+- Compare: Enter in the company box adds the ticker you typed even before the search answers; BRK.B finds BRK-B;
+  Tab leaves the number search; the year slider works with the arrow, Home and End keys.
+- Compare, Side by side: rows with no data for any of the companies are left out (with a note saying how many).
 - Home, Customize: Esc or Done leaves it; a removed block (or the switch back to the standard layout) can be undone
   from the message at the bottom; "Add" stays open so you can pick several blocks at once; each block's name is shown
   once (in its bar) instead of twice; blocks that are empty for now (Recently viewed, Alerts, Portfolio) say what they
@@ -42,6 +63,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - The refresh button says "Recalculating the statements with the newest data rules" while it does that.
 
 ### Fixed
+- Compare: an edited or old link with an unknown valuation number gave an error instead of an empty line.
+- Compare: the price chart's percentages past +10,000% are shortened (+19.9K%) so they fit, and the log-scale
+  labels no longer overlap the lines.
 - The number keys 1 to 9 only switch tabs: on Home they opened a recently viewed stock, on Sectors and Settings a
   link of the page.
 - Two app windows (or a browser next to the app) no longer undo each other's view choices and Home layout: each

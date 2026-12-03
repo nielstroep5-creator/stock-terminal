@@ -36,7 +36,7 @@ the Portfolio page (`src/pages/portfolio/`) and the stock page (`src/pages/stock
 | Buttons | `Button` (variants: `outline` default, `default` = blue, `ghost`, `link`; sizes `sm`, `icon`) | `components/ui/button.tsx` |
 | Choose one of a few (1Y / 5Y, Bars / Lines) | `Segmented` (always give `label`) | `components/ui/segmented.tsx` |
 | Tabs of a page | `TabLinks`: each tab is its own address (`/portfolio/xray`); the keys 1–9 open its tabs (only a `TabLinks` row, marked `data-tabs`) | `components/ui/tabs.tsx` |
-| On / off | `Switch`, or `IconToggle` for an icon button | `components/ui/` |
+| On / off | `Switch`, or `IconToggle` for an icon button (`disabled` + a `title` that says why when it can't apply) | `components/ui/` |
 | Tooltip | `Hint` | `components/ui/tooltip.tsx` |
 | Green / red change badge | `ChangePill` | `components/ui/pill.tsx` |
 | Pop-up window | `Dialog` | `components/ui/dialog.tsx` |
@@ -54,6 +54,8 @@ Hovering a chart works the same everywhere (`EChart.tsx`):
   and shows it bright in the tooltip.
 - One number per period (dividend per year, yearly return): `FOCUS_SELF` and `<EChart focusPeriod>`. Hovering anywhere in
   a period lights up that period's bar and dims the others.
+- Many companies and numbers in one period (Compare): one box per period with every series, best first, the hovered
+  one in bold (`hoveredSeries()` from `EChart.tsx` says which), and the fiscal year it belongs to.
 - Bar charts spread `BAR_TIP` into their tooltip: no grey pointer line. Line and price charts keep the line.
 
 ## Colours and type

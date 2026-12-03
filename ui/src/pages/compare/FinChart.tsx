@@ -56,6 +56,12 @@ const signedPp = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v
 const LINE_TYPES: (string | number[])[] = ['solid', 'dashed', 'dotted', [8, 3, 2, 3]]
 const DASH_SVG = [undefined, '5 3', '1.5 3', '6 2 1.5 2']
 /** Short axis labels: 600B not 600.0B, 40% not 40.0%, $2.5 not $2.50. */
+/** The next round axis limit at or above x: 1 or 2 times a power of ten (100%, 200%, 1,000%, ...). */
+function roundUp(x: number) {
+  const p = 10 ** Math.floor(Math.log10(x))
+  return ([1, 2, 10].find((m) => m * p >= x - 1e-12) ?? 10) * p
+}
+
 function axisFmt(x: number, unit: string) {
   const a = Math.abs(x)
   const sign = x < 0 ? '−' : ''
@@ -355,9 +361,26 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         if (times >= 30 && (!sizeHint || times > sizeHint.times)) sizeHint = { big: hi.t, small: lo.t, times, label: fi.label }
       }
     }
+    // growth from a tiny base (a quarter with almost no profit) can be +5,000% and flatten every other line: in
+    // Growth mode each panel's axis stops at a sensible limit; the hover box still shows the real number
+    const caps: Record<number, number> = {}
+    let capped = 0
+    if (mode === 'growth') {
+      const panels = new Set(lines.map((l) => (stacked ? l.mi : l.axis)))
+      for (const ax of panels) {
+        const all = lines.filter((l) => (stacked ? l.mi : l.axis) === ax).flatMap((l) => l.vals.filter(ok)).map(Math.abs).sort((a, b) => a - b)
+        if (all.length < 8) continue
+        const p90 = all[Math.floor(all.length * 0.9)]
+        // only real outliers: the limit is well above nine in ten values, and something goes far beyond it
+        const lim = roundUp(Math.max(p90 * 3, 1))
+        if (all[all.length - 1] < lim * 3) continue
+        caps[ax] = lim
+        capped += all.filter((v) => v > lim).length
+      }
+    }
     const title = fields.map((f) => f.label).join(' · ') + { FY: cal ? ' · calendar years (Jan–Dec)' : ' · fiscal years', Q: ' · quarterly', TTM: ' · trailing 12 months' }[period] + (mode === 'growth' ? ' · growth vs. a year earlier' : mode === 'index' ? ' · indexed (first year = 100)' : '') + (chart.ls ? ' · log scale' : '')
     return {
-      fields, stacked, mode, period, units, slots, yrs, estYears, yFrom, yTo, lastRep, label, lines, multi, title, missing, skipped, sizeHint,
+      fields, stacked, mode, period, units, slots, yrs, estYears, yFrom, yTo, lastRep, label, lines, multi, title, missing, skipped, sizeHint, caps, capped,
       hasEst: lines.some((l) => l.cells.some((x) => x?.est)), flagged: lines.some((l) => l.cells.some((x, i) => x?.flag && l.vals[i] !== null)),
       quarterEnd: fields.some((f) => f.key.startsWith('val:') || f.key.startsWith('est:')),
     }
@@ -466,8 +489,11 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     // dollar amounts in Value mode
     const yAxis = (ax: number, unit: string, extra: Record<string, unknown>) => {
       const log = chart.ls && logOk(ax)
+      // a capped growth axis: ticks at half the limit, the low end at 0, -half or -limit
+      const cap = model.caps[ax]
+      const lo = cap ? Math.min(0, ...lines.filter((l) => panelOf(l) === ax).flatMap((l) => l.vals.filter(ok))) : 0
       return {
-        ...o.yAxis, ...extra, ...(log ? { type: 'log', logBase: 10, scale: true } : { scale: !hasBar(ax) && (model.mode !== 'value' || unit !== 'usd') }),
+        ...o.yAxis, ...extra, ...(cap ? { min: lo >= 0 ? 0 : lo >= -cap / 2 ? -cap / 2 : -cap, max: cap, interval: cap / 2 } : {}), ...(log ? { type: 'log', logBase: 10, scale: true } : { scale: !hasBar(ax) && (model.mode !== 'value' || unit !== 'usd') }),
         axisLabel: { color: c.muted, fontSize: 11, formatter: (x: number) => axisFmt(x, unit), hideOverlap: true },
       }
     }
@@ -606,7 +632,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
           <YearSlider years={model.yrs} estYears={model.estYears} from={model.yFrom} to={model.yTo} lockFrom={!!chart.from} onChange={(r) => onChange(r, true)} />
         </div>
       )}
-      {model && !compact && (missingText || unknown.length > 0 || model.skipped > 0 || model.sizeHint || model.quarterEnd) && (
+      {model && !compact && (missingText || unknown.length > 0 || model.skipped > 0 || model.capped > 0 || model.sizeHint || model.quarterEnd) && (
         <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
           {unknown.length > 0 && <p>{unknown.map((f) => `"${f.label}"`).join(', ')}: not a number these companies have (an old link?). Pick another number above.</p>}
           {missingText && (
@@ -618,6 +644,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
               .
             </p>
           )}
+          {model.capped > 0 && <p>A few growth figures from a very small base run off the chart ({model.capped} {model.capped === 1 ? 'value' : 'values'}), so the rest stays readable. Point at a period to see the real number.</p>}
           {model.skipped > 0 && <p>Growth is left out where the period a year before was a loss or zero: a percentage from a negative base means nothing.</p>}
           {model.quarterEnd && <p>P/E, yields and the other valuation numbers are the values at each quarter end (Annual: the last quarter of each year); analyst numbers are daily snapshots.</p>}
           {model.sizeHint && (
