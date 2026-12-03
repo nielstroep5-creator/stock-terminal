@@ -133,8 +133,30 @@ def update(changes):
         return _update(changes)
 
 
+def _apply_pref_changes(prefs, changes):
+    """Apply [{group, key?, value}] to the stored view choices: one key of a group, or a whole group (no key).
+    The screen sends only what changed, so two windows (or a window and the daily update) never undo each
+    other's choices by sending a whole old copy back."""
+    out = dict(prefs or {})
+    for ch in changes if isinstance(changes, list) else []:
+        if not isinstance(ch, dict) or not isinstance(ch.get("group"), str):
+            continue
+        g, key, value = ch["group"], ch.get("key"), ch.get("value")
+        if isinstance(key, str):
+            grp = out.get(g)
+            grp = dict(grp) if isinstance(grp, dict) else {}
+            grp[key] = value
+            out[g] = grp
+        else:
+            out[g] = value
+    return _clean_prefs(out) or {}
+
+
 def _update(changes):
     cur = read()
+    changes = dict(changes)
+    if "prefs_changes" in changes:
+        cur["prefs"] = _apply_pref_changes(cur.get("prefs"), changes.pop("prefs_changes"))
     for k, v in changes.items():
         if k not in DEFAULTS:
             raise ValueError(f"unknown setting: {k}")
