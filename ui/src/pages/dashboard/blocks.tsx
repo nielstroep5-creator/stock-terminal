@@ -17,12 +17,14 @@ import { useSettings } from '@/lib/settings'
 import { FinChart } from '@/pages/compare/FinChart'
 import type { Exporter } from '@/pages/compare/FinChart'
 import { PriceChart } from '@/pages/compare/PriceChart'
+import { ExtendedPrice } from '@/components/app/ExtendedPrice'
+import type { Ext } from '@/components/app/ExtendedPrice'
 import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
 import { EXTRA_COLORS, colorMap, readChart, sinceDate, tickerColor } from '@/pages/compare/state'
 import type { Field, FieldGroup } from '@/pages/compare/state'
 
 type Prices = { dates: string[]; close: number[] }
-export type Quote = { regular?: { price: number; change_pct: number } | null }
+export type Quote = { regular?: { price: number; change_pct: number } | null; extended?: Ext | null }
 const RANGES = ['1D', '5D', '1M', '6M', 'YTD', '1Y', '5Y'] as const
 export type TickerRange = (typeof RANGES)[number]
 
@@ -79,6 +81,9 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
   // the live quote when there is a connection, else the last two closes in the database
   const q = live.data?.[t]?.regular
   const price = q?.price ?? (n ? p!.close[n - 1] : null)
+  // pre-market, after hours or overnight price under the close, like the Markets cards and the stock page
+  const { settings } = useSettings()
+  const ext = settings.show_extended ? live.data?.[t]?.extended : null
   const today = q ? q.change_pct : n > 1 ? p!.close[n - 1] / p!.close[n - 2] - 1 : null
   const view = useMemo(() => {
     if (!p || n < 2) return null
@@ -122,6 +127,7 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
         <div className="text-right">
           <div className="num text-lg leading-tight font-bold">{fmt(price, 'usdps')}</div>
           {today !== null && <ChangePill value={today} arrow={false}>{pctSigned(today)}</ChangePill>}
+          {ext && <div className="flex justify-end"><ExtendedPrice ext={ext} compact /></div>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

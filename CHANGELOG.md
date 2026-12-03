@@ -19,6 +19,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   Settings > Price charts.
 
 ### Improved
+- Home: stock and ETF blocks show the pre-market, after-hours or overnight price under the close, with its icon,
+  like the Markets cards (Settings > Price charts, extended hours).
 - Compare: charts of many companies load quickly again (the data checks behind the warning triangles were redone
   every time the database changed, which took up to 10 seconds for 6 companies).
 - Compare: notes under the chart say why a line is missing (an ETF has no financial statements, an old link names a
