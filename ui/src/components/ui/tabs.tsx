@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 /** Tabs that are real addresses, so back / forward and links from other pages land on the right tab. */
 export function TabLinks({ tabs, label }: { tabs: { to: string; label: string }[]; label: string }) {
   return (
-    <nav aria-label={label} className="flex gap-1 overflow-x-auto overflow-y-hidden border-b [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <nav aria-label={label} data-tabs="" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {tabs.map((t) => (
         <NavLink
           key={t.to}
