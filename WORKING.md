@@ -9,3 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Claude (Niels): price chart tags and crosshair like Yahoo (Intraday.tsx, Overview.tsx, Etf.tsx) - since 2026-12-03
