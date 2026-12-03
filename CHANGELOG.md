@@ -3,6 +3,12 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
+## 1.4.2 (not released yet)
+
+### Fixed
+- Companies and ETFs without a logo (for example SMH) now show a small tile with their ticker, like the stock
+  page does, instead of an empty space.
+
 ## 1.4.1 (2026-12-03)
 
 ### Fixed
