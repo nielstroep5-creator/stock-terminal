@@ -9,3 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels (Claude): Home stock/ETF block header order (ui dashboard/blocks.tsx) - since 2026-12-03
