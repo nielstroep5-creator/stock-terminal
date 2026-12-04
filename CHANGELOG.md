@@ -14,6 +14,10 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   those prices), the 1M, YTD, 1Y and longer charts end on that price and their % badge uses it, like the 1D and 5D
   charts and like Yahoo. So 5D and 1M no longer disagree on a day a stock moves big after its earnings.
 
+### Fixed
+- 1D and 5D charts: the previous close is the official close (the closing auction) instead of the last minute
+  of trading, so it matches the header and Yahoo to the cent (NVDA was 11 cents off).
+
 ## 1.5.0 (2026-12-03)
 
 ### Highlights

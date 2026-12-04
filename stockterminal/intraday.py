@@ -2,7 +2,8 @@
 
 Display only, nothing is stored on disk; kept in memory for under a minute (1D) or a few minutes (5D).
 1D = the last trading day in 1-minute steps (the screen asks again every minute), 5D = the last five trading days in
-5-minute steps. prev_close = the regular close of the trading day before the range, so the change matches the header.
+5-minute steps. prev_close = the official close of the trading day before the range (Yahoo's daily bar: the closing
+auction, which can differ a few cents from the last regular minute), so the change matches the header and Yahoo.
 
 Sessions of a US listing (exchange time): pre-market 4 to 9:30 AM, regular 9:30 AM to 4 PM, after hours 4 to 8 PM,
 overnight 8 PM to 4 AM. The chart shows the overnight session at the end of the day before (Sunday night with Friday),
@@ -21,6 +22,8 @@ PRE, OPEN, CLOSE, POST = 4 * 60, 9 * 60 + 30, 16 * 60, 20 * 60   # minutes after
 PRE_S, REGULAR, POST_S, NIGHT = 0, 1, 2, 3
 
 _cache = {}        # (symbol, range) -> (fetched_at, rows or None); rows = (unix seconds, close), tz name
+_daily = {}        # symbol -> (fetched_at, {date: official close}) for the previous close
+DAILY_TTL = 900
 _night = {}        # symbol -> [(unix seconds, price)] overnight prices seen live
 _lock = threading.Lock()
 
@@ -71,6 +74,28 @@ def _history(symbol, rng):
         if len(_cache) > 400:                  # many stocks opened in one long session: drop the oldest
             for k, _ in sorted(_cache.items(), key=lambda kv: kv[1][0])[:100]:
                 _cache.pop(k, None)
+    return out
+
+
+def _official_closes(symbol):
+    """{trading day: official close} of the past month (Yahoo daily bars), cached a quarter of an hour; {} offline.
+    The last regular minute bar is not the close: the closing auction often trades a few cents away from it."""
+    with _lock:
+        hit = _daily.get(symbol)
+    if hit and time.time() - hit[0] < DAILY_TTL:
+        return hit[1]
+    out = {}
+    try:
+        import yfinance as yf
+        h = yf.Ticker(symbol).history(period="1mo", interval="1d", auto_adjust=False).dropna(subset=["Close"])
+        out = {ts.date(): float(c) for ts, c in zip(h.index, h["Close"])}
+    except Exception:
+        out = {}
+    with _lock:
+        _daily[symbol] = (time.time() if out else time.time() - DAILY_TTL + 60, out)
+        if len(_daily) > 400:
+            for k, _ in sorted(_daily.items(), key=lambda kv: kv[1][0])[:100]:
+                _daily.pop(k, None)
     return out
 
 
@@ -138,6 +163,10 @@ def chart(symbol, rng="1D", ticker=None):
             sess.append(s)
     if len(close) < 2:
         return None
+    if prev_day is not None:
+        official = _official_closes(symbol).get(prev_day)
+        if official:
+            prev_close = official
     last = pts[-1][0]
     day0 = dt.datetime.combine(days[-1], dt.time(), zone)
     return dict(range=rng, symbol=symbol, t=t, close=close, session=sess, day_starts=starts,
