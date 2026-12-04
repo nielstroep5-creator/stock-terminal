@@ -228,7 +228,7 @@ function PriceChart({ h }: { h: HoldingData }) {
     <Card className="min-w-0 p-4">
       <H2 side={<><Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map((r) => ({ value: r, label: r }))} />{intra ? iq.data && <ChangePill value={intradayChange(iq.data)}>{pctTxt(intradayChange(iq.data))}</ChangePill> : view && <ChangePill value={view.change}>{pctTxt(view.change)}</ChangePill>}</>}>Price</H2>
       {intra && h.symbol ? <IntradayChart symbol={h.symbol} raw range={range} price={(x) => cash(x, pc)} scale={gbx ? 0.01 : 1} className="h-[320px]" note={false} /> : option ? <EChart option={option} className="h-[320px]" /> : <Empty className="h-[320px]">{h.symbol ? 'No price history from Yahoo yet.' : 'No Yahoo symbol found for this holding.'}</Empty>}
-      {intra ? <HowToRead className="mt-2">{range === '1D' ? 'Today' : 'The past 5 days'}, live from Yahoo in {pc}{range === '1D' ? ', updated every minute' : ''}. Dotted background: pre-market and after hours (US listings), dashed lines: the previous close and the last price.</HowToRead> : <HowToRead className="mt-2">Green triangles: your buys, red: your sells, dashed line: your average price. Split-adjusted, in {pc}.</HowToRead>}
+      {intra ? <HowToRead className="mt-2">{range === '1D' ? 'Today' : 'The past 5 days'}, live from Yahoo in {pc}{range === '1D' ? ', updated every minute' : ''}. Dotted background: pre-market and after hours (US listings), dashed lines: {range === '1D' ? 'the previous close and the last price' : 'the last price'}.</HowToRead> : <HowToRead className="mt-2">Green triangles: your buys, red: your sells, dashed line: your average price. Split-adjusted, in {pc}.</HowToRead>}
     </Card>
   )
 }

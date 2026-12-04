@@ -157,11 +157,13 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
   const ref = pct ? 0 : base
   const axisNum = (x: number) => (Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('en-US') : x.toFixed(2))
   // the price line: green above the previous close and red below it (visualMap), filled to the previous close
-  const updown = (main: boolean) => main && !pct
+  const updown = (main: boolean) => main && !pct && one
   const line = (data: (number | null)[][], color: string, name: string, main: boolean) => ({
     type: 'line', name, data, showSymbol: false, connectNulls: true, animation: false,
     lineStyle: { width: main ? (compact ? 1.6 : 1.7) : 1.4, ...(updown(main) ? {} : { color }) },
     ...(updown(main) ? { areaStyle: { origin: base, opacity: isDark() ? 0.22 : 0.14 } } : { itemStyle: { color } }),
+    // 5D: one colour (up or down over the 5 days), filled down to the bottom
+    ...(main && !pct && !one ? { areaStyle: { origin: 'start', opacity: isDark() ? 0.22 : 0.14, color } } : {}),
     ...(pct && !compact ? { endLabel: { show: true, formatter: () => `${name} ${pctSigned((data.filter((x) => x[1] !== null).pop()?.[1] as number) ?? 0)}`, color: '#fff', backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 } } : {}),
     ...(main
       ? {
@@ -170,7 +172,8 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
             ? {
                 symbol: 'none', silent: true, animation: false, lineStyle: { type: 'dotted', color: c.muted, width: 1 }, label: { show: false },
                 // like Yahoo: the previous close and the last price as dashed lines, each with its value in a tag on the axis
-                data: !pct && !compact ? [tagLine(c, ref, axisNum(ref)), tagLine(c, last, axisNum(last))] : [{ yAxis: ref }],
+                // 5D: no previous-close line (Niels's choice), only the last price
+                data: pct ? [{ yAxis: ref }] : [...(one ? [compact ? { yAxis: ref } : tagLine(c, ref, axisNum(ref))] : []), ...(compact ? [] : [tagLine(c, last, axisNum(last))])],
               }
             : undefined,
         }
@@ -183,9 +186,9 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
     xAxis,
     yAxis: {
       ...o.yAxis, position: 'right', show: !compact, scale: true,
-      // the previous close always in view, so the dotted line is there to compare with
-      min: (v: { min: number; max: number }) => Math.min(v.min, ref) - (Math.max(v.max, ref) - Math.min(v.min, ref)) * 0.04,
-      max: (v: { min: number; max: number }) => Math.max(v.max, ref) + (Math.max(v.max, ref) - Math.min(v.min, ref)) * 0.04,
+      // 1D: the previous close always in view, so its line is there to compare with
+      min: (v: { min: number; max: number }) => { const r = one || pct ? ref : v.min; return Math.min(v.min, r) - (Math.max(v.max, r) - Math.min(v.min, r)) * 0.04 },
+      max: (v: { min: number; max: number }) => { const r = one || pct ? ref : v.max; return Math.max(v.max, r) + (Math.max(v.max, r) - Math.min(v.min, r)) * 0.04 },
       axisLabel: { ...o.yAxis.axisLabel, formatter: pct ? (x: number) => pctSigned(x, 1) : axisNum },
     },
     tooltip: {
@@ -207,7 +210,7 @@ export function intradayOption(c: ChartColors, d: IntradayData, { vs, me = '', v
       },
     },
     // green above the previous close, red below it (open-ended pieces crash ECharts 6, hence the far limits)
-    ...(!pct ? { visualMap: { type: 'piecewise', show: false, seriesIndex: 0, dimension: 1, pieces: [{ gte: base, lte: 1e12, color: c.up }, { gte: -1e12, lt: base, color: c.down }] } } : {}),
+    ...(!pct && one ? { visualMap: { type: 'piecewise', show: false, seriesIndex: 0, dimension: 1, pieces: [{ gte: base, lte: 1e12, color: c.up }, { gte: -1e12, lt: base, color: c.down }] } } : {}),
     series: [line(mine, col, me, true), ...(theirs.length ? [line(theirs, c.muted, vsName, false)] : [])],
   }
 }
@@ -232,7 +235,7 @@ export function IntradayChart({ symbol, range, raw, vs, compact, price, scale = 
       <EChart option={option} className={className} />
       {note && d && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Times in {d.tz}.{d.extended ? ' Dotted background: pre-market, after hours and overnight.' : ''} Dashed lines: {range === '1D' ? 'the previous close and the last price. Updates every minute.' : 'the close before these 5 days and the last price.'}
+          Times in {d.tz}.{d.extended ? ' Dotted background: pre-market, after hours and overnight.' : ''} {range === '1D' ? 'Dashed lines: the previous close and the last price. Updates every minute.' : 'Dashed line: the last price.'}
           {d.session.includes(3) ? ' Yahoo keeps no overnight history, so the overnight line starts when the app first asked for it.' : ''}
         </p>
       )}
