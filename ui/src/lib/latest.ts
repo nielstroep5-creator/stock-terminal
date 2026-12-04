@@ -35,7 +35,7 @@ export function withLatest(dates: string[], vals: number[], latest: Latest | nul
 
 /** A price tag on the price axis, like Yahoo: light on a dark screen, dark on a light one. */
 export const axisTag = (c: ChartColors, text: string) => ({
-  show: true, position: 'end', formatter: text, color: c.card, backgroundColor: c.text, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600,
+  show: true, position: 'end', distance: 5, formatter: text, color: c.card, backgroundColor: c.text, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600,
 })
 
 /** A dashed line across the chart with its value in a tag on the price axis: the newest price, the previous close. */
@@ -55,8 +55,9 @@ export function crosshair(c: ChartColors, xLabel: (v: number | string) => string
     type: 'cross',
     lineStyle: { color: c.muted, type: 'dashed', width: 1 },
     crossStyle: { color: c.muted, type: 'dashed', width: 1 },
+    // the same gap from the chart as the price tags of the dashed lines (axisPointer's default is 3, a mark line's 5)
     label: {
-      color: c.card, backgroundColor: c.text, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600,
+      margin: 5, color: c.card, backgroundColor: c.text, padding: [3, 5], borderRadius: 3, fontSize: 11, fontWeight: 600,
       formatter: (p: { axisDimension: string; value: number | string }) => (p.axisDimension === 'x' ? xLabel(p.value) : yLabel(Number(p.value))),
     },
   }
