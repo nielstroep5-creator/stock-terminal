@@ -3,7 +3,7 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
-## 1.5.1 (not released yet)
+## 1.5.1 (2026-12-04)
 
 ### Improved
 - 1D and 5D price charts look like Yahoo's: pre-market, after hours and overnight on a dotted background instead of
