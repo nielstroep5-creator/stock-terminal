@@ -9,4 +9,3 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Claude (Niels): hover price tag alignment (ui/src/lib/latest.ts) - since 2026-12-04
