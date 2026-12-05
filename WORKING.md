@@ -9,4 +9,3 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Claude (Niels): 52-week range on the stock Overview (Overview.tsx, server company_info) - since 2026-12-05
