@@ -10,6 +10,15 @@ label after ignoring case/punctuation. The company's latest label is shown.
 Some breakdowns contain overlapping cuts, e.g. Apple's product axis has both
 "Products" (a subtotal) and iPhone/Mac/iPad/...; Microsoft's has both Product/Service and a
 detailed split. The largest set of members that sums to total revenue is the main split.
+
+A split is only drawn when it really splits the total:
+  * Numbers tagged on two axes where one axis has a single member are read as a split on the
+    other axis (Netflix: "Streaming x UCAN / EMEA / LATAM / APAC" is the regional split).
+  * A split that covers only part of the total (only "United States") gets a remainder line,
+    "Outside United States" or "Other (not broken out)", so it adds up and is never drawn as 100%.
+  * A period whose only member is the total itself ("Reportable segment", "Streaming") is no split.
+  * Members adding up to far more than the total (overlapping cuts), or covering under a quarter
+    of it, are not drawn for that period.
 """
 import itertools
 import re
@@ -28,6 +37,10 @@ SEGMENT_ITEMS = {
 }
 ADJ_EBITDA = re.compile(r"adjusted.*(ebitda|earningsbeforeinterest)", re.I)
 EXACT = 0.0005      # 0.05%: a set of members "adds up" to the total
+CLOSE = 0.02        # up to 2% more than the total: still drawn (restatements, rounding), flagged
+REMAINDER = 0.001   # more than 0.1% short of the total: the rest gets its own line
+MIN_COVER = 0.25    # a split covering less than a quarter of the total is not drawn
+REMAINDER_KEY = "_remainder"
 
 
 def _key(label):
@@ -124,6 +137,24 @@ def best_partition(values, total):
     return set(best)
 
 
+def _drawable(chosen, vals, total):
+    """The members to draw for one period, or none when they do not make a real split of the total."""
+    if not chosen:
+        return set()
+    if total:
+        s_ = sum(vals[k] for k in chosen)
+        if s_ > total * (1 + CLOSE) if total > 0 else s_ < total * (1 + CLOSE):
+            return set()                 # overlapping cuts: far more than the total
+        if total > 0 and s_ < total * MIN_COVER:
+            return set()                 # a small piece (Netflix's DVD) is no split
+        short = (total - s_) / total if total > 0 else 0.0
+    else:
+        short = 0.0
+    if len(chosen) == 1 and short < CLOSE:
+        return set()                     # the one member is (almost) the total itself
+    return set(chosen)
+
+
 def _basis_value(v, pk, basis):
     """Value of period pk on the chosen basis. As first reported, Q4 = FY - (Q1+Q2+Q3) using
     the originally reported figures (all from the same year's own 10-Qs and 10-K)."""
@@ -140,7 +171,75 @@ def _basis_value(v, pk, basis):
     return r.orig
 
 
-def standardize_segments(conn, cik):
+def collapse_two_axes(sf):
+    """Read numbers tagged on two axes as a one-axis split when one axis has a single member.
+
+    Netflix tags its regions as ProductOrService=Streaming x Geography=UCAN/EMEA/LATAM/APAC: per
+    filing, period and concept the product is always "Streaming", so the numbers are the regional
+    split. Rows with ndims=2 become ndims=1 rows of the other axis. Not done when the filing already
+    has a one-axis split (2+ members) on that axis for the same number and period, or when both
+    axes vary (a real product-by-region table)."""
+    one = sf[sf.ndims == 1]
+    two = sf[sf.ndims == 2]
+    if two.empty:
+        return one
+    have = (one.groupby(["accn", "concept", "start_date", "end_date", "breakdown"]).member.nunique()
+            .to_dict())
+    keep = []
+    for (accn, concept, s_, e_, bd), g in two.groupby(["accn", "concept", "start_date", "end_date", "breakdown"]):
+        axes = bd.split("|")
+        if len(axes) != 2 or axes[0] == axes[1]:
+            continue
+        parts = g.member.str.split("|", n=1, expand=True)
+        labels = g.member_label.str.split("|", n=1, expand=True)
+        if parts.shape[1] != 2 or labels.shape[1] != 2:
+            continue
+        for fixed, free in ((0, 1), (1, 0)):
+            if parts[fixed].nunique() == 1 and parts[free].nunique() >= 2:
+                if have.get((accn, concept, s_, e_, axes[free]), 0) >= 2:
+                    break
+                keep.append(g.assign(breakdown=axes[free], member=parts[free].values,
+                                     member_label=labels[free].values, ndims=1))
+                break
+    if not keep:
+        return one
+    out = pd.concat([one, *keep], ignore_index=True)
+    # a member present both ways in one filing: the one-axis number wins
+    return out.drop_duplicates(["accn", "concept", "start_date", "end_date", "breakdown", "member"], keep="first")
+
+
+def _add_remainders(out, in_part, total_rev):
+    """A split that covers only part of total revenue gets the rest as its own line, per period."""
+    from .standardize import Rec
+    for bd in sorted({k[0] for k in out}):
+        members = [k for k in out if k[0] == bd and "revenue" in out[k]["values"]]
+        rest, alone = {}, set()
+        pks = {pk for k in members for pk in out[k]["values"]["revenue"]}
+        for pk in pks:
+            part = [k for k in members if in_part.get((k, pk)) and pk in out[k]["values"]["revenue"]]
+            total = total_rev.get(pk)
+            if not part or not total or total <= 0:
+                continue
+            recs = [out[k]["values"]["revenue"][pk] for k in part]
+            short = total - sum(r.value for r in recs)
+            if short > REMAINDER * total:
+                last = max(recs, key=lambda r: r.filed or "")
+                rest[pk] = Rec(short, short, last.filed, last.orig_filed, None,
+                               "total revenue minus the segments", "remainder")
+                alone.add(part[0] if len(part) == 1 else None)
+        if not rest:
+            continue
+        label = ("Outside " + out[next(iter(alone))]["label"]
+                 if bd == "geography" and len(alone) == 1 and None not in alone else "Other (not broken out)")
+        key = (bd, REMAINDER_KEY)
+        out[key] = dict(label=label, key=REMAINDER_KEY, values={"revenue": rest})
+        for pk in rest:
+            in_part[(key, pk)] = 1
+
+
+def standardize_segments(conn, cik, write=True):
+    """Recalculate a company's segments. write=False: return the rows instead of storing them
+    (segcheck compares them with what is stored, without changing the database)."""
     df = load_facts(conn, cik)
     years = build_calendar(df)
     cur = currency_of(df)
@@ -149,9 +248,12 @@ def standardize_segments(conn, cik):
         for key, se in periods_of(y).items():
             meta[pkey(y, key)] = se
 
-    sf = pd.read_sql_query("SELECT * FROM segment_facts WHERE cik=? AND ndims=1 AND unit=?",
+    sf = pd.read_sql_query("SELECT * FROM segment_facts WHERE cik=? AND ndims IN (1, 2) AND unit=?",
                            conn, params=(cik, cur))
+    sf = collapse_two_axes(sf)
     if sf.empty:
+        if not write:
+            return []
         conn.execute("DELETE FROM segment_financials WHERE cik=?", (cik,))
         return 0
     sf["local"] = sf.concept.str.split(":").str[-1]
@@ -168,6 +270,8 @@ def standardize_segments(conn, cik):
         from . import metrics
         fx = metrics.fx_history(conn, cur)
         if fx is None:
+            if not write:
+                return []
             conn.execute("DELETE FROM segment_financials WHERE cik=?", (cik,))
             conn.commit()
             return 0
@@ -229,6 +333,7 @@ def standardize_segments(conn, cik):
                 candidates.append((d, basis, chosen, vals))
             d_l, d_o = candidates[0][0], candidates[1][0]
             d, basis, chosen, vals = candidates[1] if d_o < d_l - EXACT else candidates[0]
+            chosen = _drawable(chosen, vals, total)
             if basis == "first_reported":
                 for k in members:
                     for item, v in out[k]["values"].items():
@@ -256,6 +361,8 @@ def standardize_segments(conn, cik):
                     in_part[(k, pk)] = 1
                 meta[pk] = se
 
+    _add_remainders(out, in_part, total_rev)
+
     rows = []
     for (bd, gid), d in out.items():
         for item, v in d["values"].items():
@@ -266,6 +373,8 @@ def standardize_segments(conn, cik):
                              pk[0], pk[1], pk[2] or None, calendar_quarter(end),
                              start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d"),
                              r.value * fxr, r.orig * fxr if r.orig is not None else None, r.source, r.method, r.filed))
+    if not write:
+        return rows
     conn.execute("DELETE FROM segment_financials WHERE cik=?", (cik,))
     conn.executemany(f"INSERT OR REPLACE INTO segment_financials VALUES ({','.join('?' * 17)})", rows)
     conn.commit()

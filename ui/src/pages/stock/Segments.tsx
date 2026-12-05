@@ -161,7 +161,8 @@ export function Segments({ t }: { t: string }) {
         </div>
       </Card>
       <p className="text-xs text-muted-foreground">
-        Names as reported by the company. Grey rows are subtotals or another way to split the same number, so they are not in the chart.{' '}
+        Names as reported by the company. Grey rows are subtotals or another way to split the same number, so they are not in the chart.
+        {view.main.some((m) => m.key === '_remainder') && ' "Other" or "Outside …" is the company total minus the parts it splits out.'}{' '}
         <span className="inline-block size-1.5 rounded-full bg-flag align-middle" /> on a period: the segments do not add up to the company total there.
       </p>
     </>

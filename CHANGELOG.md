@@ -9,6 +9,12 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - 52-week range on the stock page's Overview: a bar with the lowest and highest close of the last 52 weeks and
   how far the price is above the low and below the high.
 
+### Improved
+- Segments split revenue properly for many more companies: regions tagged per product are now read (Netflix shows
+  UCAN, EMEA, LATAM and APAC back to 2017 instead of only "United States"), a split that covers only part of the
+  revenue gets an "Other" or "Outside ..." line so it is never drawn as 100%, and a "split" with one member that is
+  the whole company ("Reportable segment") is no longer shown.
+
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM
   to Sunday 8 PM New York time. Friday's last after-hours price is still shown, with its date.
