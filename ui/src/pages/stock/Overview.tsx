@@ -345,13 +345,12 @@ function Range52Bar({ r, price }: { r: Range52; price: number }) {
   const when = (d: string) => day(d)
   return (
     <div className="sm:col-span-2">
-      <div className="mb-1 flex items-baseline justify-between gap-3">
+      <div className="mb-1">
         <Hint label={`The lowest and highest close of the last 52 weeks${r.since ? ` (prices only since ${day(r.since)})` : ''}, today's price included. The same rule as "From 52W high / low" in the Screener.`}>
           <span tabIndex={0} className="cursor-help rounded-sm text-[11px] font-semibold tracking-wider text-muted-foreground uppercase underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
             52-week range{r.since ? ' (since ' + day(r.since) + ')' : ''}
           </span>
         </Hint>
-        <span className="num text-[12px] text-muted-foreground">{Math.round(pos)}% of the way up</span>
       </div>
       <div className="relative my-2.5 h-2 rounded-full bg-muted">
         <div className="absolute inset-y-0 left-0 rounded-full bg-primary/25" style={{ width: `${pos}%` }} />
