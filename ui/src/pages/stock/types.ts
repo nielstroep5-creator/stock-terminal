@@ -58,6 +58,9 @@ export type Quote = {
   extended?: { session: 'pre' | 'post' | 'overnight'; price: number; change?: number | null; change_pct: number; time: number; live?: boolean } | null
 } | null
 
+/** Lowest and highest close of the last 52 weeks (today's price included) and how far the price is from each. */
+export type Range52 = { low: number; low_date: string; high: number; high_date: string; from_low: number | null; from_high: number | null; since?: string | null }
+
 export type CompanyInfo = {
   company: Company
   price?: number | null
@@ -79,6 +82,7 @@ export type CompanyInfo = {
   has_prices: boolean
   has_dividends: boolean
   fy_range?: { a?: number; b?: number } | null
+  range_52w?: Range52 | null
   quality?: Quality
   mcap_check?: McapCheck
   accuracy?: Accuracy

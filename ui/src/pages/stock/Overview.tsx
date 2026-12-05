@@ -16,7 +16,7 @@ import { big, dateAxis, day, fmt, money, niceName, pctSigned, tone } from '@/lib
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
-import type { AccuracyItem, ChartEvents, CompanyInfo, McapCheck, Peer, Peers, Prices, Row, Statements } from '@/pages/stock/types'
+import type { AccuracyItem, ChartEvents, CompanyInfo, McapCheck, Peer, Peers, Prices, Range52, Row, Statements } from '@/pages/stock/types'
 import { Logo } from '@/components/app/Logo'
 import { NewsCard } from '@/components/app/News'
 import { IndustryRankCard, sectorPath } from '@/components/app/IndustryRank'
@@ -333,7 +333,47 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
           ))}
         </div>
       ))}
+      {info.range_52w && info.price ? <Range52Bar r={info.range_52w} price={info.price} /> : null}
     </Card>
+  )
+}
+
+/* ------------------------------------------------------------------ 52-week range */
+function Range52Bar({ r, price }: { r: Range52; price: number }) {
+  const span = r.high - r.low
+  const pos = span > 0 ? Math.min(100, Math.max(0, ((price - r.low) / span) * 100)) : 50
+  const when = (d: string) => day(d)
+  return (
+    <div className="sm:col-span-2">
+      <div className="mb-1 flex items-baseline justify-between gap-3">
+        <Hint label={`The lowest and highest close of the last 52 weeks${r.since ? ` (prices only since ${day(r.since)})` : ''}, today's price included. The same rule as "From 52W high / low" in the Screener.`}>
+          <span tabIndex={0} className="cursor-help rounded-sm text-[11px] font-semibold tracking-wider text-muted-foreground uppercase underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            52-week range{r.since ? ' (since ' + day(r.since) + ')' : ''}
+          </span>
+        </Hint>
+        <span className="num text-[12px] text-muted-foreground">{Math.round(pos)}% of the way up</span>
+      </div>
+      <div className="relative my-2.5 h-2 rounded-full bg-muted">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-primary/25" style={{ width: `${pos}%` }} />
+        <Hint label={`Now ${money(price)}`}>
+          <span className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-primary shadow" style={{ left: `${pos}%` }} />
+        </Hint>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <div className="num font-medium">{money(r.low)} <span className="text-[12px] font-normal text-muted-foreground">low, {when(r.low_date)}</span></div>
+          <div className="num text-[13px]">
+            <span className={tone(r.from_low)}>{pctSigned(r.from_low, 1)}</span> <span className="text-muted-foreground">from the low</span>
+          </div>
+        </div>
+        <div className="text-right">
+          <div className="num font-medium"><span className="text-[12px] font-normal text-muted-foreground">high, {when(r.high_date)}</span> {money(r.high)}</div>
+          <div className="num text-[13px]">
+            <span className={tone(r.from_high)}>{pctSigned(r.from_high, 1)}</span> <span className="text-muted-foreground">from the high</span>
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }
 

@@ -684,6 +684,19 @@ def company_info(ticker: str, live: int = 0):
         out.update(price=price, price_date=day, price_live=is_live, change=qt["regular"].get("change_pct"))
         if out["valuation"]:
             out["valuation"] = {**live_valuation(out["valuation"], price), "date": day}
+    if px and out["price"]:
+        # 52-week range from daily closes (the same rule as the Screener and Watchlist), today's price included
+        since = (dt.date.fromisoformat(str(out["price_date"])[:10]) - dt.timedelta(days=365)).isoformat()
+        yr = q("SELECT date, close FROM prices WHERE ticker=? AND close IS NOT NULL AND date >= ? ORDER BY date", (t, since))
+        if yr:
+            lo, hi = min(yr, key=lambda r: r["close"]), max(yr, key=lambda r: r["close"])
+            now_px, now_d = out["price"], out["price_date"]
+            low, low_d = (now_px, now_d) if now_px < lo["close"] else (lo["close"], lo["date"])
+            high, high_d = (now_px, now_d) if now_px > hi["close"] else (hi["close"], hi["date"])
+            short = yr[0]["date"] > (dt.date.fromisoformat(since) + dt.timedelta(days=14)).isoformat()
+            out["range_52w"] = dict(low=low, low_date=low_d, high=high, high_date=high_d,
+                                    from_low=now_px / low - 1 if low else None, from_high=now_px / high - 1 if high else None,
+                                    since=yr[0]["date"] if short else None)
     if out["valuation"] and out["has_dividends"]:
         # forward yield everywhere (the same as the Dividends tab); trailing kept as dividend_yield_ttm
         v = out["valuation"] = dict(out["valuation"])

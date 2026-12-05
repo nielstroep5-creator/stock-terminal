@@ -3,6 +3,12 @@
 What changed in each version of Stock Terminal, newest first. The version on your computer is in
 Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
+## 1.6.0 (coming)
+
+### Highlights
+- 52-week range on the stock page's Overview: a bar with the lowest and highest close of the last 52 weeks, where
+  today's price sits between them, and how far the price is above the low and below the high.
+
 ## 1.5.1 (2026-12-04)
 
 ### Improved
