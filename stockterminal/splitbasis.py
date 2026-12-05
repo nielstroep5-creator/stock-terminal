@@ -60,18 +60,22 @@ def classify(ratio, obs):
     return 1.0, "spin-off"
 
 
-def refresh(conn, ticker, cik):
+def refresh(conn, ticker, cik, write=True):
     """Classify every split of the ticker, store it, and fix prices/dividends. Returns [(date, ratio)]
-    with the real ratios (what the SEC numbers must be adjusted by)."""
+    with the real ratios (what the SEC numbers must be adjusted by). write=False: only classify
+    (read-only checks such as rulecheck)."""
     rows = conn.execute("SELECT date, ratio FROM splits WHERE ticker=? AND ratio>0", (ticker,)).fetchall()
     out = []
     for date, ratio in rows:
         real, note = classify(ratio, _observed(conn, cik, date) if cik else None)
+        out.append((date, real))
+        if not write:
+            continue
         conn.execute("INSERT INTO split_basis (ticker, date, real_ratio, applied, note) VALUES (?,?,?,1,?) "
                      "ON CONFLICT(ticker, date) DO UPDATE SET real_ratio=excluded.real_ratio, note=excluded.note",
                      (ticker, date, real, note))
-        out.append((date, real))
-    apply_prices(conn, ticker)
+    if write:
+        apply_prices(conn, ticker)
     return out
 
 

@@ -530,14 +530,14 @@ def reporting_currency(fin):
     return u.mode().iloc[0] if len(u) else "USD"
 
 
-def fx_history(conn, cur, needed_until=None):
+def fx_history(conn, cur, needed_until=None, offline=False):
     """Daily US dollars per 1 `cur` (Yahoo's rate, e.g. EURUSD=X, kept in pf_prices) as a Series by date.
     The stored history is topped up when it is older than FX_REFRESH_DAYS (or than `needed_until`);
     offline (recalculation) the stored rates are used. None when there are none."""
     sym = f"{cur}USD=X"
     last = conn.execute("SELECT MAX(date) FROM pf_prices WHERE symbol=?", (sym,)).fetchone()[0]
     until = pd.Timestamp(needed_until) if needed_until is not None else pd.Timestamp.today().normalize()
-    if last is None or (until - pd.Timestamp(last)).days > FX_REFRESH_DAYS:
+    if not offline and (last is None or (until - pd.Timestamp(last)).days > FX_REFRESH_DAYS):
         try:
             from .pf_history import _download
             rows = _download(sym, "2000-01-01")
