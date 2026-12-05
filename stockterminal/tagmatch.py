@@ -1,6 +1,8 @@
 """Which SEC tag would have given Yahoo's number? A research helper for mapping fixes.
 
     python -m stockterminal.tagmatch [item ...]      # default: borrowings buybacks d_and_a
+    python -m stockterminal.tagmatch --rows borrowings   # per company (latest mismatched year): ours, Yahoo and
+                                                         # every debt tag of that year, in $ millions
 
 Reads the Yahoo comparison of the last baseline run (data/reports/quality_baseline_yahoo.csv). For every
 annual number that is more than 1% off, it looks through all the company's facts for that year (standard
@@ -26,7 +28,59 @@ def _close(a, b):
     return b and abs(a - b) <= TOL * abs(b)
 
 
+DEBT_TAGS = ["LongTermDebt", "LongTermDebtNoncurrent", "LongTermDebtCurrent", "DebtCurrent", "ShortTermBorrowings",
+             "CommercialPaper", "DebtLongtermAndShorttermCombinedAmount", "DebtInstrumentCarryingAmount",
+             "LongTermDebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
+             "DebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsCurrent", "FinanceLeaseLiability",
+             "SeniorNotes", "NotesPayable", "SecuredDebt", "UnsecuredDebt", "UnsecuredLongTermDebt", "OtherBorrowings",
+             "LinesOfCreditCurrent", "LongTermLineOfCredit", "ConvertibleNotesPayable", "OperatingLeaseLiability"]
+ROW_TAGS = {"borrowings": DEBT_TAGS,
+            "buybacks": ["PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity",
+                         "PaymentsRelatedToTaxWithholdingForShareBasedCompensation",
+                         "PaymentsForRepurchaseOfPreferredStockAndPreferenceStock", "TreasuryStockValueAcquiredCostMethod"],
+            "d_and_a": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+                        "DepreciationAmortizationAndAccretionNet", "Depreciation", "AmortizationOfIntangibleAssets",
+                        "OtherDepreciationAndAmortization", "OperatingLeaseRightOfUseAssetAmortizationExpense"]}
+
+
+def rows(item):
+    """One line per company: its latest mismatched year with ours, Yahoo, our source and the related tags."""
+    y = pd.read_csv(SRC)
+    y = y[(y["item"] == item) & y["yahoo"].notna() & (y["yahoo"] != 0)]
+    bad = y[~(y["diff_%"].abs() <= TOL * 100)].sort_values("period_end").groupby("ticker").tail(1)
+    conn = db.connect()
+    cik_of = dict(conn.execute("SELECT ticker, cik FROM companies").fetchall())
+    tags = ROW_TAGS[item]
+    m = lambda v: "-" if v is None or pd.isna(v) else f"{v / 1e6:,.0f}"  # noqa: E731
+    out = [f"# {item}: one line per company, latest year off by more than 1% ($ millions)", "",
+           "ticker | year end | ours | Yahoo | our source | tags that year (* = within 1% of Yahoo)", ""]
+    for r in bad.sort_values("ticker").itertuples(index=False):
+        cik = cik_of.get(r.ticker)
+        end = str(r.period_end)[:10]
+        src = conn.execute("SELECT source FROM financials WHERE cik=? AND item=? AND period_type='FY' AND end_date=?",
+                           (cik, item, end)).fetchone()
+        q = (f"SELECT tag, value, start_date FROM xbrl_facts WHERE cik=? AND unit='USD' AND end_date=? "
+             f"AND tag IN ({','.join('?' * len(tags))})")
+        f = pd.read_sql_query(q, conn, params=[cik, end, *tags])
+        if item != "borrowings":
+            d = pd.to_datetime(end) - pd.to_datetime(f.start_date, errors="coerce")
+            f = f[(d.dt.days > 330) & (d.dt.days < 380)]
+        vals = f.groupby("tag").value.last()
+        yv = abs(r.yahoo)
+        cells = [f"{t}={m(v)}{'*' if _close(abs(v), yv) else ''}" for t, v in vals.items()]
+        out.append(f"{r.ticker} | {end} | {m(r.ours)} | {m(r.yahoo)} | {src[0] if src else '(none)'} | "
+                   + ", ".join(cells))
+    path = DATA_DIR / "reports" / f"tagmatch_{item}.md"
+    path.write_text("\n".join(out), encoding="utf-8")
+    print("\n".join(out))
+    print(f"\nReport: {path}")
+
+
 def main(argv):
+    if argv[:1] == ["--rows"]:
+        for item in argv[1:] or ["borrowings"]:
+            rows(item)
+        return
     items = argv or ["borrowings", "buybacks", "d_and_a"]
     y = pd.read_csv(SRC)
     y = y[y["item"].isin(items) & y["yahoo"].notna() & (y["yahoo"] != 0)]
