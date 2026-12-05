@@ -34,7 +34,7 @@ Each item:
 # pressed (server.update_one), so nobody has to run a recalculation by hand.
 #   2 (2026-12-03): loans_receivable, loan_funding_debt, credit_loss_provision (DCF for lenders)
 #   3 (2026-12-05): buybacks PaymentsForRepurchaseOfEquity / treasury stock acquired, D&A OtherDepreciationAndAmortization
-#      (fallback lines), debt from senior/unsecured/secured notes, stated debt total caps double counts, sign fixes
+#      (fallback lines), debt from senior/unsecured/secured notes, short-term debt counted once, sign fixes
 RULES_VERSION = 3
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
@@ -312,7 +312,10 @@ ITEMS = [
                                # REITs and a few others that tag only their kinds of debt (Boston Properties,
                                # Digital Realty, Extra Space, Essex; Cadence, CME, VeriSign, Assurant)
                                "SeniorNotes + SecuredDebt", "UnsecuredDebt + SecuredDebt", "SeniorNotes",
-                               "UnsecuredDebt", "UnsecuredLongTermDebt"]),
+                               "UnsecuredDebt", "UnsecuredLongTermDebt",
+                               "LongTermLineOfCredit"]),     # Rollins: its only debt is the credit line
+    # "debt, current" = short-term borrowings + current part of long-term debt (used in standardize step 1zz)
+    dict(key="debt_current", label="Debt, Current", statement="balance", kind="instant", tags=["DebtCurrent"]),
     dict(key="long_term_debt", label="Long-term Debt", statement="balance", kind="instant",
          # convertible notes only (DoorDash, Datadog, Akamai, Palo Alto Networks)
          tags=["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
@@ -360,14 +363,19 @@ ITEMS = [
          tags=["CommonStockSharesOutstanding", "dei:EntityCommonStockSharesOutstanding"]),
 
     # ------------------------------------------------------------------ cash flow statement
+    dict(key="other_d_and_a", label="Other Depreciation & Amortization", statement="cashflow", kind="flow",
+         tags=["OtherDepreciationAndAmortization"]),
     dict(key="d_and_a", label="Depreciation & Amortization", statement="cashflow", kind="flow",
          # ext:d_and_a_sum = sum of all D&A lines on the cash-flow statement (only exists when
          # the company splits D&A over several lines; see filings.py)
          tags=["ext:d_and_a_sum", "DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet",
                "DepreciationAndAmortization", "ext:d_and_a",
                "Depreciation + AmortizationOfIntangibleAssets",
-               "OtherDepreciationAndAmortization",   # the only D&A line of Airbnb, Okta, Veeva, Workday, Moderna
                "Depreciation"],   # company shows only depreciation (no separate amortization line)
+         # the only D&A line of Airbnb, Okta, Veeva, Workday, Moderna: used only when no line above is
+         # there (or only "Depreciation", see standardize step 2l); as a tag it would push aside AMD's and
+         # Fiserv's full D&A in years where those exist only for the year
+         formulas=["other_d_and_a"],
          statement_label=r"^depreciation(,| and)? (depletion,? )?(and )?amortization"),
     dict(key="sbc", label="Stock-based Compensation", statement="cashflow", kind="flow",
          tags=["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense", "ext:sbc"],

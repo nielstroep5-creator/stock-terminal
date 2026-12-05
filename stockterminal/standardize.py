@@ -1515,6 +1515,27 @@ def standardize_company(conn, cik, ticker):
                 vals[k] = replace(r, value=-r.value, orig=abs(r.orig), source=f"{r.source} (sign fixed)",
                                   versions=tuple((f, abs(v), a) for f, v, a in r.versions))
 
+    # 1zz2) short-term debt counted twice. "Short-term borrowings" that equal the current part of long-term
+    #       debt are that same part under a second tag (AppLovin, Marvell, T-Mobile, IBM). And "debt, current"
+    #       already holds commercial paper next to the current part (Bristol-Myers, Cigna, Hubbell, Accenture):
+    #       when it is less than the two added up, it is the short-term debt.
+    for vals in results.values():
+        cur, cp, dc = vals.get("current_portion_ltd"), vals.get("commercial_paper"), vals.get("debt_current")
+        if "short_term_debt" in vals or not cp or cp.value <= 0:
+            continue
+        if cur and cur.value > 0 and cur.source != "DebtCurrent" and abs(cp.value - cur.value) <= 0.02 * cur.value:
+            vals["short_term_debt"] = replace(cur, source=f"{cur.source} (short-term borrowings are the same debt)")
+        elif dc and dc.value >= cp.value * 0.99 and dc.value < (cur.value if cur else 0) + cp.value * 0.99:
+            best = dc if not cur or dc.value >= cur.value else cur
+            vals["short_term_debt"] = replace(best, source=f"{best.source} (holds the short-term borrowings)")
+
+    # 1zz3) D&A: a company that tags only "depreciation" next to a larger "other depreciation and amortization"
+    #     line (Airbnb, Workday): that line is the D&A of its cash-flow statement.
+    for vals in results.values():
+        d, o = vals.get("d_and_a"), vals.get("other_d_and_a")
+        if d and o and d.source == "Depreciation" and o.value > d.value:
+            vals["d_and_a"] = o
+
     # 2) formulas (fallbacks and always-derived items); a few passes for dependencies
     for pk, vals in results.items():
         for _ in range(3):
@@ -1528,13 +1549,17 @@ def standardize_company(conn, cik, ticker):
                         break
 
     # 2m) debt counted twice: short-term + long-term debt more than the total the company states itself
-    #     ("debt, short and long term combined"), e.g. a current portion that is also inside the long-term
-    #     line. The company's own total is used then (it is what data vendors show).
+    #     ("debt, short and long term combined") by exactly one of the short-term parts. The company's own
+    #     total is used then (it is what data vendors show).
     for vals in results.values():
         b, st = vals.get("borrowings"), vals.get("debt_stated_total")
         lt = vals.get("long_term_debt")
-        if (b and st and st.value > 0 and b.source == "short_term_debt? + long_term_debt"
-                and b.value > st.value * 1.01 and (not lt or st.value >= lt.value * 0.99)):
+        if not (b and st and st.value > 0 and b.source == "short_term_debt? + long_term_debt"
+                and b.value > st.value * 1.01 and st.value >= 0.5 * b.value and (not lt or st.value >= lt.value * 0.99)):
+            continue
+        extra = b.value - st.value
+        parts = [vals[k].value for k in ("current_portion_ltd", "commercial_paper", "short_term_debt") if vals.get(k)]
+        if any(abs(extra - p) <= 0.02 * p for p in parts if p > 0):
             vals["borrowings"] = replace(st, method="derived", source="debt_stated_total (short + long counted twice)")
             td = eval_formula("borrowings? + finance_lease_liabilities?", vals)
             if td is not None:
