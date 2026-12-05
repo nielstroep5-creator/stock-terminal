@@ -1547,6 +1547,9 @@ def standardize_company(conn, cik, ticker, write=True):
     #     line (Airbnb, Workday): that line is the D&A of its cash-flow statement.
     for vals in results.values():
         d, o = vals.get("d_and_a"), vals.get("other_d_and_a")
+        if d and d.value < 0 and d.method != "reported" and not is_fin:
+            del vals["d_and_a"]                      # a derived quarter below zero (Airbnb Q4 2020-22)
+            d = None
         if o and o.value < 0:                        # a derived quarter (year - 9 months) that cannot be right
             del vals["other_d_and_a"]
             continue
