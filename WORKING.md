@@ -9,3 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels (Claude): statement fixes for 1.6 - debt, buybacks, D&A vs Yahoo (mapping.py, standardize.py, new tagmatch.py) - since 2026-12-05
