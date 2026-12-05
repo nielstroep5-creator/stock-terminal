@@ -308,12 +308,13 @@ ITEMS = [
     dict(key="long_term_debt_total", label="Long-term Debt incl. Current Portion", statement="balance",
          kind="instant", tags=["LongTermDebt", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
                                # REITs: unsecured notes (+ mortgages)
-                               "NotesPayable + SecuredDebt", "NotesPayable",
-                               # REITs and a few others that tag only their kinds of debt (Boston Properties,
-                               # Digital Realty, Extra Space, Essex; Cadence, CME, VeriSign, Assurant)
-                               "SeniorNotes + SecuredDebt", "UnsecuredDebt + SecuredDebt", "SeniorNotes",
-                               "UnsecuredDebt", "UnsecuredLongTermDebt",
-                               "LongTermLineOfCredit"]),     # Rollins: its only debt is the credit line
+                               "NotesPayable + SecuredDebt", "NotesPayable"]),
+    # debt given only by kind (REITs and a few others: Boston Properties, Digital Realty, Extra Space, Essex;
+    # Cadence, CME, VeriSign, Assurant; Rollins: only its credit line). Used after the company's own stated
+    # total: Goldman tags "unsecured long-term debt" next to its total, Oracle senior notes in its 10-Qs.
+    dict(key="debt_by_kind", label="Debt by Kind", statement="balance", kind="instant",
+         tags=["SeniorNotes + SecuredDebt", "UnsecuredDebt + SecuredDebt", "SeniorNotes", "UnsecuredDebt",
+               "UnsecuredLongTermDebt", "LongTermLineOfCredit"]),
     # "debt, current" = short-term borrowings + current part of long-term debt (used in standardize step 1zz)
     dict(key="debt_current", label="Debt, Current", statement="balance", kind="instant", tags=["DebtCurrent"]),
     dict(key="long_term_debt", label="Long-term Debt", statement="balance", kind="instant",
@@ -329,7 +330,8 @@ ITEMS = [
     dict(key="debt_stated_total", label="Debt (stated total)", statement="balance", kind="instant",
          tags=["DebtLongtermAndShorttermCombinedAmount"]),
     dict(key="borrowings", label="Borrowings (excl. leases)", statement="balance", kind="instant",
-         tags=[], formulas=["short_term_debt? + long_term_debt", "debt_stated_total", "short_term_debt"]),
+         tags=[], formulas=["short_term_debt? + long_term_debt", "debt_stated_total",
+                             "short_term_debt? + debt_by_kind", "short_term_debt"]),
     # Total debt = borrowings + finance leases (operating leases excluded), same as most data vendors.
     dict(key="total_debt", label="Total Debt", statement="balance", kind="instant",
          tags=[], formulas=["borrowings? + finance_lease_liabilities?"]),

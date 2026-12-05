@@ -1508,9 +1508,13 @@ def standardize_company(conn, cik, ticker):
 
     # 1zz) lines that are never negative but that a company tagged with the wrong sign (AES: D&A as
     #      -1,457; Crown Castle: buybacks -23). The reported figure is used as a positive amount.
+    #      Not D&A of financial companies: an insurer's or asset manager's "depreciation, amortization and
+    #      accretion, net" is really negative (bond discounts accreted: Ameriprise, Prudential, W. R. Berkley).
     for vals in results.values():
         for k in ("d_and_a", "buybacks"):
             r = vals.get(k)
+            if k == "d_and_a" and is_fin:
+                continue
             if r and r.method == "reported" and r.value < 0:
                 vals[k] = replace(r, value=-r.value, orig=abs(r.orig), source=f"{r.source} (sign fixed)",
                                   versions=tuple((f, abs(v), a) for f, v, a in r.versions))
@@ -1523,9 +1527,15 @@ def standardize_company(conn, cik, ticker):
         cur, cp, dc = vals.get("current_portion_ltd"), vals.get("commercial_paper"), vals.get("debt_current")
         if "short_term_debt" in vals or not cp or cp.value <= 0:
             continue
-        if cur and cur.value > 0 and cur.source != "DebtCurrent" and abs(cp.value - cur.value) <= 0.02 * cur.value:
+        #       (only when the two are the same to the dollar, nearly: Illinois Tool Works has 778 commercial
+        #       paper next to 777 current debt, and its "debt, current" of 1,555 shows they are two debts)
+        two = dc and cur and abs(dc.value - cur.value - cp.value) <= 0.005 * dc.value
+        if cur and cur.value > 0 and cur.source != "DebtCurrent" and abs(cp.value - cur.value) <= 0.005 * cur.value \
+                and not two:
             vals["short_term_debt"] = replace(cur, source=f"{cur.source} (short-term borrowings are the same debt)")
-        elif dc and dc.value >= cp.value * 0.99 and dc.value < (cur.value if cur else 0) + cp.value * 0.99:
+        elif cur and cur.source == "DebtCurrent" and cur.value >= cp.value * 0.99:
+            vals["short_term_debt"] = replace(cur, source="DebtCurrent (holds the short-term borrowings)")
+        elif dc and dc.value > cp.value * 1.05 and dc.value < (cur.value if cur else 0) + cp.value * 0.99:
             best = dc if not cur or dc.value >= cur.value else cur
             vals["short_term_debt"] = replace(best, source=f"{best.source} (holds the short-term borrowings)")
 
@@ -1533,6 +1543,9 @@ def standardize_company(conn, cik, ticker):
     #     line (Airbnb, Workday): that line is the D&A of its cash-flow statement.
     for vals in results.values():
         d, o = vals.get("d_and_a"), vals.get("other_d_and_a")
+        if o and o.value < 0:                        # a derived quarter (year - 9 months) that cannot be right
+            del vals["other_d_and_a"]
+            continue
         if d and o and d.source == "Depreciation" and o.value > d.value:
             vals["d_and_a"] = o
 
@@ -1558,8 +1571,10 @@ def standardize_company(conn, cik, ticker):
                 and b.value > st.value * 1.01 and st.value >= 0.5 * b.value and (not lt or st.value >= lt.value * 0.99)):
             continue
         extra = b.value - st.value
-        parts = [vals[k].value for k in ("current_portion_ltd", "commercial_paper", "short_term_debt") if vals.get(k)]
-        if any(abs(extra - p) <= 0.02 * p for p in parts if p > 0):
+        # only the current part of long-term debt: a stated total that leaves out commercial paper or
+        # short-term borrowings is a total of long-term debt only (Honeywell, Walmart, Williams)
+        cur = vals.get("current_portion_ltd")
+        if cur and cur.value > 0 and abs(extra - cur.value) <= 0.02 * cur.value:
             vals["borrowings"] = replace(st, method="derived", source="debt_stated_total (short + long counted twice)")
             td = eval_formula("borrowings? + finance_lease_liabilities?", vals)
             if td is not None:
