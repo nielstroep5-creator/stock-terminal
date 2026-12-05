@@ -17,7 +17,7 @@ A split is only drawn when it really splits the total:
   * A split that covers only part of the total (only "United States") gets a remainder line,
     "Outside United States" or "Other (not broken out)", so it adds up and is never drawn as 100%.
   * A period whose only member is the total itself ("Reportable segment", "Streaming") is no split.
-  * Members adding up to far more than the total (overlapping cuts), or covering under a quarter
+  * Members adding up to more than 5% above the total (overlapping cuts), or covering under a quarter
     of it, are not drawn for that period.
 """
 import itertools
@@ -37,7 +37,8 @@ SEGMENT_ITEMS = {
 }
 ADJ_EBITDA = re.compile(r"adjusted.*(ebitda|earningsbeforeinterest)", re.I)
 EXACT = 0.0005      # 0.05%: a set of members "adds up" to the total
-CLOSE = 0.02        # up to 2% more than the total: still drawn (restatements, rounding), flagged
+CLOSE = 0.02        # a single member within 2% of the total is the total itself
+OVER = 0.05         # up to 5% more than the total: still drawn (sales between segments, restatements), flagged
 REMAINDER = 0.001   # more than 0.1% short of the total: the rest gets its own line
 MIN_COVER = 0.25    # a split covering less than a quarter of the total is not drawn
 REMAINDER_KEY = "_remainder"
@@ -143,7 +144,7 @@ def _drawable(chosen, vals, total):
         return set()
     if total:
         s_ = sum(vals[k] for k in chosen)
-        if s_ > total * (1 + CLOSE) if total > 0 else s_ < total * (1 + CLOSE):
+        if s_ > total * (1 + OVER) if total > 0 else s_ < total * (1 + OVER):
             return set()                 # overlapping cuts: far more than the total
         if total > 0 and s_ < total * MIN_COVER:
             return set()                 # a small piece (Netflix's DVD) is no split
