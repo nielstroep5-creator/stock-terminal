@@ -9,4 +9,3 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels (Claude): segments rebuild - two-label numbers, splits that add up, segment check (stockterminal/segments.py, filings.py, validate.py, Segments tab) - since 2026-12-05
