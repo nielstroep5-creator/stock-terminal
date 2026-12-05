@@ -33,7 +33,8 @@ Each item:
 # lines (a new item, a new tag). A company calculated with older rules is recalculated when its refresh button is
 # pressed (server.update_one), so nobody has to run a recalculation by hand.
 #   2 (2026-12-03): loans_receivable, loan_funding_debt, credit_loss_provision (DCF for lenders)
-RULES_VERSION = 2
+#   3 (2026-12-05): buybacks PaymentsForRepurchaseOfEquity, D&A OtherDepreciationAndAmortization (fallback lines)
+RULES_VERSION = 3
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
@@ -360,6 +361,7 @@ ITEMS = [
          tags=["ext:d_and_a_sum", "DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet",
                "DepreciationAndAmortization", "ext:d_and_a",
                "Depreciation + AmortizationOfIntangibleAssets",
+               "OtherDepreciationAndAmortization",   # the only D&A line of Airbnb, Okta, Veeva, Workday, Moderna
                "Depreciation"],   # company shows only depreciation (no separate amortization line)
          statement_label=r"^depreciation(,| and)? (depletion,? )?(and )?amortization"),
     dict(key="sbc", label="Stock-based Compensation", statement="cashflow", kind="flow",
@@ -410,7 +412,8 @@ ITEMS = [
          tags=["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "ext:dividends_paid"],
          statement_label=r"^(common stock )?(cash )?dividends paid|^payments? (for|of) dividends"),
     dict(key="buybacks", label="Share Buybacks", statement="cashflow", kind="flow",
-         tags=["PaymentsForRepurchaseOfCommonStock", "ext:buybacks"],
+         # PaymentsForRepurchaseOfEquity: the only buyback line of some companies (Aon, Sherwin-Williams, Schlumberger)
+         tags=["PaymentsForRepurchaseOfCommonStock", "ext:buybacks", "PaymentsForRepurchaseOfEquity"],
          statement_label=r"^(common stock repurchased|repurchases? of common stock)"),
     dict(key="stock_issued", label="Stock Issued", statement="cashflow", kind="flow",
          tags=["ProceedsFromIssuanceOfCommonStock"]),
