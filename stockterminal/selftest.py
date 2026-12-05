@@ -668,6 +668,38 @@ def data_rules():
     return "predecessor, negative bases, search, names, operating income from stored lines, margins above 100%, dividend streaks"
 
 
+def segment_rules():
+    """Segments: two-axis numbers, partial splits, one-member splits (Netflix, 2026-12-05), made-up facts."""
+    import pandas as pd
+    from . import segments as sg
+    from .standardize import Rec
+    row = lambda bd, m, v, nd: dict(cik=1, accn="a1", form="10-K", filed="2026-01-30", concept="us-gaap:Revenues",  # noqa: E731
+                                    breakdown=bd, member=m, member_label=m.replace("Member", ""), ndims=nd, value=v,
+                                    unit="USD", start_date="2025-01-01", end_date="2025-12-31")
+    regions = [row("product|geography", f"StreamingMember|{r}Member", v, 2)
+               for r, v in [("UCAN", 20), ("EMEA", 14.5), ("LATAM", 5.4), ("APAC", 5.3)]]
+    sf = pd.DataFrame(regions + [row("geography", "US", 18.5, 1), row("product", "StreamingMember", 45.2, 1)])
+    out = sg.collapse_two_axes(sf)
+    geo = out[out.breakdown == "geography"]
+    assert set(geo.member) == {"US", "UCANMember", "EMEAMember", "LATAMMember", "APACMember"}, "regions on two axes not read"
+    both = pd.DataFrame([row("product|geography", f"{p}|{r}", 1, 2) for p in ("AMember", "BMember") for r in ("XMember", "YMember")])
+    assert sg.collapse_two_axes(both).empty, "a real product-by-region table was read as one split"
+    # what is drawn for one period
+    assert sg._drawable({"US"}, {"US": 18.5}, 45.2) == {"US"}, "a partial split was dropped"
+    assert sg._drawable({"S"}, {"S": 45.2}, 45.2) == set(), "a one-member 'split' equal to the total was drawn"
+    assert sg._drawable({"DVD"}, {"DVD": 0.3}, 20.2) == set(), "a small piece was drawn as a split"
+    assert sg._drawable({"a", "b"}, {"a": 30, "b": 30}, 45) == set(), "overlapping cuts drawn"
+    # the rest of a partial split gets its own line, named after the one region
+    rec = lambda v: Rec(v, v, "2026-01-30", "2026-01-30", "a1", "Revenues", "reported")  # noqa: E731
+    pk = ("FY", 2025, 0)
+    out_ = {("geography", "g1"): dict(label="United States", key="unitedstates", values={"revenue": {pk: rec(18.5)}})}
+    part = {(("geography", "g1"), pk): 1}
+    sg._add_remainders(out_, part, {pk: 45.2})
+    r = out_[("geography", sg.REMAINDER_KEY)]
+    assert r["label"] == "Outside United States" and abs(r["values"]["revenue"][pk].value - 26.7) < 1e-9, "no remainder line"
+    return "Netflix regions, product-by-region table kept apart, partial / one-member / overlapping splits, remainder line"
+
+
 def share_units():
     """Made-up company that files its share counts in millions in every filing (like McDonald's): every
     count, the derived Q4 and the TTM come out in shares, and EPS stays dollars."""
@@ -987,6 +1019,7 @@ def main():
     check("earnings watch (press release, alert text)", earnings)
     check("company logos (names, light-background version)", logos)
     check("data rules (bugs fixed before)", data_rules)
+    check("segments (made-up facts)", segment_rules)
     check("share counts filed in millions (made-up facts)", share_units)
     check("alert checks (made-up prices)", alert_checks)
     check("news per stock (Yahoo shapes)", news_items)
