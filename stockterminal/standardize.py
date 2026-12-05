@@ -1506,6 +1506,15 @@ def standardize_company(conn, cik, ticker):
                     vals["capex"] = replace(o, value=0.0, orig=0.0, source="not reported (immaterial, taken as 0)",
                                             method="derived", versions=(), parts=(), fn=None)
 
+    # 1zz) lines that are never negative but that a company tagged with the wrong sign (AES: D&A as
+    #      -1,457; Crown Castle: buybacks -23). The reported figure is used as a positive amount.
+    for vals in results.values():
+        for k in ("d_and_a", "buybacks"):
+            r = vals.get(k)
+            if r and r.method == "reported" and r.value < 0:
+                vals[k] = replace(r, value=-r.value, orig=abs(r.orig), source=f"{r.source} (sign fixed)",
+                                  versions=tuple((f, abs(v), a) for f, v, a in r.versions))
+
     # 2) formulas (fallbacks and always-derived items); a few passes for dependencies
     for pk, vals in results.items():
         for _ in range(3):
@@ -1517,6 +1526,19 @@ def standardize_company(conn, cik, ticker):
                     if r is not None:
                         vals[item["key"]] = r
                         break
+
+    # 2m) debt counted twice: short-term + long-term debt more than the total the company states itself
+    #     ("debt, short and long term combined"), e.g. a current portion that is also inside the long-term
+    #     line. The company's own total is used then (it is what data vendors show).
+    for vals in results.values():
+        b, st = vals.get("borrowings"), vals.get("debt_stated_total")
+        lt = vals.get("long_term_debt")
+        if (b and st and st.value > 0 and b.source == "short_term_debt? + long_term_debt"
+                and b.value > st.value * 1.01 and (not lt or st.value >= lt.value * 0.99)):
+            vals["borrowings"] = replace(st, method="derived", source="debt_stated_total (short + long counted twice)")
+            td = eval_formula("borrowings? + finance_lease_liabilities?", vals)
+            if td is not None:
+                vals["total_debt"] = td
 
     # 2n) minority-interest income = profit incl. minority interest - profit for the shareholders.
     #     Companies with several kinds of minority owners (Blackstone, KKR: holdings partners,

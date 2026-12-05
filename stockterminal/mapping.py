@@ -33,7 +33,8 @@ Each item:
 # lines (a new item, a new tag). A company calculated with older rules is recalculated when its refresh button is
 # pressed (server.update_one), so nobody has to run a recalculation by hand.
 #   2 (2026-12-03): loans_receivable, loan_funding_debt, credit_loss_provision (DCF for lenders)
-#   3 (2026-12-05): buybacks PaymentsForRepurchaseOfEquity, D&A OtherDepreciationAndAmortization (fallback lines)
+#   3 (2026-12-05): buybacks PaymentsForRepurchaseOfEquity / treasury stock acquired, D&A OtherDepreciationAndAmortization
+#      (fallback lines), debt from senior/unsecured/secured notes, stated debt total caps double counts, sign fixes
 RULES_VERSION = 3
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
@@ -307,7 +308,11 @@ ITEMS = [
     dict(key="long_term_debt_total", label="Long-term Debt incl. Current Portion", statement="balance",
          kind="instant", tags=["LongTermDebt", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
                                # REITs: unsecured notes (+ mortgages)
-                               "NotesPayable + SecuredDebt", "NotesPayable"]),
+                               "NotesPayable + SecuredDebt", "NotesPayable",
+                               # REITs and a few others that tag only their kinds of debt (Boston Properties,
+                               # Digital Realty, Extra Space, Essex; Cadence, CME, VeriSign, Assurant)
+                               "SeniorNotes + SecuredDebt", "UnsecuredDebt + SecuredDebt", "SeniorNotes",
+                               "UnsecuredDebt", "UnsecuredLongTermDebt"]),
     dict(key="long_term_debt", label="Long-term Debt", statement="balance", kind="instant",
          # convertible notes only (DoorDash, Datadog, Akamai, Palo Alto Networks)
          tags=["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
@@ -413,7 +418,10 @@ ITEMS = [
          statement_label=r"^(common stock )?(cash )?dividends paid|^payments? (for|of) dividends"),
     dict(key="buybacks", label="Share Buybacks", statement="cashflow", kind="flow",
          # PaymentsForRepurchaseOfEquity: the only buyback line of some companies (Aon, Sherwin-Williams, Schlumberger)
-         tags=["PaymentsForRepurchaseOfCommonStock", "ext:buybacks", "PaymentsForRepurchaseOfEquity"],
+         # TreasuryStockValueAcquiredCostMethod: shares bought back as the equity statement shows them, for
+         # companies without a cash-flow tag (APA, KeyCorp, Fiserv)
+         tags=["PaymentsForRepurchaseOfCommonStock", "ext:buybacks", "PaymentsForRepurchaseOfEquity",
+               "TreasuryStockValueAcquiredCostMethod"],
          statement_label=r"^(common stock repurchased|repurchases? of common stock)"),
     dict(key="stock_issued", label="Stock Issued", statement="cashflow", kind="flow",
          tags=["ProceedsFromIssuanceOfCommonStock"]),
