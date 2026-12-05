@@ -77,7 +77,7 @@ pull requests. Follow these rules so the app keeps working for everyone who down
   - `summary.py`: the morning / weekly summary to the phone (holdings, movers, the week ahead), sent after the alerts check
   - `logos.py`: company logos (GitHub logo set by ticker, else the website icon), cached in `data/logos/`, served at `/api/logo/{t}`
   - `screener.py`: the Screener page (one row per company with ~75 numbers, kept in memory; filtering happens in the screen)
-  - `quality.py`, `validate.py`, `spotcheck.py`, `segcheck.py` (do segment splits add up to revenue, before/after a change), `tagmatch.py` (which SEC tag gives Yahoo's number): data checks; `daily.py`: the 07:00 daily update
+  - `quality.py`, `validate.py`, `spotcheck.py`, `segcheck.py` (do segment splits add up to revenue, before/after a change), `tagmatch.py` (which SEC tag gives Yahoo's number), `rulecheck.py` (a data-rule change on every company in minutes: statements only, in memory, all CPU cores, vs a saved run and Yahoo; use it while iterating, full recalculation only after merge): data checks; `daily.py`: the 07:00 daily update
   - `db.py`: SQLite schema (`data/terminal.db`); `config.py`: paths
   - `app/server.py`: local web server (FastAPI) used by the app window; `app/__main__.py`: starts it
   - `app/static/new/`: the screen, **built files, never edit by hand** (made from `ui/`, see above); `app/static/logo.svg`

@@ -991,7 +991,9 @@ CLASS_OVERRIDES = {
 
 
 # --------------------------------------------------------------------------- main build
-def standardize_company(conn, cik, ticker):
+def standardize_company(conn, cik, ticker, write=True):
+    """Build the standard statements of one company and store them in `financials`. write=False: store
+    nothing and return the rows instead (read-only checks of data rules: rulecheck.py)."""
     df = load_facts(conn, cik)
     if df.empty:
         raise RuntimeError("no financial statements in SEC data (fund or ETF?) - prices only")
@@ -1000,11 +1002,13 @@ def standardize_company(conn, cik, ticker):
         # computed earlier, so no wrong valuation (ADR vs ordinary shares, other currency) is shown.
         for table, col, key in (("financials", "cik", cik), ("metrics", "cik", cik),
                                 ("valuation_daily", "ticker", ticker)):
-            conn.execute(f"DELETE FROM {table} WHERE {col}=?", (key,))
-        conn.commit()
+            if write:
+                conn.execute(f"DELETE FROM {table} WHERE {col}=?", (key,))
+        if write:
+            conn.commit()
         raise RuntimeError("foreign filer (IFRS statements, 20-F/40-F) - not supported yet, prices only")
     from . import splitbasis
-    splits = splitbasis.refresh(conn, ticker, cik)    # real splits only (spin-offs are not splits)
+    splits = splitbasis.refresh(conn, ticker, cik, write)    # real splits only (spin-offs are not splits)
     cur = currency_of(df)
     unit_for = {"flow": cur, "instant": cur, "shares": "shares", "shares_instant": "shares",
                 "eps": f"{cur}/shares", "per_share": f"{cur}/shares"}
@@ -1875,7 +1879,7 @@ def standardize_company(conn, cik, ticker):
     fx = None
     if cur != "USD":
         from . import metrics
-        fx = metrics.fx_history(conn, cur)
+        fx = metrics.fx_history(conn, cur, offline=not write)
     def rate(pk, kind):
         if fx is None or kind not in money or pk not in meta:
             return 1.0
@@ -1908,6 +1912,9 @@ def standardize_company(conn, cik, ticker):
                 None if is_instant else start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d"),
                 r.value * fxr if r.value is not None else None, r.orig * fxr if r.orig is not None else None, out_unit[item["kind"]], r.source, r.method,
                 int(r.method != "reported"), r.filed, r.orig_filed, r.accn, prior_value))
+    standardize_company.notes = notes
+    if not write:
+        return rows
     if not any(r[8] is not None for r in rows) and conn.execute(
             "SELECT 1 FROM financials WHERE cik=? AND value IS NOT NULL LIMIT 1", (cik,)).fetchone():
         # nothing came out (SEC data incomplete, a download that failed half-way): keep the numbers we have
