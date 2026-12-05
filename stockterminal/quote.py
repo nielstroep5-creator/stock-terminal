@@ -5,6 +5,7 @@ Display only: valuation statistics (P/E, market cap, ...) stay on the regular-se
 Yahoo's v7 quote endpoint returns the overnight fields only when `overnightPrice=true` is passed, and
 that response then drops the pre/post fields, so two batched calls are made: one plain, one overnight.
 """
+import datetime as dt
 import threading
 import time
 
@@ -73,10 +74,25 @@ def _fetch_many_ex(symbols, overnight, chunk=100):
     return out, answered
 
 
+def ny_session(now=None):
+    """The US trading session by the clock in New York: pre 4:00-9:30, regular 9:30-16:00, post 16:00-20:00,
+    overnight 20:00-4:00 (Sunday night to Friday morning); Friday 20:00 to Sunday 20:00 "closed". No holidays."""
+    from zoneinfo import ZoneInfo
+    ny = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ZoneInfo("America/New_York"))
+    d, m = ny.weekday(), ny.hour * 60 + ny.minute         # Monday = 0 ... Sunday = 6
+    if d == 5 or (d == 6 and m < 1200) or (d == 4 and m >= 1200):
+        return "closed"
+    if m < 240 or m >= 1200:
+        return "closed" if d == 6 and m < 240 else "overnight"
+    return "pre" if m < 570 else "regular" if m < 960 else "post"
+
+
 def _build(plain, night):
     p, n = plain or {}, night or {}
     state = n.get("marketState") or p.get("marketState")
     session = SESSIONS.get(state)
+    if session and ny_session() == "closed":
+        session = None                              # Yahoo can say "post" all weekend: nothing trades then
     ext = None
     if session == "overnight" and n.get("overnightMarketPrice") is not None:
         ext = dict(price=n["overnightMarketPrice"], change=n.get("overnightMarketChange"),

@@ -19,7 +19,7 @@ import type { CompanyRow } from '@/lib/api'
 import { Logo } from '@/components/app/Logo'
 import { Bone } from '@/components/app/Skeleton'
 import { DataSetupBody, useDataSetup } from '@/components/app/DataSetup'
-import { EXT_ICON, EXT_LABEL, EXT_TINT, ExtendedPrice } from '@/components/app/ExtendedPrice'
+import { EXT_ICON, EXT_LABEL, EXT_TINT, ExtendedPrice, nySession } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
@@ -493,9 +493,10 @@ export function HomePage() {
     const d = rows.map((r) => r.date).filter(Boolean).sort().pop()
     return d ? `session of ${day(d, false)}` : 'latest session'
   }, [companies.data])
-  // the trading session now: the session of the extended price Yahoo is quoting, else its market state
+  // the trading session now: the session of the extended price Yahoo is quoting live, else its market state.
+  // On the weekend (Friday 8 PM to Sunday 8 PM New York time) nothing trades, whatever the last price was
   const q0 = market.data?.indexes.find((x) => x.quote && !x.quote.stored)?.quote
-  const session = q0?.extended?.session ?? (q0?.market_state ? MKT_SESSION[q0.market_state] : undefined)
+  const session = nySession() === 'closed' ? 'closed' : ((q0?.extended?.live ? q0.extended.session : undefined) ?? (q0?.market_state ? MKT_SESSION[q0.market_state] : undefined))
   const empty = companies.data && companies.data.length === 0
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
   const links: [string, string, string, ReactNode][] = [

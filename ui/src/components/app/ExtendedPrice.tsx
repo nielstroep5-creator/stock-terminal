@@ -45,3 +45,19 @@ export function outsideRegularHours() {
   const m = ny.getHours() * 60 + ny.getMinutes()
   return ny.getDay() === 0 || ny.getDay() === 6 || m < 570 || m >= 960
 }
+
+/**
+ * The US trading session by the clock in New York: pre-market 4:00-9:30, regular 9:30-16:00, after hours 16:00-20:00,
+ * overnight 20:00-4:00 (Sunday night to Friday morning). Friday 20:00 to Sunday 20:00 nothing trades: 'closed'.
+ * Holidays are not known here (Yahoo's market state covers those).
+ */
+export function nySession(now = new Date()): 'pre' | 'open' | 'post' | 'overnight' | 'closed' {
+  const ny = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }))
+  const d = ny.getDay()
+  const m = ny.getHours() * 60 + ny.getMinutes()
+  if (d === 6 || (d === 0 && m < 1200) || (d === 5 && m >= 1200)) return 'closed'
+  if (m < 240 || m >= 1200) return d === 0 && m < 240 ? 'closed' : 'overnight'
+  if (m < 570) return 'pre'
+  if (m < 960) return 'open'
+  return 'post'
+}
