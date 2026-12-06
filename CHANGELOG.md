@@ -25,8 +25,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   do: Interactive Brokers (was a quarter of its value), Blackstone, Charter, Erie and REITs with partnership
   units (UDR, BXP, American Homes). Accenture no longer counts the shares it owns itself.
 - Operating income is right for more companies without their own operating line: Bristol-Myers, Gallagher and
-  HCA no longer show pretax income as operating income, and Honeywell, Parker-Hannifin and Regency no longer show
-  the total of their segment profits from the notes.
+  HCA no longer show pretax income as operating income. Comfort Systems' 2025 shows its full year again instead of
+  one quarter (a later quarterly report had labelled its quarter as the year).
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM

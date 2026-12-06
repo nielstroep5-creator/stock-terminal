@@ -109,6 +109,18 @@ def load_facts(conn, cik):
     df["end"] = pd.to_datetime(df.end_date)
     df["start"] = pd.to_datetime(df.start_date, errors="coerce")   # '' -> NaT for instants
     df["days"] = (df.end - df.start).dt.days
+    # a quarterly report's fact dated as a whole year that the annual report gives otherwise is a mislabelled
+    # context (Comfort Systems' 10-Q of April 2026: Q1 revenue and profit dated Jan-Dec 2025, which then
+    # replaced the 10-K's year as the "latest" figure). The annual report's number stands.
+    yr = df.days.between(350, 380)
+    ann = df[yr & df.form.str.match(r"^(10-K|20-F|40-F)")]
+    if len(ann):
+        k = ["taxonomy", "tag", "unit", "start_date", "end_date"]
+        qa = df[yr & df.form.str.startswith("10-Q")].assign(_row=df.index[yr & df.form.str.startswith("10-Q")]).merge(
+            ann.groupby(k).value.agg(list).rename("annual").reset_index(), on=k)
+        off = pd.Series([all(abs(v - a) > 0.005 * abs(a) for a in al) for v, al in zip(qa.value, qa.annual)],
+                        index=qa.index, dtype=bool)
+        df = df.drop(qa.loc[off, "_row"])
     return df
 
 
@@ -1611,10 +1623,9 @@ def standardize_company(conn, cik, ticker, write=True):
     #      items (Bristol-Myers, Gallagher, HCA: their total is everything down to pretax income), which made
     #      operating income equal pretax income. Then operating income = pretax income + interest - other
     #      non-operating income.
-    #   b) an OperatingIncomeLoss figure from the notes, not the statement (Honeywell, Parker-Hannifin,
-    #      Regency, Cousins: the total of the segment profits, before corporate costs and charges). The
-    #      statement's own line ties to pretax income through the non-operating total; this one is far above
-    #      what pretax income plus interest allows. Then it is rebuilt from pretax income the same way.
+    #   (A check for an OperatingIncomeLoss from the notes, Honeywell's segment total, was tried: our tags
+    #   cannot tell such a figure from a real statement line that ties through lines we do not read, and it
+    #   broke 150 company-years that matched Yahoo. Left out.)
     def _pre_based(vals):
         on = vals.get("other_nonoperating")
         if on is not None and on.source == "NonoperatingIncomeExpense":
@@ -1632,18 +1643,6 @@ def standardize_company(conn, cik, ticker, write=True):
             if rev and rev.value and abs(op.value - pre.value) <= 0.005 * abs(rev.value):
                 alt = _pre_based(vals)
                 why = "total costs include non-operating items"
-        elif op.source == "OperatingIncomeLoss" and op.value > 0:
-            ie, ii = vals.get("interest_expense"), vals.get("interest_income")
-            on = vals.get("other_nonoperating")
-            ties = [pre.value - op.value - on.value] if on is not None and on.source == "NonoperatingIncomeExpense" else []
-            ties.append(pre.value - op.value + (ie.value if ie else 0) - (ii.value if ii else 0)
-                        - (vals["other_nonop_other"].value if vals.get("other_nonop_other") else 0))
-            if min(abs(t) for t in ties) > 0.03 * abs(op.value):
-                cand = _pre_based(vals)
-                ceiling = pre.value + abs(ie.value if ie else 0)
-                if cand is not None and op.value > 1.02 * max(cand.value, ceiling) and cand.value > 0:
-                    alt = cand
-                    why = "the tagged figure is from the notes, not the statement"
         if alt is not None and abs(alt.value - op.value) > 0.005 * abs(op.value):
             vals["operating_income"] = replace(alt, source=f"{alt.source} ({why})")
             for k, r in list(vals.items()):        # lines worked out from it (EBITDA, operating expenses)
