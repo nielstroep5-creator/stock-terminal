@@ -445,7 +445,8 @@ ITEMS = [
          # PaymentsOfOrdinaryDividends: the only dividend line of Bank of America, Pfizer, GE, Colgate, EOG, Zoetis
          # Preferred dividends next to common ones are added to them (standardize 1a3); preferred alone is not
          # used (Public Storage, PG&E tag only that part)
-         tags=["PaymentsOfDividends", "PaymentsOfOrdinaryDividends", "PaymentsOfDividendsCommonStock",
+         # (after the common-stock line: Apollo tags both, and its "ordinary" line leaves some out)
+         tags=["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "PaymentsOfOrdinaryDividends",
                "ext:dividends_paid"],
          statement_label=r"^(common stock )?(cash )?dividends paid|^payments? (for|of) dividends"),
     dict(key="buybacks", label="Share Buybacks", statement="cashflow", kind="flow",
