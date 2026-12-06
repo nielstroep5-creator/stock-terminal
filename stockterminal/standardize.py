@@ -1497,9 +1497,7 @@ def standardize_company(conn, cik, ticker, write=True):
     #     capex, so free cash flow is close to what the REIT itself calls its recurring cash flow.
     #     Purchases of equipment (property, plant and equipment: Weyerhaeuser's mills) stay in.
     if is_reit:
-        ppe_tags = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireOtherPropertyPlantAndEquipment",
-                    "PaymentsToAcquireOtherProductiveAssets",     # Host Hotels' "capital expenditures" next to improvements
-                    "ext:capex")                                  # the REIT's own capex line (Weyerhaeuser, American Homes)
+        ppe_tags = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireOtherPropertyPlantAndEquipment")
         for vals in results.values():
             cap = vals.get("capex")
             ppe = {"ppe": cap} if cap is not None and cap.source in ppe_tags else {}
