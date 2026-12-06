@@ -120,7 +120,9 @@ ITEMS = [
                # costs (Live Nation, Medpace), water utilities' operations (American Water), and people costs of
                # brokers, exchanges and asset managers (Aon, Marsh, Willis, CME, Ares)
                "DirectCostsOfLeasedAndRentedPropertyOrEquipment", "DirectOperatingCosts",
-               "UtilitiesOperatingExpenseMaintenanceAndOperations", "LaborAndRelatedExpense"],
+               "UtilitiesOperatingExpenseMaintenanceAndOperations",
+               "LaborAndRelatedExpense + SuppliesExpense",     # hospitals: staff and supplies (HCA)
+               "LaborAndRelatedExpense"],
          formulas=["revenue - gross_profit"]),
     dict(key="gross_profit", label="Gross Profit", statement="income", kind="flow",
          tags=["GrossProfit"], formulas=["revenue - cost_of_revenue"]),
