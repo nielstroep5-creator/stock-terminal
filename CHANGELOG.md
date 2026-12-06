@@ -31,11 +31,15 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   Truist), dividends paid include preferred dividends (Wells Fargo, Capital One, MetLife) and are found for
   Bank of America, Pfizer, GE, Colgate and others that use another line, Crown Castle's dividends are no longer
   negative, and FFO is shown for REITs that sold no property that year (American Tower, Welltower, Simon).
-- Fourth quarters add up with the rest of the year for more companies whose earlier quarters were restated later
+- Fourth quarters add up with the rest of the year where earlier quarters were slightly restated later
   (a business sold or spun off): Honeywell and S&P Global 2025, AbbVie, Northern Trust's interest lines.
 - Gross profit is shown for more service companies, as revenue minus the direct costs they report: REITs'
   property costs (Alexandria, Realty Income, Ventas), utilities' fuel and maintenance, Live Nation, Medpace, and
   the staff costs of brokers and exchanges (Aon, Marsh, CME), the way Yahoo Finance counts it.
+- Debt is shown for companies that give it only per part of the business: Ford (Ford Credit plus the rest),
+  Berkshire, PACCAR, KKR and Lennar. Blackstone's notes are no longer counted twice.
+- New listings no longer show another company's history: Vylor, Honeywell Aerospace, SpaceX, Robinhood, IQVIA and
+  AppFolio had picked up the older numbers of an unrelated company; the daily update removes them.
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM
