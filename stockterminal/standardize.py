@@ -1615,8 +1615,8 @@ def standardize_company(conn, cik, ticker, write=True):
                  "current_portion_ltd", "commercial_paper", "debt_current", "notes_payable_current")
     if any(not any(k in v for k in DEBT_KEYS) for pk, v in results.items() if pk[0] == "FY"):
         seg = pd.read_sql_query(
-            "SELECT concept, member, end_date, value, filed, accn FROM segment_facts WHERE cik=? AND ndims=1 "
-            "AND breakdown='business_segment' AND start_date='' AND unit=? AND concept IN "
+            "SELECT concept, breakdown, member, end_date, value, filed, accn FROM segment_facts WHERE cik=? AND ndims=1 "
+            "AND breakdown IN ('business_segment','product') AND start_date='' AND unit=? AND concept IN "
             "('us-gaap:DebtLongtermAndShorttermCombinedAmount','us-gaap:DebtAndCapitalLeaseObligations','us-gaap:LongTermDebt') "
             "AND member NOT IN ('us-gaap:OperatingSegmentsMember','srt:ConsolidatedEntitiesMember')",
             conn, params=(cik, cur))
@@ -1624,9 +1624,11 @@ def standardize_company(conn, cik, ticker, write=True):
             order = {"us-gaap:DebtLongtermAndShorttermCombinedAmount": 0, "us-gaap:DebtAndCapitalLeaseObligations": 1,
                      "us-gaap:LongTermDebt": 2}
             seg["o"] = seg.concept.map(order)
-            seg = seg.drop_duplicates(["concept", "member", "end_date", "accn"], keep="last")
-            g = seg.groupby(["o", "end_date", "accn"]).agg(value=("value", "sum"), filed=("filed", "first")).reset_index()
-            g = g.sort_values("o").drop_duplicates(["end_date", "accn"])          # first concept the filing has
+            seg = seg.drop_duplicates(["concept", "breakdown", "member", "end_date", "accn"], keep="last")
+            g = seg.groupby(["o", "breakdown", "end_date", "accn"]).agg(value=("value", "sum"), filed=("filed", "first")).reset_index()
+            # the concept with the largest total: a filing can give one segment's credit line under a broader
+            # concept (Lennar: "debt, combined" for homebuilding 1,400 next to long-term debt of every segment)
+            g = g.sort_values(["value", "o"], ascending=[False, True]).drop_duplicates(["end_date", "accn"])
             g = g[g.value > 0]
             g["start_date"] = ""
             g["accn"] = g.accn.str.replace(r"^(\d{10})(\d{2})(\d{6})$", r"\1-\2-\3", regex=True)

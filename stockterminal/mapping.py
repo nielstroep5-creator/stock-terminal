@@ -46,7 +46,7 @@ Each item:
 #   8 (2026-12-06): Q4 = year - Q1..Q3 when the quarters shown were restated after the 9-month figure
 #   9 (2026-12-06): cost of revenue (so gross profit) for service companies from their direct-cost line
 #  10 (2026-12-06): those direct-cost lines only as a fallback; utilities' fuel + maintenance (AEP)
-#  11 (2026-12-06): debt given only per business segment added up (Ford, Berkshire, PACCAR, KKR); credit line = long-term debt counted once (Blackstone)
+#  11 (2026-12-06): debt given only per business segment added up (Ford, Berkshire, PACCAR, KKR), largest concept per filing (Lennar); credit line = long-term debt counted once (Blackstone)
 RULES_VERSION = 11
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
