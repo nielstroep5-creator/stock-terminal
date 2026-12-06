@@ -114,9 +114,12 @@ def _yahoo_match(df, yahoo):
     fy["end"] = pd.to_datetime(fy.end_date)
     y = yahoo[["ticker", "item", "period_end", "yahoo"]].copy()
     y["end"] = pd.to_datetime(y.period_end)
-    m = y.merge(fy, on=["ticker", "item"], how="left", suffixes=("", "_o"))
-    m = m[m.end_o.isna() | ((m.end_o - m.end).abs() <= pd.Timedelta(days=7))]
+    m = y.merge(fy, on=["ticker", "item"], how="inner", suffixes=("", "_o"))
+    m = m[(m.end_o - m.end).abs() <= pd.Timedelta(days=7)]
     m = m.sort_values("end_o").drop_duplicates(["ticker", "item", "period_end"])
+    # a Yahoo year we have no number for stays in, as "we have none" (also when we have other years)
+    m = y.drop(columns="end").merge(m[["ticker", "item", "period_end", "value"]],
+                                    on=["ticker", "item", "period_end"], how="left")
     m["diff_%"] = (m.value - m.yahoo) / m.yahoo.abs() * 100
     return m.rename(columns={"value": "ours"})[["ticker", "item", "period_end", "ours", "yahoo", "diff_%"]]
 
@@ -165,9 +168,11 @@ def compare(name=None, tickers=None, workers=None):
                                   none_after=("ours_after", lambda v: v.isna().sum()))
         s = s[(s.before != s.after) | (s.none_before != s.none_after)]
         tot_b, tot_a = y.ok_before.sum(), y.ok_after.sum()
+        n_b, n_a = y.ours_before.notna().sum(), y.ours_after.notna().sum()   # same base as the baseline report
         out += [f"## Against Yahoo (last {len(y):,} yearly numbers, {YAHOO_CSV.name})", "",
-                f"**Within {TOL}% of Yahoo: {tot_b:,} -> {tot_a:,} ({100 * tot_b / len(y):.1f}% -> "
-                f"{100 * tot_a / len(y):.1f}%).** Items that changed:", "",
+                f"**Within {TOL}% of Yahoo: {tot_b:,} of {n_b:,} -> {tot_a:,} of {n_a:,} ({100 * tot_b / max(n_b, 1):.1f}% -> "
+                f"{100 * tot_a / max(n_a, 1):.1f}%); we have none for {len(y) - n_b:,} -> {len(y) - n_a:,}.** "
+                f"Items that changed (% of all Yahoo numbers):", "",
                 "| item | compared | match before | match after | % before | % after | none before | none after |",
                 "|---|---|---|---|---|---|---|---|"]
         out += [f"| {i} | {r.n} | {r.before} | {r.after} | {100 * r.before / r.n:.1f} | {100 * r.after / r.n:.1f} "
