@@ -1873,6 +1873,12 @@ def standardize_company(conn, cik, ticker, write=True):
             if own_oi and k in ("operating_income", "operating_expenses", "ebitda"):
                 continue
             vals.pop(k, None)
+        # a bank's staff costs are not a cost of revenue (that fallback is for brokers and exchanges)
+        cor = vals.get("cost_of_revenue")
+        if bank and cor and cor.source == "LaborAndRelatedExpense":
+            vals.pop("cost_of_revenue", None)
+            if vals.get("gross_profit") and "cost_of_revenue" in vals["gross_profit"].source:
+                vals.pop("gross_profit", None)
         # a bank's revenue = net interest income + noninterest income. Used for years without a
         # total tag, and instead of a tag that is clearly something else (American Express tags
         # only its fee revenue as "revenue from contracts with customers")

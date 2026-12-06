@@ -44,7 +44,8 @@ Each item:
 #   7 (2026-12-06): banks and REITs: bank cash incl. deposits at other banks, dividends incl. preferred and
 #      PaymentsOfOrdinaryDividends, dividend sign fix (Crown Castle), FFO without a property-gains line
 #   8 (2026-12-06): Q4 = year - Q1..Q3 when the quarters shown were restated after the 9-month figure
-RULES_VERSION = 8
+#   9 (2026-12-06): cost of revenue (so gross profit) for service companies from their direct-cost line
+RULES_VERSION = 9
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
@@ -110,7 +111,16 @@ ITEMS = [
          tags=["CostOfRevenue", "CostOfGoodsAndServicesSold",
                "CostOfGoodsSold + CostOfServices",   # goods and services tagged separately (RTX, GE)
                "CostOfGoodsSold",
-               "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"],
+               # utilities: fuel and purchased power plus operations and maintenance (NiSource, PSEG, Pinnacle West)
+               "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization + UtilitiesOperatingExpenseMaintenanceAndOperations",
+               "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization",
+               # service companies without a cost-of-sales line: the direct costs they do report, as Yahoo
+               # counts them (Niels's choice 2026-12-06: gross profit = revenue - cost of revenue where such a
+               # line exists): property costs of REITs (Alexandria, Realty Income, Ventas), direct operating
+               # costs (Live Nation, Medpace), water utilities' operations (American Water), and people costs of
+               # brokers, exchanges and asset managers (Aon, Marsh, Willis, CME, Ares)
+               "DirectCostsOfLeasedAndRentedPropertyOrEquipment", "DirectOperatingCosts",
+               "UtilitiesOperatingExpenseMaintenanceAndOperations", "LaborAndRelatedExpense"],
          formulas=["revenue - gross_profit"]),
     dict(key="gross_profit", label="Gross Profit", statement="income", kind="flow",
          tags=["GrossProfit"], formulas=["revenue - cost_of_revenue"]),

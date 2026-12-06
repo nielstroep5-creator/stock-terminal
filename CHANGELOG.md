@@ -33,6 +33,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   negative, and FFO is shown for REITs that sold no property that year (American Tower, Welltower, Simon).
 - Fourth quarters add up with the rest of the year for more companies whose earlier quarters were restated later
   (a business sold or spun off): Honeywell and S&P Global 2025, AbbVie, Northern Trust's interest lines.
+- Gross profit is shown for more service companies, as revenue minus the direct costs they report: REITs'
+  property costs (Alexandria, Realty Income, Ventas), utilities' fuel and maintenance, Live Nation, Medpace, and
+  the staff costs of brokers and exchanges (Aon, Marsh, CME), the way Yahoo Finance counts it.
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM
