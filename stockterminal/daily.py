@@ -175,6 +175,13 @@ def _run(argv):
         d, why = up.sec_due(conn, t)
         if d:
             due[t] = why
+    try:                                             # a wrong earlier registrant linked by an older rule
+        from . import sec
+        for t, why in sec.suspect_predecessors(conn).items():
+            if t in tickers:
+                due.setdefault(t, why)
+    except Exception as e:  # noqa: BLE001
+        say(f"earlier registrants: check skipped - {e}")
     alerts = []
     for t, why in sorted(due.items()):
         say(f"SEC {t}: {why} - downloading")

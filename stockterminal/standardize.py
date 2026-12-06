@@ -43,6 +43,12 @@ TOL = pd.Timedelta(days=5)          # tolerance when matching period start dates
 DAY = pd.Timedelta(days=1)
 MONEY_KINDS = ("flow", "instant")
 ADDITIVE = ("flow", "per_share")    # quarters add up to the year
+# lines that must tie within a quarter (pretax - tax = net income ...): 2r never corrects one of them alone
+NI_CHAIN = {"pretax_income", "income_tax", "net_income", "net_income_incl_nci", "nci_income", "discontinued_ops",
+            "equity_method_income", "income_continuing_incl_nci", "extraordinary_items"}
+NEVER_NEGATIVE = {"revenue", "cost_of_revenue", "sga", "rnd", "sales_marketing", "general_admin", "d_and_a", "capex",
+                  "buybacks", "dividends_paid", "interest_expense", "sbc", "debt_repaid", "debt_issued",
+                  "stock_issued", "acquisitions", "costs_and_expenses", "operating_expenses"}
 
 
 @dataclass
@@ -109,6 +115,18 @@ def load_facts(conn, cik):
     df["end"] = pd.to_datetime(df.end_date)
     df["start"] = pd.to_datetime(df.start_date, errors="coerce")   # '' -> NaT for instants
     df["days"] = (df.end - df.start).dt.days
+    # a quarterly report's fact dated as a whole year that the annual report gives otherwise is a mislabelled
+    # context (Comfort Systems' 10-Q of April 2026: Q1 revenue and profit dated Jan-Dec 2025, which then
+    # replaced the 10-K's year as the "latest" figure). The annual report's number stands.
+    yr = df.days.between(350, 380)
+    ann = df[yr & df.form.str.match(r"^(10-K|20-F|40-F)")]
+    if len(ann):
+        k = ["taxonomy", "tag", "unit", "start_date", "end_date"]
+        qa = df[yr & df.form.str.startswith("10-Q")].assign(_row=df.index[yr & df.form.str.startswith("10-Q")]).merge(
+            ann.groupby(k).value.agg(list).rename("annual").reset_index(), on=k)
+        off = pd.Series([all(abs(v - a) > 0.005 * abs(a) for a in al) for v, al in zip(qa.value, qa.annual)],
+                        index=qa.index, dtype=bool)
+        df = df.drop(qa.loc[off, "_row"])
     return df
 
 
@@ -899,7 +917,15 @@ def share_class_rows(df, ticker, splits=()):
 CAPEX_EXTRA = ("PaymentsToAcquireSoftware", "PaymentsForSoftware", "PaymentsToDevelopSoftware",
                "PaymentsToAcquireIntangibleAssets", "PaymentsToAcquireEquipmentOnLease",
                "PaymentsForConstructionInProcess", "PaymentsForNuclearFuel",
-               "PaymentsToAcquireOilAndGasPropertyAndEquipment")
+               "PaymentsToAcquireOilAndGasPropertyAndEquipment",
+               # wells drilled and acreage bought (Diamondback, Permian Resources, Antero), trucks and trailers
+               # (Knight-Swift), vehicles leased out by a finance arm (GM Financial)
+               "PaymentsToExploreAndDevelopOilAndGasProperties", "PaymentsToAcquireOilAndGasProperty",
+               "PaymentsToAcquireMachineryAndEquipment", "PaymentsToAcquireLeasesHeldForInvestment",
+               "PaymentsForCapitalImprovements")       # Choice Hotels: improvements next to its equipment line
+# extras that are part of "productive assets" when a company reports that total (Chevron, Dow)
+CAPEX_PART_OF_TOTAL = ("PaymentsToAcquireOilAndGasPropertyAndEquipment", "PaymentsToExploreAndDevelopOilAndGasProperties",
+                       "PaymentsToAcquireOilAndGasProperty", "PaymentsToAcquireMachineryAndEquipment")
 
 
 def after_class_rows(df, cls_rows):
@@ -1072,6 +1098,21 @@ def standardize_company(conn, cik, ticker, write=True):
         cand_series[item["key"]] = sers
         for pk, rec in pick_values(sers, years, kind, anchors).items():
             results[pk].setdefault(item["key"], rec)
+    # fallback tags (a service company's direct costs as its cost of revenue) only for a company that has no
+    # value from the main tags in any year, and only in years without a gross profit of its own: never mixed
+    # with, or chosen over, a real cost-of-sales line (Camden: cost of sales from 2017, property costs before)
+    for item in ITEMS:
+        if not item.get("fallback_tags") or item["key"] in overrides \
+                or any(item["key"] in v for v in results.values()):
+            continue
+        kind = item["kind"]
+        done = {pk[1] for pk, v in results.items() if pk[0] == "FY" and "gross_profit" in v}
+        rest = [y for y in years if y["fy"] not in done]
+        if rest:
+            fb = [(c, tag_series(df, c, unit_for[kind], kind, splits)) for c in item["fallback_tags"]]
+            cand_series[item["key"]] = cand_series[item["key"]] + fb
+            for pk, rec in pick_values(fb, rest, kind, anchors).items():
+                results[pk].setdefault(item["key"], rec)
 
     # 1a0) cost of revenue tagged only as products + services (RTX since 2018: CostOfGoodsAndServicesSold
     #      split by ProductMember / ServiceMember, no total). Only exactly those two standard members
@@ -1242,16 +1283,53 @@ def standardize_company(conn, cik, ticker, write=True):
             c = results.get(pk, {}).get("capex")
             if not c or not s.value or s.value < 0 or c.source.split(" + ")[0] not in base_tags or extra in c.source:
                 continue
-            if extra == "PaymentsToAcquireOilAndGasPropertyAndEquipment" and \
-                    c.source.startswith("PaymentsToAcquireProductiveAssets"):
+            if extra in CAPEX_PART_OF_TOTAL and c.source.startswith("PaymentsToAcquireProductiveAssets"):
                 continue      # "productive assets" is the total that already holds the wells (Chevron 2022)
-            if abs(s.value - c.value) <= 0.1 * abs(c.value):
-                continue      # about the same amount: the same spending tagged twice (Chevron's oil and gas line)
+            dup = 0.1 if extra == "PaymentsToAcquireOilAndGasPropertyAndEquipment" else 0.01
+            if abs(s.value - c.value) <= dup * abs(c.value):
+                continue      # the same amount: the same spending tagged twice (Chevron's oil and gas line).
+                              # Only to the dollar for the others: Hilton's software (102) next to its
+                              # equipment (96), Broadridge, DoorDash, Caterpillar's lease fleet are real extras
+            if extra == "PaymentsToAcquireIntangibleAssets" and s.value > 3 * abs(c.value):
+                continue      # far more than the property line: a purchase of rights or a business, not
+                              # upkeep (Synopsys's 16.7bn of intangibles with Ansys). ADP's software (1.8x its
+                              # equipment) and Estee Lauder's 2023 (2.3x) stay in, as Yahoo counts them
+            if extra == "PaymentsForCapitalImprovements" and not c.source.startswith("PaymentsToAcquireOtherPropertyPlantAndEquipment"):
+                continue      # only next to an "other property" line (Choice Hotels); next to a full property
+                              # or productive-assets line it is a part of it (Invitation Homes, Lantheus, Tyler)
             same = [v for v in s.versions if v[2] == c.accn] or ([(s.filed, s.value, s.accn)] if s.accn == c.accn else [])
             if not same:
                 continue
             first = [v for v in s.versions if v[0] == c.orig_filed]
             results[pk]["capex"] = replace(c, value=c.value + same[-1][1],
+                                           orig=c.orig + (first[0][1] if first else same[-1][1]),
+                                           source=f"{c.source} + {extra}", versions=())
+
+    # 1a3) parts reported on their own line next to the line picked, in the same filing, added to it:
+    #      - dividends paid: preferred dividends next to common ones, as the company's own cash-flow total and
+    #        Yahoo count them (Wells Fargo 5,434 + 1,050, PNC, Truist, Capital One, MetLife, Vistra)
+    #      - a bank's cash: deposits at other banks (incl. the central bank) next to "cash and due from banks",
+    #        as its own cash-flow statement and Yahoo count them (JPMorgan, Citi, PNC, Truist, Wells Fargo)
+    add_parts = [("dividends_paid", ("PaymentsOfDividendsCommonStock",),
+                  ("PaymentsOfDividendsPreferredStockAndPreferenceStock",), "flow")]
+    if is_bank_like:
+        add_parts.append(("cash", ("CashAndDueFromBanks",),
+                          ("InterestBearingDepositsInBanks", "InterestBearingDepositsInBanksAndOtherFinancialInstitutions"),
+                          "instant"))
+    for key, bases, extras, kind in add_parts:
+        for extra in extras:
+            ser = tag_series(df, extra, cur, kind, splits)
+            for pk, s in pick_values([(extra, ser)], years, kind).items():
+                c = results.get(pk, {}).get(key)
+                if not c or not s.value or s.value < 0 or c.value <= 0 or c.source.split(" + ")[0] not in bases:
+                    continue
+                if any(x in c.source for x in extras) or abs(s.value - c.value) <= 0.001 * abs(c.value):
+                    continue      # one part added already, or the same amount tagged twice
+                same = [v for v in s.versions if v[2] == c.accn] or ([(s.filed, s.value, s.accn)] if s.accn == c.accn else [])
+                if not same:
+                    continue
+                first = [v for v in s.versions if v[0] == c.orig_filed]
+                results[pk][key] = replace(c, value=c.value + same[-1][1],
                                            orig=c.orig + (first[0][1] if first else same[-1][1]),
                                            source=f"{c.source} + {extra}", versions=())
 
@@ -1397,6 +1475,27 @@ def standardize_company(conn, cik, ticker, write=True):
                 so, value=dv, orig=dv if so.orig > 1.10 * dv else so.orig, method="from_cover",
                 source="dei:EntityCommonStockSharesOutstanding", versions=())
 
+    # 1b1c) a cover-page count that holds shares the company itself owns (Accenture: 669 million on the cover
+    #      against ~600 million weighted, Yahoo 591 million; the rest sits with Accenture's own subsidiaries).
+    #      When the cover page is the only count and it is more than 7% above the period's average share
+    #      count (basic and diluted) in at least 12 periods (Accenture 25; years after a merger or share
+    #      issue give at most 8, Viatris 2020, Devon 2020, KeyCorp 2024), it is a different count: the period's
+    #      average basic count is used instead.
+    over = []
+    for pk, vals in results.items():
+        so = vals.get("shares_outstanding")
+        refs = [vals.get(k) for k in ("shares_basic", "shares_diluted")]
+        if not so or so.source != "dei:EntityCommonStockSharesOutstanding" or not all(r and r.value > 0 for r in refs):
+            continue
+        if all(so.value > 1.07 * r.value for r in refs):
+            over.append(pk)
+    if len(over) >= 12:
+        for pk in over:
+            vals = results[pk]
+            vals["shares_outstanding"] = replace(vals["shares_basic"], method="from_weighted",
+                                                 source=f"{vals['shares_basic'].source} (cover page holds own shares)",
+                                                 versions=())
+
     # 1b2) per-share dividends: some companies tag the QUARTERLY rate in the annual context too
     #      (Visa, Applied Materials: "dividends declared per share 0.52" for the year). When the year
     #      equals the quarters instead of their sum, the year is the sum of the quarters.
@@ -1510,16 +1609,49 @@ def standardize_company(conn, cik, ticker, write=True):
                     vals["capex"] = replace(o, value=0.0, orig=0.0, source="not reported (immaterial, taken as 0)",
                                             method="derived", versions=(), parts=(), fn=None)
 
+    # 1z9) debt given only per business segment, with no total for the whole company: companies with a
+    #      finance arm (Ford: "Ford Credit" + "Company excluding Ford Credit"; Berkshire: "Railroad, Utilities
+    #      and Energy" + "Insurance and Other"; PACCAR: Financial Services; KKR: Asset Management + Insurance).
+    #      The segments of one filing are added up, as the company's stated total. Only for periods without any
+    #      debt line of the whole company.
+    DEBT_KEYS = ("long_term_debt", "long_term_debt_total", "debt_stated_total", "debt_by_kind",
+                 "current_portion_ltd", "commercial_paper", "debt_current", "notes_payable_current")
+    if any(not any(k in v for k in DEBT_KEYS) for pk, v in results.items() if pk[0] == "FY"):
+        seg = pd.read_sql_query(
+            "SELECT concept, breakdown, member, end_date, value, filed, accn FROM segment_facts WHERE cik=? AND ndims=1 "
+            "AND breakdown IN ('business_segment','product') AND start_date='' AND unit=? AND concept IN "
+            "('us-gaap:DebtLongtermAndShorttermCombinedAmount','us-gaap:DebtAndCapitalLeaseObligations','us-gaap:LongTermDebt') "
+            "AND member NOT IN ('us-gaap:OperatingSegmentsMember','srt:ConsolidatedEntitiesMember')",
+            conn, params=(cik, cur))
+        if len(seg):
+            order = {"us-gaap:DebtLongtermAndShorttermCombinedAmount": 0, "us-gaap:DebtAndCapitalLeaseObligations": 1,
+                     "us-gaap:LongTermDebt": 2}
+            seg["o"] = seg.concept.map(order)
+            seg = seg.drop_duplicates(["concept", "breakdown", "member", "end_date", "accn"], keep="last")
+            g = seg.groupby(["o", "breakdown", "end_date", "accn"]).agg(value=("value", "sum"), filed=("filed", "first")).reset_index()
+            # the concept with the largest total: a filing can give one segment's credit line under a broader
+            # concept (Lennar: "debt, combined" for homebuilding 1,400 next to long-term debt of every segment)
+            g = g.sort_values(["value", "o"], ascending=[False, True]).drop_duplicates(["end_date", "accn"])
+            g = g[g.value > 0]
+            g["start_date"] = ""
+            g["accn"] = g.accn.str.replace(r"^(\d{10})(\d{2})(\d{6})$", r"\1-\2-\3", regex=True)
+            ser = series_from_rows(g, "instant", splits, "debt of the business segments added up")
+            for pk, rec in pick_values([("seg_debt", ser)], years, "instant", anchors).items():
+                if not any(k in results[pk] for k in DEBT_KEYS):
+                    results[pk]["debt_stated_total"] = rec
+
     # 1zz) lines that are never negative but that a company tagged with the wrong sign (AES: D&A as
     #      -1,457; Crown Castle: buybacks -23). The reported figure is used as a positive amount.
     #      Not D&A of financial companies: an insurer's or asset manager's "depreciation, amortization and
     #      accretion, net" is really negative (bond discounts accreted: Ameriprise, Prudential, W. R. Berkley).
+    #      Dividends paid too (Crown Castle's own cash-flow line: -2,080), also its quarters worked out from it.
     for vals in results.values():
-        for k in ("d_and_a", "buybacks"):
+        for k in ("d_and_a", "buybacks", "dividends_paid"):
             r = vals.get(k)
             if k == "d_and_a" and is_fin:
                 continue
-            if r and r.method == "reported" and r.value < 0:
+            ok = ("reported",) if k != "dividends_paid" else ("reported", "ytd_diff", "fy_minus_ytd", "fy_minus_q")
+            if r and r.method in ok and r.value < 0:
                 vals[k] = replace(r, value=-r.value, orig=abs(r.orig), source=f"{r.source} (sign fixed)",
                                   versions=tuple((f, abs(v), a) for f, v, a in r.versions))
 
@@ -1529,6 +1661,11 @@ def standardize_company(conn, cik, ticker, write=True):
     #       when it is less than the two added up, it is the short-term debt.
     for vals in results.values():
         cpl, cp, dc = vals.get("current_portion_ltd"), vals.get("commercial_paper"), vals.get("debt_current")
+        # a credit line that equals the long-term debt is that debt (Blackstone tags its notes as LineOfCredit too)
+        ltd = vals.get("long_term_debt_total") or vals.get("long_term_debt")
+        if cp and ltd and not cpl and cp.value > 0 and abs(cp.value - ltd.value) <= 0.001 * ltd.value:
+            del vals["commercial_paper"]
+            continue
         if "short_term_debt" in vals or not cp or cp.value <= 0:
             continue
         #       (only when the two are the same to the dollar, nearly: Illinois Tool Works has 778 commercial
@@ -1567,6 +1704,40 @@ def standardize_company(conn, cik, ticker, write=True):
                     if r is not None:
                         vals[item["key"]] = r
                         break
+
+    # 2o) operating income that is not the income statement's own line:
+    #   a) "revenue - total costs" when the company's total costs also hold interest and other non-operating
+    #      items (Bristol-Myers, Gallagher, HCA: their total is everything down to pretax income), which made
+    #      operating income equal pretax income. Then operating income = pretax income + interest - other
+    #      non-operating income.
+    #   (A check for an OperatingIncomeLoss from the notes, Honeywell's segment total, was tried: our tags
+    #   cannot tell such a figure from a real statement line that ties through lines we do not read, and it
+    #   broke 150 company-years that matched Yahoo. Left out.)
+    def _pre_based(vals):
+        on = vals.get("other_nonoperating")
+        if on is not None and on.source == "NonoperatingIncomeExpense":
+            return eval_formula("pretax_income - other_nonoperating", vals)
+        if vals.get("interest_expense") or vals.get("other_nonop_other"):
+            return eval_formula("pretax_income + interest_expense? - interest_income? - other_nonop_other?", vals)
+        return None
+
+    for vals in results.values():
+        op, pre, rev = vals.get("operating_income"), vals.get("pretax_income"), vals.get("revenue")
+        if not op or not pre:
+            continue
+        alt = None
+        if op.source == "revenue - costs_and_expenses":
+            if rev and rev.value and abs(op.value - pre.value) <= 0.005 * abs(rev.value):
+                alt = _pre_based(vals)
+                why = "total costs include non-operating items"
+        if alt is not None and abs(alt.value - op.value) > 0.005 * abs(op.value):
+            vals["operating_income"] = replace(alt, source=f"{alt.source} ({why})")
+            for k, r in list(vals.items()):        # lines worked out from it (EBITDA, operating expenses)
+                if k != "operating_income" and r is not None and r.method == "derived" and r.source \
+                        and "operating_income" in r.source:
+                    nr = eval_formula(r.source, vals)
+                    if nr is not None:
+                        vals[k] = nr
 
     # 2m) debt counted twice: short-term + long-term debt more than the total the company states itself
     #     ("debt, short and long term combined") by exactly one of the short-term parts. The company's own
@@ -1756,6 +1927,12 @@ def standardize_company(conn, cik, ticker, write=True):
             if own_oi and k in ("operating_income", "operating_expenses", "ebitda"):
                 continue
             vals.pop(k, None)
+        # a bank's staff costs are not a cost of revenue (that fallback is for brokers and exchanges)
+        cor = vals.get("cost_of_revenue")
+        if bank and cor and cor.source == "LaborAndRelatedExpense":
+            vals.pop("cost_of_revenue", None)
+            if vals.get("gross_profit") and "cost_of_revenue" in vals["gross_profit"].source:
+                vals.pop("gross_profit", None)
         # a bank's revenue = net interest income + noninterest income. Used for years without a
         # total tag, and instead of a tag that is clearly something else (American Express tags
         # only its fee revenue as "revenue from contracts with customers")
@@ -1783,11 +1960,24 @@ def standardize_company(conn, cik, ticker, write=True):
             continue
         for k in flows:
             fy, q4, q123 = vals.get(k), q[3].get(k), [x.get(k) for x in q[:3]]
-            if not (fy and q4 and all(q123)) or q4.method != "derived":
+            if not (fy and q4 and all(q123)) or q4.method not in ("derived", "fy_minus_ytd"):
                 continue
             total = q4.value + sum(r.value for r in q123)
             if abs(total - fy.value) <= max(2.5e6, 0.001 * abs(fy.value)):
                 continue
+            if q4.method == "fy_minus_ytd":
+                if k in NI_CHAIN:      # pretax, tax and net income must keep adding up within the quarter
+                    continue
+                # Q4 = year - 9 months, but Q1-Q3 as shown were restated later (a sale moved to discontinued
+                # operations, a reclassification), so they no longer add up to the 9 months: Q4 = year - the
+                # quarters shown, as data vendors do (AbbVie D&A 2019, Honeywell 2025, S&P Global 2025). Only a
+                # small correction (up to 10% of Q4), or a Q4 of 0 (Northern Trust's interest lines): a larger gap
+                # is usually a restatement of only some quarters, and moving it all into Q4 would halve a correct
+                # Q4 (IBM, GM, Lockheed when tried with 50%).
+                new = fy.value - sum(r.value for r in q123)
+                if (q4.value != 0 and abs(new - q4.value) > 0.1 * abs(q4.value)) \
+                        or (new < 0 and k in NEVER_NEGATIVE):
+                    continue
             q[3][k] = _combine([fy, *q123], lambda a, b, c, d: a - b - c - d, fy.source, "fy_minus_q")
 
     # 3) TTM from 4 consecutive quarters

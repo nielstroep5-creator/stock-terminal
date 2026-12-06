@@ -338,6 +338,26 @@ def _recheck_known(conn, ticker, cik, known) -> bool:
     return dropped
 
 
+def suspect_predecessors(conn) -> dict:
+    """Companies with a link to an earlier registrant that today's rule would not make (found by an older,
+    looser rule and not reloaded since: Vylor -> Redwood Trust, Honeywell Aerospace -> Level 3, SpaceX ->
+    Honda Finance). Uses only the cached filing lists (no download). {ticker: why}; the daily update
+    reloads those, which removes the wrong history (load_predecessors -> _recheck_known)."""
+    out = {}
+    rows = conn.execute("SELECT c.ticker, p.cik, p.predecessor_cik, p.name, p.matched FROM predecessors p "
+                        "JOIN companies c ON c.cik = p.cik WHERE p.predecessor_cik > 0 AND COALESCE(p.matched, 0) < ? "
+                        "AND c.ticker IS NOT NULL", (SURE_MATCHES,)).fetchall()
+    for t, cik, pred, name, matched in rows:
+        path = RAW_DIR / "submissions" / f"CIK{pred:010d}.json"
+        try:
+            pred_sic = json.loads(path.read_text(encoding="utf-8")).get("sic")
+        except Exception:  # noqa: BLE001 - not cached: leave it for the next load
+            continue
+        if not _plausible(matched or 0, _sic_of(conn, cik), pred_sic):
+            out[t] = f"history of {name} (other industry, {matched} matching values) to remove"
+    return out
+
+
 def _plus_days(date: str, days: int) -> str:
     from datetime import date as _d, timedelta
     return (_d.fromisoformat(date) + timedelta(days=days)).isoformat()

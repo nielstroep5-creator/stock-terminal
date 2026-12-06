@@ -18,6 +18,28 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   notes (Boston Properties, Digital Realty, Extra Space), companies with a single "repurchase of equity" line (Aon,
   Sherwin-Williams, Schlumberger) or one depreciation line (Airbnb, Workday), and debt that was counted twice
   now uses the company's own total. Lines tagged with the wrong sign (AES depreciation) are shown positive.
+- Capital spending and free cash flow are complete for more companies: oil and gas drilling and acreage (Diamondback,
+  Permian Resources, APA), trucks (Knight-Swift), leased vehicles (GM), lease fleets (Caterpillar) and software on its
+  own line (Hilton, DoorDash) now count, and a large one-off purchase of rights (Synopsys) no longer does.
+- Market cap counts the units that can be swapped into the listed shares, as Yahoo and the companies themselves
+  do: Interactive Brokers (was a quarter of its value), Blackstone, Charter, Erie and REITs with partnership
+  units (UDR, BXP, American Homes). Accenture no longer counts the shares it owns itself.
+- Operating income is right for more companies without their own operating line: Bristol-Myers, Gallagher and
+  HCA no longer show pretax income as operating income. Comfort Systems' 2025 shows its full year again instead of
+  one quarter (a later quarterly report had labelled its quarter as the year).
+- Banks and REITs: a bank's cash now includes its deposits at other banks and the central bank (JPMorgan, PNC,
+  Truist), dividends paid include preferred dividends (Wells Fargo, Capital One, MetLife) and are found for
+  Bank of America, Pfizer, GE, Colgate and others that use another line, Crown Castle's dividends are no longer
+  negative, and FFO is shown for REITs that sold no property that year (American Tower, Welltower, Simon).
+- Fourth quarters add up with the rest of the year where earlier quarters were slightly restated later
+  (a business sold or spun off): Honeywell and S&P Global 2025, AbbVie, Northern Trust's interest lines.
+- Gross profit is shown for more service companies, as revenue minus the direct costs they report: REITs'
+  property costs (Alexandria, Realty Income, Ventas), utilities' fuel and maintenance, Live Nation, Medpace, and
+  the staff costs of brokers and exchanges (Aon, Marsh, CME), the way Yahoo Finance counts it.
+- Debt is shown for companies that give it only per part of the business: Ford (Ford Credit plus the rest),
+  Berkshire, PACCAR, KKR and Lennar. Blackstone's notes are no longer counted twice.
+- New listings no longer show another company's history: Vylor, Honeywell Aerospace, SpaceX, Robinhood, IQVIA and
+  AppFolio had picked up the older numbers of an unrelated company; the daily update removes them.
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM

@@ -166,8 +166,71 @@ def run(conn, tickers, report=False):
     return warn
 
 
+def dry(tickers=None):
+    """Share counts of the current code against what is stored and Yahoo, without writing anything (read-only
+    database): for a change to the market-cap rules (metrics.compute_valuation) before a full recalculation.
+    Writes data/reports/market_cap_dry.md. Returns (before_off, after_off) counts of companies > LIMIT off."""
+    import sqlite3
+    from . import metrics
+    from .config import DB_PATH
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    cos = conn.execute("SELECT cik, ticker FROM companies WHERE cik IS NOT NULL AND ticker IS NOT NULL "
+                       "ORDER BY ticker").fetchall()
+    if tickers:
+        cos = [c for c in cos if c[1] in tickers]
+    rows, failed = [], []
+    for cik, t in cos:
+        y = _yahoo(conn, t)
+        old = conn.execute("SELECT shares_outstanding FROM valuation_daily WHERE ticker=? ORDER BY date DESC LIMIT 1",
+                           (t,)).fetchone()
+        try:
+            out = metrics.compute_valuation(conn, cik, t, write=False)
+        except Exception as e:  # noqa: BLE001 - report and go on
+            failed.append(f"{t}: {e}"[:200])
+            continue
+        if not isinstance(out, pd.DataFrame) or out.empty or not y:
+            continue
+        last = out.iloc[-1]
+        ys = y[1] / y[2]
+        rows.append(dict(ticker=t, before=old[0] if old else None, after=last.shares_outstanding,
+                         source=last.shares_source, yahoo=ys))
+    df = pd.DataFrame(rows)
+    if df.empty:
+        print("nothing compared")
+        return 0, 0
+    df["d_before"] = df.before / df.yahoo - 1
+    df["d_after"] = df.after / df.yahoo - 1
+    off_b = int((df.d_before.abs() > LIMIT).sum())
+    off_a = int((df.d_after.abs() > LIMIT).sum())
+    ch = df[(df.after / df.before - 1).abs() > 0.005].sort_values("ticker")
+    f = lambda v: "" if pd.isna(v) else f"{v / 1e6:,.1f}"  # noqa: E731
+    p = lambda v: "" if pd.isna(v) else f"{v * 100:+.1f}%"  # noqa: E731
+    lines = [f"# Market cap dry run ({pd.Timestamp.today():%Y-%m-%d})", "",
+             f"{len(df)} companies compared with Yahoo (market cap / price). More than {LIMIT:.0%} off: "
+             f"{off_b} stored -> {off_a} with this code. Failed: {len(failed)}.", "",
+             "## Share count changed (millions)", "", "ticker | stored | now | Yahoo | stored vs Yahoo | now vs Yahoo | source",
+             "---|---|---|---|---|---|---"]
+    lines += [f"{r.ticker} | {f(r.before)} | {f(r.after)} | {f(r.yahoo)} | {p(r.d_before)} | {p(r.d_after)} | {r.source or 'sec'}"
+              for r in ch.itertuples()]
+    lines += ["", "## Still more than 10% off", "", "ticker | now | Yahoo | now vs Yahoo", "---|---|---|---"]
+    lines += [f"{r.ticker} | {f(r.after)} | {f(r.yahoo)} | {p(r.d_after)}"
+              for r in df[df.d_after.abs() > LIMIT].sort_values("d_after").itertuples()]
+    if failed:
+        lines += ["", "## Failed", ""] + [f"- {x}" for x in failed]
+    out = DATA_DIR / "reports" / "market_cap_dry.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines[:3]))
+    print(f"report: {out}")
+    return off_b, off_a
+
+
 if __name__ == "__main__":
     # python -m stockterminal.mcapcheck [TICKER ...]   (no tickers: every company, writes the report)
+    # python -m stockterminal.mcapcheck --dry [TICKER ...]   (current code vs stored, read-only, nothing written)
+    if "--dry" in sys.argv:
+        dry([a.upper() for a in sys.argv[1:] if a != "--dry"] or None)
+        sys.exit(0)
     _conn = db.connect()
     _t = [a.upper() for a in sys.argv[1:]] or [t for (t,) in _conn.execute(
         "SELECT ticker FROM companies WHERE ticker IS NOT NULL ORDER BY ticker")]

@@ -35,7 +35,19 @@ Each item:
 #   2 (2026-12-03): loans_receivable, loan_funding_debt, credit_loss_provision (DCF for lenders)
 #   3 (2026-12-05): buybacks PaymentsForRepurchaseOfEquity / treasury stock acquired, D&A OtherDepreciationAndAmortization
 #      (fallback lines), debt from senior/unsecured/secured notes, short-term debt counted once, sign fixes
-RULES_VERSION = 3
+#   4 (2026-12-06): capex extra lines (wells, acreage, trucks, leased vehicles; duplicates only to the dollar,
+#      no intangibles larger than the property line), capex fallback tags for companies without a property line
+#   5 (2026-12-06): a cover-page share count that holds the company's own shares (Accenture) is replaced
+#      by the average share count
+#   6 (2026-12-06): operating income: total costs that include interest (Bristol-Myers, HCA); a 10-Q fact
+#      dated as a whole year never replaces the 10-K's number (Comfort Systems 2025)
+#   7 (2026-12-06): banks and REITs: bank cash incl. deposits at other banks, dividends incl. preferred and
+#      PaymentsOfOrdinaryDividends, dividend sign fix (Crown Castle), FFO without a property-gains line
+#   8 (2026-12-06): Q4 = year - Q1..Q3 when the quarters shown were restated after the 9-month figure
+#   9 (2026-12-06): cost of revenue (so gross profit) for service companies from their direct-cost line
+#  10 (2026-12-06): those direct-cost lines only as a fallback; utilities' fuel + maintenance (AEP)
+#  11 (2026-12-06): debt given only per business segment added up (Ford, Berkshire, PACCAR, KKR), largest concept per filing (Lennar); credit line = long-term debt counted once (Blackstone)
+RULES_VERSION = 11
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
@@ -101,7 +113,22 @@ ITEMS = [
          tags=["CostOfRevenue", "CostOfGoodsAndServicesSold",
                "CostOfGoodsSold + CostOfServices",   # goods and services tagged separately (RTX, GE)
                "CostOfGoodsSold",
+               # utilities: fuel and purchased power plus maintenance (AEP tags operations and maintenance
+               # separately; Yahoo counts only maintenance there) or plus operations and maintenance as one
+               # line (NiSource, PSEG, Pinnacle West)
+               "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization + UtilitiesOperatingExpenseMaintenance",
+               "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization + UtilitiesOperatingExpenseMaintenanceAndOperations",
                "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"],
+               # service companies without a cost-of-sales line: the direct costs they do report, as Yahoo
+               # counts them (Niels's choice 2026-12-06: gross profit = revenue - cost of revenue where such a
+               # line exists): property costs of REITs (Alexandria, Realty Income, Ventas), direct operating
+               # costs (Live Nation, Medpace), water utilities' operations (American Water), and people costs of
+               # brokers, exchanges and asset managers (Aon, Marsh, Willis, CME, Ares)
+               # (only for a company with no value from the tags above in any year)
+         fallback_tags=["DirectCostsOfLeasedAndRentedPropertyOrEquipment", "DirectOperatingCosts",
+               "UtilitiesOperatingExpenseMaintenanceAndOperations",
+               "LaborAndRelatedExpense + SuppliesExpense",     # hospitals: staff and supplies (HCA)
+               "LaborAndRelatedExpense"],
          formulas=["revenue - gross_profit"]),
     dict(key="gross_profit", label="Gross Profit", statement="income", kind="flow",
          tags=["GrossProfit"], formulas=["revenue - cost_of_revenue"]),
@@ -228,7 +255,10 @@ ITEMS = [
          reit=True, tags=["ImpairmentOfRealEstate"]),
     dict(key="ffo", label="Funds from Operations (FFO)", statement="income", kind="flow", reit=True,
          tags=["FundsFromOperations"],
-         formulas=["net_income + d_and_a - real_estate_gains + real_estate_impairment?"]),
+         # a REIT that sold no property that year has no gains line at all (American Tower, Crown Castle, Extra
+         # Space, Welltower ...): then FFO is profit + depreciation (+ impairments)
+         formulas=["net_income + d_and_a - real_estate_gains + real_estate_impairment?",
+                   "reit: net_income + d_and_a + real_estate_impairment?"]),
     dict(key="ffo_per_share", label="FFO per Share", statement="income", kind="eps", reit=True,
          tags=[], formulas=["ffo / shares_diluted"]),
 
@@ -406,7 +436,14 @@ ITEMS = [
                "PaymentsToAcquireOtherProductiveAssets",            # Verizon ("capital expenditures, incl. software")
                "PaymentsForCapitalImprovements",                    # Corning, Gartner, Snap-on ("capital expenditures")
                "PaymentsForConstructionInProcess",                  # Con Ed ("utility capital expenditures")
-               "ext:capex"],
+               "ext:capex",
+               # companies without a property line: oil and gas producers (APA, Diamondback), Knight-Swift,
+               # banks and brokers ("purchases of premises and equipment, net": Morgan Stanley, M&T),
+               # KKR, royalty companies (Royal Gold, Texas Pacific Land)
+               "PaymentsToExploreAndDevelopOilAndGasProperties + PaymentsToAcquireOilAndGasProperty",
+               "PaymentsToExploreAndDevelopOilAndGasProperties", "PaymentsToAcquireMachineryAndEquipment",
+               "PaymentsForProceedsFromProductiveAssets", "PaymentsToAcquireFurnitureAndFixtures",
+               "PaymentsToAcquireMineralRights", "PaymentsToAcquireRoyaltyInterestsInMiningProperties"],
          # company-specific capex lines: "Capital expenditures and investments" (Phillips 66, ConocoPhillips),
          # "Purchases of rental equipment" (United Rentals), "Plant construction and other property additions"
          # (Dominion). Not "Capital expenditures of <one subsidiary>" (NextEra): that is only part of it.
@@ -424,7 +461,12 @@ ITEMS = [
          tags=["NetCashProvidedByUsedInInvestingActivities",
                "NetCashProvidedByUsedInInvestingActivitiesContinuingOperations"]),
     dict(key="dividends_paid", label="Dividends Paid", statement="cashflow", kind="flow",
-         tags=["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "ext:dividends_paid"],
+         # PaymentsOfOrdinaryDividends: the only dividend line of Bank of America, Pfizer, GE, Colgate, EOG, Zoetis
+         # Preferred dividends next to common ones are added to them (standardize 1a3); preferred alone is not
+         # used (Public Storage, PG&E tag only that part)
+         # (after the common-stock line: Apollo tags both, and its "ordinary" line leaves some out)
+         tags=["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "PaymentsOfOrdinaryDividends",
+               "ext:dividends_paid"],
          statement_label=r"^(common stock )?(cash )?dividends paid|^payments? (for|of) dividends"),
     dict(key="buybacks", label="Share Buybacks", statement="cashflow", kind="flow",
          # PaymentsForRepurchaseOfEquity: the only buyback line of some companies (Aon, Sherwin-Williams, Schlumberger)
