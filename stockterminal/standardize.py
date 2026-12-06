@@ -1606,6 +1606,35 @@ def standardize_company(conn, cik, ticker, write=True):
                     vals["capex"] = replace(o, value=0.0, orig=0.0, source="not reported (immaterial, taken as 0)",
                                             method="derived", versions=(), parts=(), fn=None)
 
+    # 1z9) debt given only per business segment, with no total for the whole company: companies with a
+    #      finance arm (Ford: "Ford Credit" + "Company excluding Ford Credit"; Berkshire: "Railroad, Utilities
+    #      and Energy" + "Insurance and Other"; PACCAR: Financial Services; KKR: Asset Management + Insurance).
+    #      The segments of one filing are added up, as the company's stated total. Only for periods without any
+    #      debt line of the whole company.
+    DEBT_KEYS = ("long_term_debt", "long_term_debt_total", "debt_stated_total", "debt_by_kind",
+                 "current_portion_ltd", "commercial_paper", "debt_current", "notes_payable_current")
+    if any(not any(k in v for k in DEBT_KEYS) for pk, v in results.items() if pk[0] == "FY"):
+        seg = pd.read_sql_query(
+            "SELECT concept, member, end_date, value, filed, accn FROM segment_facts WHERE cik=? AND ndims=1 "
+            "AND breakdown='business_segment' AND start_date='' AND unit=? AND concept IN "
+            "('us-gaap:DebtLongtermAndShorttermCombinedAmount','us-gaap:DebtAndCapitalLeaseObligations','us-gaap:LongTermDebt') "
+            "AND member NOT IN ('us-gaap:OperatingSegmentsMember','srt:ConsolidatedEntitiesMember')",
+            conn, params=(cik, cur))
+        if len(seg):
+            order = {"us-gaap:DebtLongtermAndShorttermCombinedAmount": 0, "us-gaap:DebtAndCapitalLeaseObligations": 1,
+                     "us-gaap:LongTermDebt": 2}
+            seg["o"] = seg.concept.map(order)
+            seg = seg.drop_duplicates(["concept", "member", "end_date", "accn"], keep="last")
+            g = seg.groupby(["o", "end_date", "accn"]).agg(value=("value", "sum"), filed=("filed", "first")).reset_index()
+            g = g.sort_values("o").drop_duplicates(["end_date", "accn"])          # first concept the filing has
+            g = g[g.value > 0]
+            g["start_date"] = ""
+            g["accn"] = g.accn.str.replace(r"^(\d{10})(\d{2})(\d{6})$", r"\1-\2-\3", regex=True)
+            ser = series_from_rows(g, "instant", splits, "debt of the business segments added up")
+            for pk, rec in pick_values([("seg_debt", ser)], years, "instant", anchors).items():
+                if not any(k in results[pk] for k in DEBT_KEYS):
+                    results[pk]["debt_stated_total"] = rec
+
     # 1zz) lines that are never negative but that a company tagged with the wrong sign (AES: D&A as
     #      -1,457; Crown Castle: buybacks -23). The reported figure is used as a positive amount.
     #      Not D&A of financial companies: an insurer's or asset manager's "depreciation, amortization and
@@ -1627,6 +1656,11 @@ def standardize_company(conn, cik, ticker, write=True):
     #       when it is less than the two added up, it is the short-term debt.
     for vals in results.values():
         cpl, cp, dc = vals.get("current_portion_ltd"), vals.get("commercial_paper"), vals.get("debt_current")
+        # a credit line that equals the long-term debt is that debt (Blackstone tags its notes as LineOfCredit too)
+        ltd = vals.get("long_term_debt_total") or vals.get("long_term_debt")
+        if cp and ltd and not cpl and cp.value > 0 and abs(cp.value - ltd.value) <= 0.001 * ltd.value:
+            del vals["commercial_paper"]
+            continue
         if "short_term_debt" in vals or not cp or cp.value <= 0:
             continue
         #       (only when the two are the same to the dollar, nearly: Illinois Tool Works has 778 commercial
