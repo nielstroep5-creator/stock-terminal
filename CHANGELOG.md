@@ -24,6 +24,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - Market cap counts the units that can be swapped into the listed shares, as Yahoo and the companies themselves
   do: Interactive Brokers (was a quarter of its value), Blackstone, Charter, Erie and REITs with partnership
   units (UDR, BXP, American Homes). Accenture no longer counts the shares it owns itself.
+- Operating income is right for more companies without their own operating line: Bristol-Myers, Gallagher and
+  HCA no longer show pretax income as operating income, and Honeywell, Parker-Hannifin and Regency no longer show
+  the total of their segment profits from the notes.
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM

@@ -1606,6 +1606,53 @@ def standardize_company(conn, cik, ticker, write=True):
                         vals[item["key"]] = r
                         break
 
+    # 2o) operating income that is not the income statement's own line:
+    #   a) "revenue - total costs" when the company's total costs also hold interest and other non-operating
+    #      items (Bristol-Myers, Gallagher, HCA: their total is everything down to pretax income), which made
+    #      operating income equal pretax income. Then operating income = pretax income + interest - other
+    #      non-operating income.
+    #   b) an OperatingIncomeLoss figure from the notes, not the statement (Honeywell, Parker-Hannifin,
+    #      Regency, Cousins: the total of the segment profits, before corporate costs and charges). The
+    #      statement's own line ties to pretax income through the non-operating total; this one is far above
+    #      what pretax income plus interest allows. Then it is rebuilt from pretax income the same way.
+    def _pre_based(vals):
+        on = vals.get("other_nonoperating")
+        if on is not None and on.source == "NonoperatingIncomeExpense":
+            return eval_formula("pretax_income - other_nonoperating", vals)
+        if vals.get("interest_expense") or vals.get("other_nonop_other"):
+            return eval_formula("pretax_income + interest_expense? - interest_income? - other_nonop_other?", vals)
+        return None
+
+    for vals in results.values():
+        op, pre, rev = vals.get("operating_income"), vals.get("pretax_income"), vals.get("revenue")
+        if not op or not pre:
+            continue
+        alt = None
+        if op.source == "revenue - costs_and_expenses":
+            if rev and rev.value and abs(op.value - pre.value) <= 0.005 * abs(rev.value):
+                alt = _pre_based(vals)
+                why = "total costs include non-operating items"
+        elif op.source == "OperatingIncomeLoss" and op.value > 0:
+            ie, ii = vals.get("interest_expense"), vals.get("interest_income")
+            on = vals.get("other_nonoperating")
+            ties = [pre.value - op.value - on.value] if on is not None and on.source == "NonoperatingIncomeExpense" else []
+            ties.append(pre.value - op.value + (ie.value if ie else 0) - (ii.value if ii else 0)
+                        - (vals["other_nonop_other"].value if vals.get("other_nonop_other") else 0))
+            if min(abs(t) for t in ties) > 0.03 * abs(op.value):
+                cand = _pre_based(vals)
+                ceiling = pre.value + abs(ie.value if ie else 0)
+                if cand is not None and op.value > 1.02 * max(cand.value, ceiling) and cand.value > 0:
+                    alt = cand
+                    why = "the tagged figure is from the notes, not the statement"
+        if alt is not None and abs(alt.value - op.value) > 0.005 * abs(op.value):
+            vals["operating_income"] = replace(alt, source=f"{alt.source} ({why})")
+            for k, r in list(vals.items()):        # lines worked out from it (EBITDA, operating expenses)
+                if k != "operating_income" and r is not None and r.method == "derived" and r.source \
+                        and "operating_income" in r.source:
+                    nr = eval_formula(r.source, vals)
+                    if nr is not None:
+                        vals[k] = nr
+
     # 2m) debt counted twice: short-term + long-term debt more than the total the company states itself
     #     ("debt, short and long term combined") by exactly one of the short-term parts. The company's own
     #     total is used then (it is what data vendors show).

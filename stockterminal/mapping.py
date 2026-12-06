@@ -39,7 +39,9 @@ Each item:
 #      no intangibles larger than the property line), capex fallback tags for companies without a property line
 #   5 (2026-12-06): a cover-page share count that holds the company's own shares (Accenture) is replaced
 #      by the average share count
-RULES_VERSION = 5
+#   6 (2026-12-06): operating income: total costs that include interest (Bristol-Myers, HCA), segment totals
+#      from the notes tagged as operating income (Honeywell, Parker-Hannifin, Regency)
+RULES_VERSION = 6
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
