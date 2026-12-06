@@ -41,7 +41,9 @@ Each item:
 #      by the average share count
 #   6 (2026-12-06): operating income: total costs that include interest (Bristol-Myers, HCA); a 10-Q fact
 #      dated as a whole year never replaces the 10-K's number (Comfort Systems 2025)
-RULES_VERSION = 6
+#   7 (2026-12-06): banks and REITs: bank cash incl. deposits at other banks, dividends incl. preferred and
+#      PaymentsOfOrdinaryDividends, dividend sign fix (Crown Castle), FFO without a property-gains line
+RULES_VERSION = 7
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
@@ -234,7 +236,10 @@ ITEMS = [
          reit=True, tags=["ImpairmentOfRealEstate"]),
     dict(key="ffo", label="Funds from Operations (FFO)", statement="income", kind="flow", reit=True,
          tags=["FundsFromOperations"],
-         formulas=["net_income + d_and_a - real_estate_gains + real_estate_impairment?"]),
+         # a REIT that sold no property that year has no gains line at all (American Tower, Crown Castle, Extra
+         # Space, Welltower ...): then FFO is profit + depreciation (+ impairments)
+         formulas=["net_income + d_and_a - real_estate_gains + real_estate_impairment?",
+                   "reit: net_income + d_and_a + real_estate_impairment?"]),
     dict(key="ffo_per_share", label="FFO per Share", statement="income", kind="eps", reit=True,
          tags=[], formulas=["ffo / shares_diluted"]),
 
@@ -437,7 +442,11 @@ ITEMS = [
          tags=["NetCashProvidedByUsedInInvestingActivities",
                "NetCashProvidedByUsedInInvestingActivitiesContinuingOperations"]),
     dict(key="dividends_paid", label="Dividends Paid", statement="cashflow", kind="flow",
-         tags=["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "ext:dividends_paid"],
+         # PaymentsOfOrdinaryDividends: the only dividend line of Bank of America, Pfizer, GE, Colgate, EOG, Zoetis
+         # Preferred dividends next to common ones are added to them (standardize 1a3); preferred alone is not
+         # used (Public Storage, PG&E tag only that part)
+         tags=["PaymentsOfDividends", "PaymentsOfOrdinaryDividends", "PaymentsOfDividendsCommonStock",
+               "ext:dividends_paid"],
          statement_label=r"^(common stock )?(cash )?dividends paid|^payments? (for|of) dividends"),
     dict(key="buybacks", label="Share Buybacks", statement="cashflow", kind="flow",
          # PaymentsForRepurchaseOfEquity: the only buyback line of some companies (Aon, Sherwin-Williams, Schlumberger)

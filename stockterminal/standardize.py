@@ -1284,6 +1284,34 @@ def standardize_company(conn, cik, ticker, write=True):
                                            orig=c.orig + (first[0][1] if first else same[-1][1]),
                                            source=f"{c.source} + {extra}", versions=())
 
+    # 1a3) parts reported on their own line next to the line picked, in the same filing, added to it:
+    #      - dividends paid: preferred dividends next to common ones, as the company's own cash-flow total and
+    #        Yahoo count them (Wells Fargo 5,434 + 1,050, PNC, Truist, Capital One, MetLife, Vistra)
+    #      - a bank's cash: deposits at other banks (incl. the central bank) next to "cash and due from banks",
+    #        as its own cash-flow statement and Yahoo count them (JPMorgan, Citi, PNC, Truist, Wells Fargo)
+    add_parts = [("dividends_paid", ("PaymentsOfDividendsCommonStock",),
+                  ("PaymentsOfDividendsPreferredStockAndPreferenceStock",), "flow")]
+    if is_bank_like:
+        add_parts.append(("cash", ("CashAndDueFromBanks",),
+                          ("InterestBearingDepositsInBanks", "InterestBearingDepositsInBanksAndOtherFinancialInstitutions"),
+                          "instant"))
+    for key, bases, extras, kind in add_parts:
+        for extra in extras:
+            ser = tag_series(df, extra, cur, kind, splits)
+            for pk, s in pick_values([(extra, ser)], years, kind).items():
+                c = results.get(pk, {}).get(key)
+                if not c or not s.value or s.value < 0 or c.value <= 0 or c.source.split(" + ")[0] not in bases:
+                    continue
+                if any(x in c.source for x in extras) or abs(s.value - c.value) <= 0.001 * abs(c.value):
+                    continue      # one part added already, or the same amount tagged twice
+                same = [v for v in s.versions if v[2] == c.accn] or ([(s.filed, s.value, s.accn)] if s.accn == c.accn else [])
+                if not same:
+                    continue
+                first = [v for v in s.versions if v[0] == c.orig_filed]
+                results[pk][key] = replace(c, value=c.value + same[-1][1],
+                                           orig=c.orig + (first[0][1] if first else same[-1][1]),
+                                           source=f"{c.source} + {extra}", versions=())
+
     # 1a) a total of 0 is a tagging slip, not a number (Bank of America: Assets = 0 for 2008; Coca-Cola's
     #     10-Q/A of Oct 2009: 0 shares outstanding)
     zero_so = []      # periods whose filing gave 0 shares outstanding (filled from the weighted count below)
@@ -1564,12 +1592,14 @@ def standardize_company(conn, cik, ticker, write=True):
     #      -1,457; Crown Castle: buybacks -23). The reported figure is used as a positive amount.
     #      Not D&A of financial companies: an insurer's or asset manager's "depreciation, amortization and
     #      accretion, net" is really negative (bond discounts accreted: Ameriprise, Prudential, W. R. Berkley).
+    #      Dividends paid too (Crown Castle's own cash-flow line: -2,080), also its quarters worked out from it.
     for vals in results.values():
-        for k in ("d_and_a", "buybacks"):
+        for k in ("d_and_a", "buybacks", "dividends_paid"):
             r = vals.get(k)
             if k == "d_and_a" and is_fin:
                 continue
-            if r and r.method == "reported" and r.value < 0:
+            ok = ("reported",) if k != "dividends_paid" else ("reported", "ytd_diff", "fy_minus_ytd", "fy_minus_q")
+            if r and r.method in ok and r.value < 0:
                 vals[k] = replace(r, value=-r.value, orig=abs(r.orig), source=f"{r.source} (sign fixed)",
                                   versions=tuple((f, abs(v), a) for f, v, a in r.versions))
 
