@@ -1414,6 +1414,25 @@ def standardize_company(conn, cik, ticker, write=True):
                 so, value=dv, orig=dv if so.orig > 1.10 * dv else so.orig, method="from_cover",
                 source="dei:EntityCommonStockSharesOutstanding", versions=())
 
+    # 1b1c) a cover-page count that holds shares the company itself owns (Accenture: 669 million on the cover
+    #      against ~600 million weighted, Yahoo 591 million; the rest sits with Accenture's own subsidiaries).
+    #      When the cover page is the only count and it is more than 7% above the period's average share
+    #      count (basic and diluted) in at least four periods, it is a different count, not a share issue
+    #      after the quarter: the period's average basic count is used instead.
+    over = []
+    for pk, vals in results.items():
+        so = vals.get("shares_outstanding")
+        refs = [vals.get(k) for k in ("shares_basic", "shares_diluted")]
+        if (so and so.source == "dei:EntityCommonStockSharesOutstanding" and all(r and r.value > 0 for r in refs)
+                and all(so.value > 1.07 * r.value for r in refs)):
+            over.append(pk)
+    if len(over) >= 4:
+        for pk in over:
+            vals = results[pk]
+            vals["shares_outstanding"] = replace(vals["shares_basic"], method="from_weighted",
+                                                 source=f"{vals['shares_basic'].source} (cover page holds own shares)",
+                                                 versions=())
+
     # 1b2) per-share dividends: some companies tag the QUARTERLY rate in the annual context too
     #      (Visa, Applied Materials: "dividends declared per share 0.52" for the year). When the year
     #      equals the quarters instead of their sum, the year is the sum of the quarters.

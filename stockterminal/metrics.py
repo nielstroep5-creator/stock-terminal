@@ -179,7 +179,8 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
 # copy): at the next start every company's ratios and valuation are recalculated once, in the background.
 # 2 = the 3/5/10-year growth (CAGR) and ROE/ROA averages fix of 2026-11-16.
 # 3 = operating income from the stored lines. 4 = share counts filed in millions (McDonald's), a share count of 0.
-METRICS_VERSION = 6
+# 7 = market cap includes units exchangeable into the listed shares (Interactive Brokers, Blackstone, REIT OP units).
+METRICS_VERSION = 7
 
 
 RECALC = {"done": 0, "total": 0}     # progress of recalc_if_outdated, shown in the top bar while it runs
@@ -521,6 +522,43 @@ def _yahoo_fallback(conn, cik, ticker, d, shares, count_end):
     return shares.where(~use, y), src
 
 
+def _exchangeable_units(conn, ticker, d, shares, src):
+    """Units that can be swapped one for one into the listed shares but are not listed themselves: the
+    holding-company units of an "Up-C" (Interactive Brokers' IBG Holdings: 3/4 of the company, Blackstone
+    Holdings, Charter Holdings), a REIT's operating-partnership units (UDR, BXP, American Homes) and
+    convertible share classes (Erie's class B = 2,400 class A). Market cap, P/S, EV/EBITDA and FCF yield
+    are for the whole company, so its value counts them too, as Yahoo and the company's own reports do.
+    The SEC data has no reliable count of them (the tags stop for years), so the factor comes from Yahoo's
+    snapshot: its full count (market cap / price) over its count of listed shares. Used only while Yahoo's
+    listed count is ours (within 3%), so a different class count (Fox, Airbnb) never gets multiplied.
+    Days before the first snapshot use the first factor. Returns (shares, factor series or None)."""
+    ys = pd.read_sql_query(
+        "SELECT snapshot_date, field, value FROM analyst_estimates WHERE ticker=? AND section='summary' "
+        "AND field IN ('marketCap','currentPrice','sharesOutstanding')", conn, params=(ticker,))
+    if ys.empty:
+        return shares, None
+    ys = ys.pivot_table(index="snapshot_date", columns="field", values="value")
+    if not {"marketCap", "currentPrice", "sharesOutstanding"} <= set(ys.columns):
+        return shares, None
+    ys = ys.dropna()
+    ys = ys[(ys.currentPrice > 0) & (ys.sharesOutstanding > 0)]
+    if ys.empty:
+        return shares, None
+    ys = pd.DataFrame({"date": pd.to_datetime(ys.index), "listed": ys.sharesOutstanding.values,
+                       "f": (ys.marketCap / ys.currentPrice / ys.sharesOutstanding).values}).sort_values("date")
+    ours = pd.merge_asof(ys[["date"]], pd.DataFrame({"date": d, "s": shares.where(src.isna())}).dropna(),
+                         on="date", direction="nearest", tolerance=pd.Timedelta(days=4)).s
+    ok = ((ours / ys.listed - 1).abs() <= 0.03) & (ys.f >= 1.03) & (ys.f <= 6)
+    if not len(ok) or not ok.iloc[-1]:
+        return shares, None                  # the latest snapshot decides whether the company has such units
+    good = ys[ok]
+    m = pd.merge_asof(pd.DataFrame({"date": d}), good[["date", "f"]], on="date", direction="backward")
+    f = m.f.fillna(good.f.iloc[0])
+    f.index = d.index
+    f = f.where(src.isna(), 1.0)              # a count from Yahoo itself already holds them
+    return shares * f, f
+
+
 FX_REFRESH_DAYS = 3      # exchange rates are downloaded again when the stored ones are older than this
 
 
@@ -563,17 +601,19 @@ def period_rate(fx, start, end):
     return float(before.iloc[-1] if len(before) else fx.iloc[0])
 
 
-def fx_to_usd(conn, cur, dates):
+def fx_to_usd(conn, cur, dates, offline=False):
     """US dollars per 1 `cur` on each of `dates`; NaN without stored rates, so multiples stay empty rather
     than mixing euro earnings with a dollar price."""
-    fx = fx_history(conn, cur, dates.max())
+    fx = fx_history(conn, cur, dates.max(), offline=offline)
     if fx is None:
         return pd.Series(np.nan, index=dates.index)
     m = pd.merge_asof(pd.DataFrame({"date": dates}), fx.rename("close").rename_axis("date").reset_index(), on="date")
     return m.close.bfill()          # days before the first stored rate: the first rate
 
 
-def compute_valuation(conn, cik, ticker):
+def compute_valuation(conn, cik, ticker, write=True):
+    """Daily market cap, EV and multiples into valuation_daily. write=False: nothing is stored or downloaded,
+    the rows are returned as a DataFrame (mcapcheck --dry, on a read-only database)."""
     fin = pd.read_sql_query("SELECT * FROM financials WHERE cik=?", conn, params=(cik,))
     px = pd.read_sql_query("SELECT date, close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date",
                            conn, params=(ticker,))
@@ -604,7 +644,7 @@ def compute_valuation(conn, cik, ticker):
     if cur != "USD":
         # statements still in another currency (standardize converts them to dollars, unless no exchange
         # rate could be downloaded): convert at each day's rate so P/E, EV etc. compare like with like
-        rate = fx_to_usd(conn, cur, d)
+        rate = fx_to_usd(conn, cur, d, offline=not write)
         for k in ("revenue", "net_income", "fcf", "ebitda", "eps_diluted", "dps"):
             ttm[k] = ttm[k] * rate
         for k in ("total_debt", "cash_and_sti", "noncontrolling_interest", "total_equity"):
@@ -632,6 +672,8 @@ def compute_valuation(conn, cik, ticker):
             before, after = bs[bs.end <= e].tail(1), bs[bs.end >= e].head(1)
             return any(abs(r.value / x - 1) <= 0.10 for x in [*before.value, *after.value] if x)
         sc = sc[sc.apply(confirmed, axis=1)]
+        if bs.source.fillna("").str.contains("cover page holds own shares").any():
+            sc = sc.iloc[0:0]           # its cover page counts shares it owns itself (Accenture, standardize 1b1c)
     if len(sc):
         sc["end"] = pd.to_datetime(sc.date)
         sc["avail"] = pd.to_datetime(sc.filed)
@@ -644,8 +686,15 @@ def compute_valuation(conn, cik, ticker):
         shares = shares.where(~use, cv)
         so_end = so_end.where(~use, m.end)
     shares, src = _yahoo_fallback(conn, cik, ticker, d, shares, so_end)
+    shares, units = _exchangeable_units(conn, ticker, d, shares, src)
     mcap = px.close * shares
-    ev = mcap + b["total_debt"].fillna(0) - b["cash_and_sti"].fillna(0) + b["noncontrolling_interest"].fillna(0)
+    # the minority interest of an Up-C / REIT is mostly those same units: with them in the market cap,
+    # adding their book value as well would count them twice
+    nci = b["noncontrolling_interest"].fillna(0)
+    if units is not None:
+        nci = nci.where(units <= 1.0, 0.0)
+        src = src.where(units <= 1.0, "units")
+    ev = mcap + b["total_debt"].fillna(0) - b["cash_and_sti"].fillna(0) + nci
 
     div = pd.read_sql_query("SELECT date, amount FROM dividends WHERE ticker=? ORDER BY date",
                             conn, params=(ticker,))
@@ -673,6 +722,8 @@ def compute_valuation(conn, cik, ticker):
         # (premiums held until claims are paid) makes EV, EBITDA and free cash flow misleading
         out[["enterprise_value", "pfcf_ttm", "ev_ebitda_ttm", "ev_sales_ttm", "fcf_yield"]] = np.nan
     out = out[out.market_cap.notna()]
+    if not write:
+        return out
     rows = [tuple(None if pd.isna(v) else v for v in r) for r in out.itertuples(index=False)]
     conn.execute("DELETE FROM valuation_daily WHERE ticker=?", (ticker,))
     conn.executemany(f"INSERT INTO valuation_daily ({','.join(out.columns)}) "

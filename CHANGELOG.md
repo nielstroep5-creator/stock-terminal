@@ -21,6 +21,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - Capital spending and free cash flow are complete for more companies: oil and gas drilling and acreage (Diamondback,
   Permian Resources, APA), trucks (Knight-Swift), leased vehicles (GM), lease fleets (Caterpillar) and software on its
   own line (Hilton, DoorDash) now count, and a large one-off purchase of rights (Synopsys) no longer does.
+- Market cap counts the units that can be swapped into the listed shares, as Yahoo and the companies themselves
+  do: Interactive Brokers (was a quarter of its value), Blackstone, Charter, Erie and REITs with partnership
+  units (UDR, BXP, American Homes). Accenture no longer counts the shares it owns itself.
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM

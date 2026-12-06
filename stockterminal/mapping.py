@@ -37,7 +37,9 @@ Each item:
 #      (fallback lines), debt from senior/unsecured/secured notes, short-term debt counted once, sign fixes
 #   4 (2026-12-06): capex extra lines (wells, acreage, trucks, leased vehicles; duplicates only to the dollar,
 #      no intangibles larger than the property line), capex fallback tags for companies without a property line
-RULES_VERSION = 4
+#   5 (2026-12-06): a cover-page share count that holds the company's own shares (Accenture) is replaced
+#      by the average share count
+RULES_VERSION = 5
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
