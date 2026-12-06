@@ -39,6 +39,14 @@ ROW_TAGS = {"borrowings": DEBT_TAGS,
                          "PaymentsRelatedToTaxWithholdingForShareBasedCompensation",
                          "PaymentsForRepurchaseOfPreferredStockAndPreferenceStock", "TreasuryStockValueAcquiredCostMethod"],
             "capex": None,          # every investing payment line of that year (see rows())
+            "operating_income": ["OperatingIncomeLoss", "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
+                                 "CostsAndExpenses", "OperatingExpenses", "OperatingCostsAndExpenses", "GrossProfit",
+                                 "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+                                 "InterestExpense", "InterestExpenseNonoperating", "NonoperatingIncomeExpense",
+                                 "OtherNonoperatingIncomeExpense", "RestructuringCharges", "GoodwillImpairmentLoss",
+                                 "AssetImpairmentCharges", "ResearchAndDevelopmentInProcess",
+                                 "IncomeLossFromEquityMethodInvestments", "GainLossOnSaleOfPropertyPlantEquipment",
+                                 "OtherOperatingIncomeExpenseNet", "SellingGeneralAndAdministrativeExpense"],
             "d_and_a": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                         "DepreciationAmortizationAndAccretionNet", "Depreciation", "AmortizationOfIntangibleAssets",
                         "OtherDepreciationAndAmortization", "OperatingLeaseRightOfUseAssetAmortizationExpense"]}
@@ -70,12 +78,19 @@ def rows(item):
             q = (f"SELECT tag, value, start_date FROM xbrl_facts WHERE cik=? AND unit='USD' AND end_date=? "
                  f"AND tag IN ({','.join('?' * len(tags))})")
             f = pd.read_sql_query(q, conn, params=[cik, end, *tags])
+            if item == "operating_income":     # and the company's own income-statement lines
+                own = pd.read_sql_query("SELECT 'ext:' || tag AS tag, value, start_date FROM xbrl_facts WHERE cik=? "
+                                        "AND unit='USD' AND end_date=? AND taxonomy='ext'", conn, params=[cik, end])
+                f = pd.concat([f, own])
         if item != "borrowings":
             d = pd.to_datetime(end) - pd.to_datetime(f.start_date, errors="coerce")
             f = f[(d.dt.days > 330) & (d.dt.days < 380)]
         vals = f.groupby("tag").value.last()
         if tags is None:
             vals = vals.sort_values(ascending=False).head(15)
+        elif item == "operating_income":
+            own = vals[vals.index.str.startswith("ext:")]
+            vals = pd.concat([vals[~vals.index.str.startswith("ext:")], own.reindex(own.abs().sort_values(ascending=False).index).head(10)])
         yv = abs(r.yahoo)
         cells = [f"{t}={m(v)}{'*' if _close(abs(v), yv) else ''}" for t, v in vals.items()]
         out.append(f"{r.ticker} | {end} | {m(r.ours)} | {m(r.yahoo)} | {src[0] if src else '(none)'} | "
