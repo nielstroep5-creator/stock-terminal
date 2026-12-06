@@ -1909,9 +1909,11 @@ def standardize_company(conn, cik, ticker, write=True):
                 # Q4 = year - 9 months, but Q1-Q3 as shown were restated later (a sale moved to discontinued
                 # operations, a reclassification), so they no longer add up to the 9 months: Q4 = year - the
                 # quarters shown, as data vendors do (AbbVie D&A 2019, Honeywell 2025, S&P Global 2025). Only a
-                # modest correction: a quarter far off (a 6-month figure dated as a quarter) is a different error.
+                # small correction (up to 10% of Q4), or a Q4 of 0 (Northern Trust's interest lines): a larger gap
+                # is usually a restatement of only some quarters, and moving it all into Q4 would halve a correct
+                # Q4 (IBM, GM, Lockheed when tried with 50%).
                 new = fy.value - sum(r.value for r in q123)
-                if (q4.value != 0 and abs(new - q4.value) > 0.5 * max(abs(q4.value), abs(fy.value) / 4)) \
+                if (q4.value != 0 and abs(new - q4.value) > 0.1 * abs(q4.value)) \
                         or (new < 0 and k in NEVER_NEGATIVE):
                     continue
             q[3][k] = _combine([fy, *q123], lambda a, b, c, d: a - b - c - d, fy.source, "fy_minus_q")
