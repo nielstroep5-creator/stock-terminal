@@ -316,6 +316,11 @@ def _drop_predecessor(conn, cik: int, pred: int):
     if not conn.execute("SELECT 1 FROM companies WHERE cik=?", (pred,)).fetchone():
         conn.execute("DELETE FROM filings WHERE cik=?", (pred,))     # unless it is a company of its own
     conn.execute("DELETE FROM predecessors WHERE cik=? AND predecessor_cik=?", (cik, pred))
+    # the statements built from that history go too: otherwise a new listing whose own filings give no full
+    # year yet keeps the old ones (a recalculation that finds nothing keeps what is there)
+    conn.execute("DELETE FROM financials WHERE cik=?", (cik,))
+    conn.execute("DELETE FROM metrics WHERE cik=?", (cik,))
+    conn.execute("DELETE FROM valuation_daily WHERE ticker IN (SELECT ticker FROM companies WHERE cik=?)", (cik,))
 
 
 def _recheck_known(conn, ticker, cik, known) -> bool:
