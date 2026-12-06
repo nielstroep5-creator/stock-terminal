@@ -899,7 +899,15 @@ def share_class_rows(df, ticker, splits=()):
 CAPEX_EXTRA = ("PaymentsToAcquireSoftware", "PaymentsForSoftware", "PaymentsToDevelopSoftware",
                "PaymentsToAcquireIntangibleAssets", "PaymentsToAcquireEquipmentOnLease",
                "PaymentsForConstructionInProcess", "PaymentsForNuclearFuel",
-               "PaymentsToAcquireOilAndGasPropertyAndEquipment")
+               "PaymentsToAcquireOilAndGasPropertyAndEquipment",
+               # wells drilled and acreage bought (Diamondback, Permian Resources, Antero), trucks and trailers
+               # (Knight-Swift), vehicles leased out by a finance arm (GM Financial)
+               "PaymentsToExploreAndDevelopOilAndGasProperties", "PaymentsToAcquireOilAndGasProperty",
+               "PaymentsToAcquireMachineryAndEquipment", "PaymentsToAcquireLeasesHeldForInvestment",
+               "PaymentsForCapitalImprovements")       # Choice Hotels: improvements next to its equipment line
+# extras that are part of "productive assets" when a company reports that total (Chevron, Dow)
+CAPEX_PART_OF_TOTAL = ("PaymentsToAcquireOilAndGasPropertyAndEquipment", "PaymentsToExploreAndDevelopOilAndGasProperties",
+                       "PaymentsToAcquireOilAndGasProperty", "PaymentsToAcquireMachineryAndEquipment")
 
 
 def after_class_rows(df, cls_rows):
@@ -1242,11 +1250,16 @@ def standardize_company(conn, cik, ticker, write=True):
             c = results.get(pk, {}).get("capex")
             if not c or not s.value or s.value < 0 or c.source.split(" + ")[0] not in base_tags or extra in c.source:
                 continue
-            if extra == "PaymentsToAcquireOilAndGasPropertyAndEquipment" and \
-                    c.source.startswith("PaymentsToAcquireProductiveAssets"):
+            if extra in CAPEX_PART_OF_TOTAL and c.source.startswith("PaymentsToAcquireProductiveAssets"):
                 continue      # "productive assets" is the total that already holds the wells (Chevron 2022)
-            if abs(s.value - c.value) <= 0.1 * abs(c.value):
-                continue      # about the same amount: the same spending tagged twice (Chevron's oil and gas line)
+            dup = 0.1 if extra == "PaymentsToAcquireOilAndGasPropertyAndEquipment" else 0.01
+            if abs(s.value - c.value) <= dup * abs(c.value):
+                continue      # the same amount: the same spending tagged twice (Chevron's oil and gas line).
+                              # Only to the dollar for the others: Hilton's software (102) next to its
+                              # equipment (96), Broadridge, DoorDash, Caterpillar's lease fleet are real extras
+            if extra == "PaymentsToAcquireIntangibleAssets" and s.value > abs(c.value):
+                continue      # more than the property line: a purchase of rights or a business, not upkeep
+                              # (Synopsys's 16.7bn of intangibles with Ansys, Philip Morris's licences)
             same = [v for v in s.versions if v[2] == c.accn] or ([(s.filed, s.value, s.accn)] if s.accn == c.accn else [])
             if not same:
                 continue
@@ -1480,7 +1493,9 @@ def standardize_company(conn, cik, ticker, write=True):
     #     capex, so free cash flow is close to what the REIT itself calls its recurring cash flow.
     #     Purchases of equipment (property, plant and equipment: Weyerhaeuser's mills) stay in.
     if is_reit:
-        ppe_tags = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireOtherPropertyPlantAndEquipment")
+        ppe_tags = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireOtherPropertyPlantAndEquipment",
+                    "PaymentsToAcquireOtherProductiveAssets",     # Host Hotels' "capital expenditures" next to improvements
+                    "ext:capex")                                  # the REIT's own capex line (Weyerhaeuser, American Homes)
         for vals in results.values():
             cap = vals.get("capex")
             ppe = {"ppe": cap} if cap is not None and cap.source in ppe_tags else {}

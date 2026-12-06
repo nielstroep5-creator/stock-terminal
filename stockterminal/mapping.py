@@ -35,7 +35,9 @@ Each item:
 #   2 (2026-12-03): loans_receivable, loan_funding_debt, credit_loss_provision (DCF for lenders)
 #   3 (2026-12-05): buybacks PaymentsForRepurchaseOfEquity / treasury stock acquired, D&A OtherDepreciationAndAmortization
 #      (fallback lines), debt from senior/unsecured/secured notes, short-term debt counted once, sign fixes
-RULES_VERSION = 3
+#   4 (2026-12-06): capex extra lines (wells, acreage, trucks, leased vehicles; duplicates only to the dollar,
+#      no intangibles larger than the property line), capex fallback tags for companies without a property line
+RULES_VERSION = 4
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
@@ -406,7 +408,14 @@ ITEMS = [
                "PaymentsToAcquireOtherProductiveAssets",            # Verizon ("capital expenditures, incl. software")
                "PaymentsForCapitalImprovements",                    # Corning, Gartner, Snap-on ("capital expenditures")
                "PaymentsForConstructionInProcess",                  # Con Ed ("utility capital expenditures")
-               "ext:capex"],
+               "ext:capex",
+               # companies without a property line: oil and gas producers (APA, Diamondback), Knight-Swift,
+               # banks and brokers ("purchases of premises and equipment, net": Morgan Stanley, M&T),
+               # KKR, royalty companies (Royal Gold, Texas Pacific Land)
+               "PaymentsToExploreAndDevelopOilAndGasProperties + PaymentsToAcquireOilAndGasProperty",
+               "PaymentsToExploreAndDevelopOilAndGasProperties", "PaymentsToAcquireMachineryAndEquipment",
+               "PaymentsForProceedsFromProductiveAssets", "PaymentsToAcquireFurnitureAndFixtures",
+               "PaymentsToAcquireMineralRights", "PaymentsToAcquireRoyaltyInterestsInMiningProperties"],
          # company-specific capex lines: "Capital expenditures and investments" (Phillips 66, ConocoPhillips),
          # "Purchases of rental equipment" (United Rentals), "Plant construction and other property additions"
          # (Dominion). Not "Capital expenditures of <one subsidiary>" (NextEra): that is only part of it.
