@@ -43,6 +43,9 @@ TOL = pd.Timedelta(days=5)          # tolerance when matching period start dates
 DAY = pd.Timedelta(days=1)
 MONEY_KINDS = ("flow", "instant")
 ADDITIVE = ("flow", "per_share")    # quarters add up to the year
+# lines that must tie within a quarter (pretax - tax = net income ...): 2r never corrects one of them alone
+NI_CHAIN = {"pretax_income", "income_tax", "net_income", "net_income_incl_nci", "nci_income", "discontinued_ops",
+            "equity_method_income", "income_continuing_incl_nci", "extraordinary_items"}
 NEVER_NEGATIVE = {"revenue", "cost_of_revenue", "sga", "rnd", "sales_marketing", "general_admin", "d_and_a", "capex",
                   "buybacks", "dividends_paid", "interest_expense", "sbc", "debt_repaid", "debt_issued",
                   "stock_issued", "acquisitions", "costs_and_expenses", "operating_expenses"}
@@ -1963,6 +1966,8 @@ def standardize_company(conn, cik, ticker, write=True):
             if abs(total - fy.value) <= max(2.5e6, 0.001 * abs(fy.value)):
                 continue
             if q4.method == "fy_minus_ytd":
+                if k in NI_CHAIN:      # pretax, tax and net income must keep adding up within the quarter
+                    continue
                 # Q4 = year - 9 months, but Q1-Q3 as shown were restated later (a sale moved to discontinued
                 # operations, a reclassification), so they no longer add up to the 9 months: Q4 = year - the
                 # quarters shown, as data vendors do (AbbVie D&A 2019, Honeywell 2025, S&P Global 2025). Only a
