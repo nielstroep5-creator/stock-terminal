@@ -38,7 +38,18 @@ ROW_TAGS = {"borrowings": DEBT_TAGS,
             "buybacks": ["PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity",
                          "PaymentsRelatedToTaxWithholdingForShareBasedCompensation",
                          "PaymentsForRepurchaseOfPreferredStockAndPreferenceStock", "TreasuryStockValueAcquiredCostMethod"],
-            "capex": None,          # every investing payment line of that year (see rows())
+            "capex": None,
+            "cash": ["CashAndCashEquivalentsAtCarryingValue", "Cash", "CashAndDueFromBanks", "InterestBearingDepositsInBanks",
+                     "InterestBearingDepositsInBanksAndOtherFinancialInstitutions", "CashAndCashEquivalentsFairValueDisclosure",
+                     "FederalFundsSold", "FederalFundsSoldAndSecuritiesPurchasedUnderAgreementsToResell",
+                     "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "RestrictedCash",
+                     "CashAndSecuritiesSegregatedUnderFederalAndOtherRegulations", "TimeDepositsAtCarryingValue",
+                     "DepositsWithOtherBanks", "InterestBearingDepositsInBanksAndOtherFinancialInstitutionsAtCarryingValue"],
+            "dividends_paid": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock",
+                               "PaymentsOfDividendsPreferredStockAndPreferenceStock", "PaymentsOfDividendsMinorityInterest",
+                               "DividendsCommonStockCash", "DividendsPreferredStockCash", "DividendsCash", "Dividends",
+                               "PaymentsOfOrdinaryDividends", "PaymentsOfDistributionsToAffiliates",
+                               "DistributionMadeToLimitedPartnerCashDistributionsPaid"],          # every investing payment line of that year (see rows())
             "operating_income": ["OperatingIncomeLoss", "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
                                  "CostsAndExpenses", "OperatingExpenses", "OperatingCostsAndExpenses", "GrossProfit",
                                  "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
@@ -82,7 +93,7 @@ def rows(item):
                 own = pd.read_sql_query("SELECT 'ext:' || tag AS tag, value, start_date FROM xbrl_facts WHERE cik=? "
                                         "AND unit='USD' AND end_date=? AND taxonomy='ext'", conn, params=[cik, end])
                 f = pd.concat([f, own])
-        if item != "borrowings":
+        if item not in INSTANT:
             d = pd.to_datetime(end) - pd.to_datetime(f.start_date, errors="coerce")
             f = f[(d.dt.days > 330) & (d.dt.days < 380)]
         vals = f.groupby("tag").value.last()
