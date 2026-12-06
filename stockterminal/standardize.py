@@ -1417,19 +1417,18 @@ def standardize_company(conn, cik, ticker, write=True):
     # 1b1c) a cover-page count that holds shares the company itself owns (Accenture: 669 million on the cover
     #      against ~600 million weighted, Yahoo 591 million; the rest sits with Accenture's own subsidiaries).
     #      When the cover page is the only count and it is more than 7% above the period's average share
-    #      count (basic and diluted) in most of those periods (at least 12, so years after a merger or share
-    #      issue, like Viatris 2020 or Devon 2020, never trigger it), it is a different count: the period's
+    #      count (basic and diluted) in at least 12 periods (Accenture 25; years after a merger or share
+    #      issue give at most 8, Viatris 2020, Devon 2020, KeyCorp 2024), it is a different count: the period's
     #      average basic count is used instead.
-    over, cover_n = [], 0
+    over = []
     for pk, vals in results.items():
         so = vals.get("shares_outstanding")
         refs = [vals.get(k) for k in ("shares_basic", "shares_diluted")]
         if not so or so.source != "dei:EntityCommonStockSharesOutstanding" or not all(r and r.value > 0 for r in refs):
             continue
-        cover_n += 1
         if all(so.value > 1.07 * r.value for r in refs):
             over.append(pk)
-    if len(over) >= 12 and len(over) >= 0.6 * cover_n:
+    if len(over) >= 12:
         for pk in over:
             vals = results[pk]
             vals["shares_outstanding"] = replace(vals["shares_basic"], method="from_weighted",
