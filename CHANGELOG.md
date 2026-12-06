@@ -18,6 +18,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   notes (Boston Properties, Digital Realty, Extra Space), companies with a single "repurchase of equity" line (Aon,
   Sherwin-Williams, Schlumberger) or one depreciation line (Airbnb, Workday), and debt that was counted twice
   now uses the company's own total. Lines tagged with the wrong sign (AES depreciation) are shown positive.
+- Capital spending and free cash flow are complete for more companies: oil and gas drilling and acreage (Diamondback,
+  Permian Resources, APA), trucks (Knight-Swift), leased vehicles (GM), lease fleets (Caterpillar) and software on its
+  own line (Hilton, DoorDash) now count, and a large one-off purchase of rights (Synopsys) no longer does.
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM

@@ -1257,9 +1257,13 @@ def standardize_company(conn, cik, ticker, write=True):
                 continue      # the same amount: the same spending tagged twice (Chevron's oil and gas line).
                               # Only to the dollar for the others: Hilton's software (102) next to its
                               # equipment (96), Broadridge, DoorDash, Caterpillar's lease fleet are real extras
-            if extra == "PaymentsToAcquireIntangibleAssets" and s.value > abs(c.value):
-                continue      # more than the property line: a purchase of rights or a business, not upkeep
-                              # (Synopsys's 16.7bn of intangibles with Ansys, Philip Morris's licences)
+            if extra == "PaymentsToAcquireIntangibleAssets" and s.value > 3 * abs(c.value):
+                continue      # far more than the property line: a purchase of rights or a business, not
+                              # upkeep (Synopsys's 16.7bn of intangibles with Ansys). ADP's software (1.8x its
+                              # equipment) and Estee Lauder's 2023 (2.3x) stay in, as Yahoo counts them
+            if extra == "PaymentsForCapitalImprovements" and not c.source.startswith("PaymentsToAcquireOtherPropertyPlantAndEquipment"):
+                continue      # only next to an "other property" line (Choice Hotels); next to a full property
+                              # or productive-assets line it is a part of it (Invitation Homes, Lantheus, Tyler)
             same = [v for v in s.versions if v[2] == c.accn] or ([(s.filed, s.value, s.accn)] if s.accn == c.accn else [])
             if not same:
                 continue
