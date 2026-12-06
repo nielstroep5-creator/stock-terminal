@@ -38,6 +38,7 @@ ROW_TAGS = {"borrowings": DEBT_TAGS,
             "buybacks": ["PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity",
                          "PaymentsRelatedToTaxWithholdingForShareBasedCompensation",
                          "PaymentsForRepurchaseOfPreferredStockAndPreferenceStock", "TreasuryStockValueAcquiredCostMethod"],
+            "capex": None,          # every investing payment line of that year (see rows())
             "d_and_a": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                         "DepreciationAmortizationAndAccretionNet", "Depreciation", "AmortizationOfIntangibleAssets",
                         "OtherDepreciationAndAmortization", "OperatingLeaseRightOfUseAssetAmortizationExpense"]}
@@ -59,13 +60,22 @@ def rows(item):
         end = str(r.period_end)[:10]
         src = conn.execute("SELECT source FROM financials WHERE cik=? AND item=? AND period_type='FY' AND end_date=?",
                            (cik, item, end)).fetchone()
-        q = (f"SELECT tag, value, start_date FROM xbrl_facts WHERE cik=? AND unit='USD' AND end_date=? "
-             f"AND tag IN ({','.join('?' * len(tags))})")
-        f = pd.read_sql_query(q, conn, params=[cik, end, *tags])
+        if tags is None:       # capex / fcf: every investing payment line and the company's own lines
+            q = ("SELECT CASE WHEN taxonomy='us-gaap' THEN tag ELSE taxonomy || ':' || tag END AS tag, value, start_date "
+                 "FROM xbrl_facts WHERE cik=? AND unit='USD' AND end_date=? AND value > 0 AND "
+                 "((taxonomy='us-gaap' AND (tag LIKE 'PaymentsTo%' OR tag LIKE 'PaymentsFor%' "
+                 "OR tag LIKE 'NetCashProvidedByUsedInInvesting%')) OR taxonomy='ext')")
+            f = pd.read_sql_query(q, conn, params=[cik, end])
+        else:
+            q = (f"SELECT tag, value, start_date FROM xbrl_facts WHERE cik=? AND unit='USD' AND end_date=? "
+                 f"AND tag IN ({','.join('?' * len(tags))})")
+            f = pd.read_sql_query(q, conn, params=[cik, end, *tags])
         if item != "borrowings":
             d = pd.to_datetime(end) - pd.to_datetime(f.start_date, errors="coerce")
             f = f[(d.dt.days > 330) & (d.dt.days < 380)]
         vals = f.groupby("tag").value.last()
+        if tags is None:
+            vals = vals.sort_values(ascending=False).head(15)
         yv = abs(r.yahoo)
         cells = [f"{t}={m(v)}{'*' if _close(abs(v), yv) else ''}" for t, v in vals.items()]
         out.append(f"{r.ticker} | {end} | {m(r.ours)} | {m(r.yahoo)} | {src[0] if src else '(none)'} | "
