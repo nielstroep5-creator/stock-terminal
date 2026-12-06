@@ -31,6 +31,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   Truist), dividends paid include preferred dividends (Wells Fargo, Capital One, MetLife) and are found for
   Bank of America, Pfizer, GE, Colgate and others that use another line, Crown Castle's dividends are no longer
   negative, and FFO is shown for REITs that sold no property that year (American Tower, Welltower, Simon).
+- Fourth quarters add up with the rest of the year for more companies whose earlier quarters were restated later
+  (a business sold or spun off): Honeywell and S&P Global 2025, AbbVie, Northern Trust's interest lines.
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM

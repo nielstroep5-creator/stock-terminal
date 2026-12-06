@@ -43,7 +43,8 @@ Each item:
 #      dated as a whole year never replaces the 10-K's number (Comfort Systems 2025)
 #   7 (2026-12-06): banks and REITs: bank cash incl. deposits at other banks, dividends incl. preferred and
 #      PaymentsOfOrdinaryDividends, dividend sign fix (Crown Castle), FFO without a property-gains line
-RULES_VERSION = 7
+#   8 (2026-12-06): Q4 = year - Q1..Q3 when the quarters shown were restated after the 9-month figure
+RULES_VERSION = 8
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")

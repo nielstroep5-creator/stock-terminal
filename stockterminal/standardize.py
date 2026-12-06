@@ -43,6 +43,9 @@ TOL = pd.Timedelta(days=5)          # tolerance when matching period start dates
 DAY = pd.Timedelta(days=1)
 MONEY_KINDS = ("flow", "instant")
 ADDITIVE = ("flow", "per_share")    # quarters add up to the year
+NEVER_NEGATIVE = {"revenue", "cost_of_revenue", "sga", "rnd", "sales_marketing", "general_admin", "d_and_a", "capex",
+                  "buybacks", "dividends_paid", "interest_expense", "sbc", "debt_repaid", "debt_issued",
+                  "stock_issued", "acquisitions", "costs_and_expenses", "operating_expenses"}
 
 
 @dataclass
@@ -1897,11 +1900,20 @@ def standardize_company(conn, cik, ticker, write=True):
             continue
         for k in flows:
             fy, q4, q123 = vals.get(k), q[3].get(k), [x.get(k) for x in q[:3]]
-            if not (fy and q4 and all(q123)) or q4.method != "derived":
+            if not (fy and q4 and all(q123)) or q4.method not in ("derived", "fy_minus_ytd"):
                 continue
             total = q4.value + sum(r.value for r in q123)
             if abs(total - fy.value) <= max(2.5e6, 0.001 * abs(fy.value)):
                 continue
+            if q4.method == "fy_minus_ytd":
+                # Q4 = year - 9 months, but Q1-Q3 as shown were restated later (a sale moved to discontinued
+                # operations, a reclassification), so they no longer add up to the 9 months: Q4 = year - the
+                # quarters shown, as data vendors do (AbbVie D&A 2019, Honeywell 2025, S&P Global 2025). Only a
+                # modest correction: a quarter far off (a 6-month figure dated as a quarter) is a different error.
+                new = fy.value - sum(r.value for r in q123)
+                if (q4.value != 0 and abs(new - q4.value) > 0.5 * max(abs(q4.value), abs(fy.value) / 4)) \
+                        or (new < 0 and k in NEVER_NEGATIVE):
+                    continue
             q[3][k] = _combine([fy, *q123], lambda a, b, c, d: a - b - c - d, fy.source, "fy_minus_q")
 
     # 3) TTM from 4 consecutive quarters
