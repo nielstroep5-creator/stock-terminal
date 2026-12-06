@@ -1528,19 +1528,19 @@ def standardize_company(conn, cik, ticker, write=True):
     #       already holds commercial paper next to the current part (Bristol-Myers, Cigna, Hubbell, Accenture):
     #       when it is less than the two added up, it is the short-term debt.
     for vals in results.values():
-        cur, cp, dc = vals.get("current_portion_ltd"), vals.get("commercial_paper"), vals.get("debt_current")
+        cpl, cp, dc = vals.get("current_portion_ltd"), vals.get("commercial_paper"), vals.get("debt_current")
         if "short_term_debt" in vals or not cp or cp.value <= 0:
             continue
         #       (only when the two are the same to the dollar, nearly: Illinois Tool Works has 778 commercial
         #       paper next to 777 current debt, and its "debt, current" of 1,555 shows they are two debts)
-        two = dc and cur and abs(dc.value - cur.value - cp.value) <= 0.005 * dc.value
-        if cur and cur.value > 0 and cur.source != "DebtCurrent" and abs(cp.value - cur.value) <= 0.005 * cur.value \
+        two = dc and cpl and abs(dc.value - cpl.value - cp.value) <= 0.005 * dc.value
+        if cpl and cpl.value > 0 and cpl.source != "DebtCurrent" and abs(cp.value - cpl.value) <= 0.005 * cpl.value \
                 and not two:
-            vals["short_term_debt"] = replace(cur, source=f"{cur.source} (short-term borrowings are the same debt)")
-        elif cur and cur.source == "DebtCurrent" and cur.value >= cp.value * 0.99:
-            vals["short_term_debt"] = replace(cur, source="DebtCurrent (holds the short-term borrowings)")
-        elif dc and dc.value > cp.value * 1.05 and dc.value < (cur.value if cur else 0) + cp.value * 0.99:
-            best = dc if not cur or dc.value >= cur.value else cur
+            vals["short_term_debt"] = replace(cpl, source=f"{cpl.source} (short-term borrowings are the same debt)")
+        elif cpl and cpl.source == "DebtCurrent" and cpl.value >= cp.value * 0.99:
+            vals["short_term_debt"] = replace(cpl, source="DebtCurrent (holds the short-term borrowings)")
+        elif dc and dc.value > cp.value * 1.05 and dc.value < (cpl.value if cpl else 0) + cp.value * 0.99:
+            best = dc if not cpl or dc.value >= cpl.value else cpl
             vals["short_term_debt"] = replace(best, source=f"{best.source} (holds the short-term borrowings)")
 
     # 1zz3) D&A: a company that tags only "depreciation" next to a larger "other depreciation and amortization"
@@ -1580,8 +1580,8 @@ def standardize_company(conn, cik, ticker, write=True):
         extra = b.value - st.value
         # only the current part of long-term debt: a stated total that leaves out commercial paper or
         # short-term borrowings is a total of long-term debt only (Honeywell, Walmart, Williams)
-        cur = vals.get("current_portion_ltd")
-        if cur and cur.value > 0 and abs(extra - cur.value) <= 0.02 * cur.value:
+        cpl = vals.get("current_portion_ltd")
+        if cpl and cpl.value > 0 and abs(extra - cpl.value) <= 0.02 * cpl.value:
             vals["borrowings"] = replace(st, method="derived", source="debt_stated_total (short + long counted twice)")
             td = eval_formula("borrowings? + finance_lease_liabilities?", vals)
             if td is not None:
