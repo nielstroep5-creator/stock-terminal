@@ -9,3 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels (Claude): FCF / capex vs Yahoo for 1.6 (mapping.py, standardize.py capex rules) - since 2026-12-06
