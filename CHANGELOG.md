@@ -14,6 +14,10 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   UCAN, EMEA, LATAM and APAC back to 2017 instead of only "United States"), a split that covers only part of the
   revenue gets an "Other" or "Outside ..." line so it is never drawn as 100%, and a "split" with one member that is
   the whole company ("Reportable segment") is no longer shown.
+- Debt, buybacks and depreciation are found for more companies: REITs and others that only tag their kinds of
+  notes (Boston Properties, Digital Realty, Extra Space), companies with a single "repurchase of equity" line (Aon,
+  Sherwin-Williams, Schlumberger) or one depreciation line (Airbnb, Workday), and debt that was counted twice
+  now uses the company's own total. Lines tagged with the wrong sign (AES depreciation) are shown positive.
 
 ### Fixed
 - On the weekend the Home page said the market was in after hours: it now says "Market closed" from Friday 8 PM

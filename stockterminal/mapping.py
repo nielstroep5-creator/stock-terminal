@@ -33,7 +33,9 @@ Each item:
 # lines (a new item, a new tag). A company calculated with older rules is recalculated when its refresh button is
 # pressed (server.update_one), so nobody has to run a recalculation by hand.
 #   2 (2026-12-03): loans_receivable, loan_funding_debt, credit_loss_provision (DCF for lenders)
-RULES_VERSION = 2
+#   3 (2026-12-05): buybacks PaymentsForRepurchaseOfEquity / treasury stock acquired, D&A OtherDepreciationAndAmortization
+#      (fallback lines), debt from senior/unsecured/secured notes, short-term debt counted once, sign fixes
+RULES_VERSION = 3
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
@@ -307,6 +309,14 @@ ITEMS = [
          kind="instant", tags=["LongTermDebt", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
                                # REITs: unsecured notes (+ mortgages)
                                "NotesPayable + SecuredDebt", "NotesPayable"]),
+    # debt given only by kind (REITs and a few others: Boston Properties, Digital Realty, Extra Space, Essex;
+    # Cadence, CME, VeriSign, Assurant; Rollins: only its credit line). Used after the company's own stated
+    # total: Goldman tags "unsecured long-term debt" next to its total, Oracle senior notes in its 10-Qs.
+    dict(key="debt_by_kind", label="Debt by Kind", statement="balance", kind="instant",
+         tags=["SeniorNotes + SecuredDebt", "UnsecuredDebt + SecuredDebt", "SeniorNotes", "UnsecuredDebt",
+               "UnsecuredLongTermDebt", "LongTermLineOfCredit"]),
+    # "debt, current" = short-term borrowings + current part of long-term debt (used in standardize step 1zz)
+    dict(key="debt_current", label="Debt, Current", statement="balance", kind="instant", tags=["DebtCurrent"]),
     dict(key="long_term_debt", label="Long-term Debt", statement="balance", kind="instant",
          # convertible notes only (DoorDash, Datadog, Akamai, Palo Alto Networks)
          tags=["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
@@ -320,7 +330,8 @@ ITEMS = [
     dict(key="debt_stated_total", label="Debt (stated total)", statement="balance", kind="instant",
          tags=["DebtLongtermAndShorttermCombinedAmount"]),
     dict(key="borrowings", label="Borrowings (excl. leases)", statement="balance", kind="instant",
-         tags=[], formulas=["short_term_debt? + long_term_debt", "debt_stated_total", "short_term_debt"]),
+         tags=[], formulas=["short_term_debt? + long_term_debt", "debt_stated_total",
+                             "short_term_debt? + debt_by_kind", "short_term_debt"]),
     # Total debt = borrowings + finance leases (operating leases excluded), same as most data vendors.
     dict(key="total_debt", label="Total Debt", statement="balance", kind="instant",
          tags=[], formulas=["borrowings? + finance_lease_liabilities?"]),
@@ -354,6 +365,8 @@ ITEMS = [
          tags=["CommonStockSharesOutstanding", "dei:EntityCommonStockSharesOutstanding"]),
 
     # ------------------------------------------------------------------ cash flow statement
+    dict(key="other_d_and_a", label="Other Depreciation & Amortization", statement="cashflow", kind="flow",
+         tags=["OtherDepreciationAndAmortization"]),
     dict(key="d_and_a", label="Depreciation & Amortization", statement="cashflow", kind="flow",
          # ext:d_and_a_sum = sum of all D&A lines on the cash-flow statement (only exists when
          # the company splits D&A over several lines; see filings.py)
@@ -361,6 +374,10 @@ ITEMS = [
                "DepreciationAndAmortization", "ext:d_and_a",
                "Depreciation + AmortizationOfIntangibleAssets",
                "Depreciation"],   # company shows only depreciation (no separate amortization line)
+         # the only D&A line of Airbnb, Okta, Veeva, Workday, Moderna: used only when no line above is
+         # there (or only "Depreciation", see standardize step 2l); as a tag it would push aside AMD's and
+         # Fiserv's full D&A in years where those exist only for the year
+         formulas=["other_d_and_a"],
          statement_label=r"^depreciation(,| and)? (depletion,? )?(and )?amortization"),
     dict(key="sbc", label="Stock-based Compensation", statement="cashflow", kind="flow",
          tags=["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense", "ext:sbc"],
@@ -410,7 +427,11 @@ ITEMS = [
          tags=["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "ext:dividends_paid"],
          statement_label=r"^(common stock )?(cash )?dividends paid|^payments? (for|of) dividends"),
     dict(key="buybacks", label="Share Buybacks", statement="cashflow", kind="flow",
-         tags=["PaymentsForRepurchaseOfCommonStock", "ext:buybacks"],
+         # PaymentsForRepurchaseOfEquity: the only buyback line of some companies (Aon, Sherwin-Williams, Schlumberger)
+         # TreasuryStockValueAcquiredCostMethod: shares bought back as the equity statement shows them, for
+         # companies without a cash-flow tag (APA, KeyCorp, Fiserv)
+         tags=["PaymentsForRepurchaseOfCommonStock", "ext:buybacks", "PaymentsForRepurchaseOfEquity",
+               "TreasuryStockValueAcquiredCostMethod"],
          statement_label=r"^(common stock repurchased|repurchases? of common stock)"),
     dict(key="stock_issued", label="Stock Issued", statement="cashflow", kind="flow",
          tags=["ProceedsFromIssuanceOfCommonStock"]),

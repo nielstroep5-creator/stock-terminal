@@ -1510,6 +1510,52 @@ def standardize_company(conn, cik, ticker, write=True):
                     vals["capex"] = replace(o, value=0.0, orig=0.0, source="not reported (immaterial, taken as 0)",
                                             method="derived", versions=(), parts=(), fn=None)
 
+    # 1zz) lines that are never negative but that a company tagged with the wrong sign (AES: D&A as
+    #      -1,457; Crown Castle: buybacks -23). The reported figure is used as a positive amount.
+    #      Not D&A of financial companies: an insurer's or asset manager's "depreciation, amortization and
+    #      accretion, net" is really negative (bond discounts accreted: Ameriprise, Prudential, W. R. Berkley).
+    for vals in results.values():
+        for k in ("d_and_a", "buybacks"):
+            r = vals.get(k)
+            if k == "d_and_a" and is_fin:
+                continue
+            if r and r.method == "reported" and r.value < 0:
+                vals[k] = replace(r, value=-r.value, orig=abs(r.orig), source=f"{r.source} (sign fixed)",
+                                  versions=tuple((f, abs(v), a) for f, v, a in r.versions))
+
+    # 1zz2) short-term debt counted twice. "Short-term borrowings" that equal the current part of long-term
+    #       debt are that same part under a second tag (AppLovin, Marvell, T-Mobile, IBM). And "debt, current"
+    #       already holds commercial paper next to the current part (Bristol-Myers, Cigna, Hubbell, Accenture):
+    #       when it is less than the two added up, it is the short-term debt.
+    for vals in results.values():
+        cpl, cp, dc = vals.get("current_portion_ltd"), vals.get("commercial_paper"), vals.get("debt_current")
+        if "short_term_debt" in vals or not cp or cp.value <= 0:
+            continue
+        #       (only when the two are the same to the dollar, nearly: Illinois Tool Works has 778 commercial
+        #       paper next to 777 current debt, and its "debt, current" of 1,555 shows they are two debts)
+        two = dc and cpl and abs(dc.value - cpl.value - cp.value) <= 0.005 * dc.value
+        if cpl and cpl.value > 0 and cpl.source != "DebtCurrent" and abs(cp.value - cpl.value) <= 0.005 * cpl.value \
+                and not two:
+            vals["short_term_debt"] = replace(cpl, source=f"{cpl.source} (short-term borrowings are the same debt)")
+        elif cpl and cpl.source == "DebtCurrent" and cpl.value >= cp.value * 0.99:
+            vals["short_term_debt"] = replace(cpl, source="DebtCurrent (holds the short-term borrowings)")
+        elif dc and dc.value > cp.value * 1.05 and dc.value < (cpl.value if cpl else 0) + cp.value * 0.99:
+            best = dc if not cpl or dc.value >= cpl.value else cpl
+            vals["short_term_debt"] = replace(best, source=f"{best.source} (holds the short-term borrowings)")
+
+    # 1zz3) D&A: a company that tags only "depreciation" next to a larger "other depreciation and amortization"
+    #     line (Airbnb, Workday): that line is the D&A of its cash-flow statement.
+    for vals in results.values():
+        d, o = vals.get("d_and_a"), vals.get("other_d_and_a")
+        if d and d.value < 0 and d.method != "reported" and not is_fin:
+            del vals["d_and_a"]                      # a derived quarter below zero (Airbnb Q4 2020-22)
+            d = None
+        if o and o.value < 0:                        # a derived quarter (year - 9 months) that cannot be right
+            del vals["other_d_and_a"]
+            continue
+        if d and o and d.source == "Depreciation" and o.value > d.value:
+            vals["d_and_a"] = o
+
     # 2) formulas (fallbacks and always-derived items); a few passes for dependencies
     for pk, vals in results.items():
         for _ in range(3):
@@ -1521,6 +1567,25 @@ def standardize_company(conn, cik, ticker, write=True):
                     if r is not None:
                         vals[item["key"]] = r
                         break
+
+    # 2m) debt counted twice: short-term + long-term debt more than the total the company states itself
+    #     ("debt, short and long term combined") by exactly one of the short-term parts. The company's own
+    #     total is used then (it is what data vendors show).
+    for vals in results.values():
+        b, st = vals.get("borrowings"), vals.get("debt_stated_total")
+        lt = vals.get("long_term_debt")
+        if not (b and st and st.value > 0 and b.source == "short_term_debt? + long_term_debt"
+                and b.value > st.value * 1.01 and st.value >= 0.5 * b.value and (not lt or st.value >= lt.value * 0.99)):
+            continue
+        extra = b.value - st.value
+        # only the current part of long-term debt: a stated total that leaves out commercial paper or
+        # short-term borrowings is a total of long-term debt only (Honeywell, Walmart, Williams)
+        cpl = vals.get("current_portion_ltd")
+        if cpl and cpl.value > 0 and abs(extra - cpl.value) <= 0.02 * cpl.value:
+            vals["borrowings"] = replace(st, method="derived", source="debt_stated_total (short + long counted twice)")
+            td = eval_formula("borrowings? + finance_lease_liabilities?", vals)
+            if td is not None:
+                vals["total_debt"] = td
 
     # 2n) minority-interest income = profit incl. minority interest - profit for the shareholders.
     #     Companies with several kinds of minority owners (Blackstone, KKR: holdings partners,

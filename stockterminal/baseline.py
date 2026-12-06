@@ -77,6 +77,7 @@ def _yahoo(conn, tickers, fresh):
         done = pd.read_csv(YAHOO_CSV)
         done = done[done.ticker.isin(tickers)]
         print(f"Reusing today's Yahoo results for {done.ticker.nunique()} companies", flush=True)
+        done = _refresh_ours(conn, done)
     elif YAHOO_CSV.exists():
         YAHOO_CSV.unlink()
 
@@ -84,6 +85,31 @@ def _yahoo(conn, tickers, fresh):
         y.to_csv(YAHOO_CSV, mode="a", header=not YAHOO_CSV.exists(), index=False)
 
     return spotcheck.compare(conn, tickers, ACC_ITEMS, done=done, on_result=save)
+
+
+def _refresh_ours(conn, done):
+    """Today's cached Yahoo rows with OUR side taken from the database now, so a recalculation made after
+    the first run of the day shows up without fetching Yahoo again."""
+    from .validate import load, pct
+    out = []
+    for t, g in done.groupby("ticker", sort=False):
+        try:
+            _, fin = load(conn, t)
+        except Exception:                            # noqa: BLE001  (company removed since)
+            out.append(g)
+            continue
+        fy = fin[fin.period_type == "FY"].assign(end=lambda d: pd.to_datetime(d.end_date))
+        g = g.copy()
+        for i, r in g.iterrows():
+            m = fy[(fy.item == r["item"]) & ((fy.end - pd.Timestamp(r["period_end"])).abs() <= pd.Timedelta(days=7))]
+            ov = float(m.value.iloc[0]) if len(m) else None
+            g.at[i, "ours"] = ov
+            g.at[i, "diff_%"] = pct(ov, r["yahoo"]) if ov is not None else None
+        out.append(g)
+    df = pd.concat(out, ignore_index=True) if out else done
+    df["diff_%"] = pd.to_numeric(df["diff_%"], errors="coerce")
+    df.to_csv(YAHOO_CSV, index=False)
+    return df
 
 
 def _kind_of_diff(ours, yahoo, d):
