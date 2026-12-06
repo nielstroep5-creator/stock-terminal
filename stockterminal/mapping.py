@@ -45,7 +45,8 @@ Each item:
 #      PaymentsOfOrdinaryDividends, dividend sign fix (Crown Castle), FFO without a property-gains line
 #   8 (2026-12-06): Q4 = year - Q1..Q3 when the quarters shown were restated after the 9-month figure
 #   9 (2026-12-06): cost of revenue (so gross profit) for service companies from their direct-cost line
-RULES_VERSION = 9
+#  10 (2026-12-06): those direct-cost lines only as a fallback; utilities' fuel + maintenance (AEP)
+RULES_VERSION = 10
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
@@ -111,15 +112,19 @@ ITEMS = [
          tags=["CostOfRevenue", "CostOfGoodsAndServicesSold",
                "CostOfGoodsSold + CostOfServices",   # goods and services tagged separately (RTX, GE)
                "CostOfGoodsSold",
-               # utilities: fuel and purchased power plus operations and maintenance (NiSource, PSEG, Pinnacle West)
+               # utilities: fuel and purchased power plus maintenance (AEP tags operations and maintenance
+               # separately; Yahoo counts only maintenance there) or plus operations and maintenance as one
+               # line (NiSource, PSEG, Pinnacle West)
+               "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization + UtilitiesOperatingExpenseMaintenance",
                "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization + UtilitiesOperatingExpenseMaintenanceAndOperations",
-               "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization",
+               "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"],
                # service companies without a cost-of-sales line: the direct costs they do report, as Yahoo
                # counts them (Niels's choice 2026-12-06: gross profit = revenue - cost of revenue where such a
                # line exists): property costs of REITs (Alexandria, Realty Income, Ventas), direct operating
                # costs (Live Nation, Medpace), water utilities' operations (American Water), and people costs of
                # brokers, exchanges and asset managers (Aon, Marsh, Willis, CME, Ares)
-               "DirectCostsOfLeasedAndRentedPropertyOrEquipment", "DirectOperatingCosts",
+               # (only for a company with no value from the tags above in any year)
+         fallback_tags=["DirectCostsOfLeasedAndRentedPropertyOrEquipment", "DirectOperatingCosts",
                "UtilitiesOperatingExpenseMaintenanceAndOperations",
                "LaborAndRelatedExpense + SuppliesExpense",     # hospitals: staff and supplies (HCA)
                "LaborAndRelatedExpense"],

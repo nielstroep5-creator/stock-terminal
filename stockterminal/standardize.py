@@ -1095,6 +1095,21 @@ def standardize_company(conn, cik, ticker, write=True):
         cand_series[item["key"]] = sers
         for pk, rec in pick_values(sers, years, kind, anchors).items():
             results[pk].setdefault(item["key"], rec)
+    # fallback tags (a service company's direct costs as its cost of revenue) only for a company that has no
+    # value from the main tags in any year, and only in years without a gross profit of its own: never mixed
+    # with, or chosen over, a real cost-of-sales line (Camden: cost of sales from 2017, property costs before)
+    for item in ITEMS:
+        if not item.get("fallback_tags") or item["key"] in overrides \
+                or any(item["key"] in v for v in results.values()):
+            continue
+        kind = item["kind"]
+        done = {pk[1] for pk, v in results.items() if pk[0] == "FY" and "gross_profit" in v}
+        rest = [y for y in years if y["fy"] not in done]
+        if rest:
+            fb = [(c, tag_series(df, c, unit_for[kind], kind, splits)) for c in item["fallback_tags"]]
+            cand_series[item["key"]] = cand_series[item["key"]] + fb
+            for pk, rec in pick_values(fb, rest, kind, anchors).items():
+                results[pk].setdefault(item["key"], rec)
 
     # 1a0) cost of revenue tagged only as products + services (RTX since 2018: CostOfGoodsAndServicesSold
     #      split by ProductMember / ServiceMember, no total). Only exactly those two standard members
