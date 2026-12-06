@@ -1,6 +1,8 @@
 """Which SEC tag would have given Yahoo's number? A research helper for mapping fixes.
 
     python -m stockterminal.tagmatch [item ...]      # default: borrowings buybacks d_and_a
+    python -m stockterminal.tagmatch --costs           # gross profit we lack or that is off: the cost tag(s) that
+                                                       # give Yahoo's cost of revenue (revenue - gross profit)
     python -m stockterminal.tagmatch --rows borrowings   # per company (latest mismatched year): ours, Yahoo and
                                                          # every debt tag of that year, in $ millions
 
@@ -112,7 +114,68 @@ def rows(item):
     print(f"\nReport: {path}")
 
 
+def costs():
+    """Gross profit that we lack or that is off: which cost tag(s) give Yahoo's cost of revenue (Yahoo revenue -
+    Yahoo gross profit)? One tag, or two tags added. Writes data/reports/tagmatch_costs.md."""
+    y = pd.read_csv(SRC)
+    gp = y[(y["item"] == "gross_profit") & y["yahoo"].notna()]
+    gp = gp[~(gp["diff_%"].abs() <= TOL * 100)]
+    rev = y[y["item"] == "revenue"][["ticker", "period_end", "yahoo"]].rename(columns={"yahoo": "rev"})
+    gp = gp.merge(rev, on=["ticker", "period_end"])
+    gp["cost"] = gp.rev - gp.yahoo
+    conn = db.connect()
+    cik_of = dict(conn.execute("SELECT ticker, cik FROM companies").fetchall())
+    m = lambda v: "-" if v is None or pd.isna(v) else f"{v / 1e6:,.0f}"  # noqa: E731
+    single, pair, cos1, cos2, rows_out, none = Counter(), Counter(), defaultdict(set), defaultdict(set), [], []
+    for t, g in gp.groupby("ticker"):
+        cik = cik_of.get(t)
+        if cik is None:
+            continue
+        facts = pd.read_sql_query(
+            "SELECT CASE WHEN taxonomy='us-gaap' THEN tag ELSE taxonomy || ':' || tag END AS tag, value, start_date, "
+            "end_date FROM xbrl_facts WHERE cik=? AND unit='USD' AND value > 0", conn, params=(cik,))
+        for r in g.itertuples(index=False):
+            end = str(r.period_end)[:10]
+            f = facts[facts.end_date == end]
+            d = pd.to_datetime(f.end_date) - pd.to_datetime(f.start_date, errors="coerce")
+            f = f[(d.dt.days > 330) & (d.dt.days < 380)].groupby("tag").value.last()
+            f = f[(f > 0.02 * r.rev) & (f < 1.0 * r.rev)]
+            hits = [tg for tg, v in f.items() if _close(v, r.cost)]
+            twos = []
+            if not hits:
+                vals = list(f.sort_values(ascending=False).head(60).items())
+                for i, (a, va) in enumerate(vals):
+                    for b, vb in vals[i + 1:]:
+                        if _close(va + vb, r.cost):
+                            twos.append(f"{a} + {b}")
+            for tg in hits:
+                single[tg] += 1
+                cos1[tg].add(t)
+            for tg in twos[:3]:
+                pair[tg] += 1
+                cos2[tg].add(t)
+            if not hits and not twos:
+                none.append(t)
+            rows_out.append(f"{t} | {end} | {m(r.ours)} | {m(r.yahoo)} | {m(r.rev)} | {m(r.cost)} | "
+                            f"{', '.join(hits) or '-'} | {'; '.join(twos[:3]) or '-'}")
+    out = ["# Gross profit: which cost tags give Yahoo's cost of revenue ($ millions)", "",
+           "## One tag (company-years, companies)", ""]
+    out += [f"- {tg}: {n}, {len(cos1[tg])} cos ({', '.join(sorted(cos1[tg])[:15])})" for tg, n in single.most_common(40)]
+    out += ["", "## Two tags added", ""]
+    out += [f"- {tg}: {n}, {len(cos2[tg])} cos ({', '.join(sorted(cos2[tg])[:15])})" for tg, n in pair.most_common(40)]
+    out += ["", f"## Nothing found ({len(none)} company-years): " + ", ".join(sorted(set(none))), "",
+            "ticker | year end | our GP | Yahoo GP | Yahoo revenue | Yahoo cost | one tag | two tags", "--- | " * 7 + "---"]
+    out += rows_out
+    path = DATA_DIR / "reports" / "tagmatch_costs.md"
+    path.write_text("\n".join(out), encoding="utf-8")
+    print("\n".join(out[:80]))
+    print(f"\nReport: {path}")
+
+
 def main(argv):
+    if argv[:1] == ["--costs"]:
+        costs()
+        return
     if argv[:1] == ["--rows"]:
         for item in argv[1:] or ["borrowings"]:
             rows(item)
