@@ -105,8 +105,9 @@ export function UpdateBody({ info, onDone }: { info: UpdateInfo; onDone?: () => 
 /** Settings > About: the version, a check button and, when there is one, the newer version. */
 export function UpdateField() {
   const qc = useQueryClient()
-  const about = useQuery({ queryKey: ['about'], queryFn: () => api.get<{ version: string; commit: string | null }>('/api/about'), staleTime: Infinity })
-  const check = useUpdateCheck()
+  const about = useQuery({ queryKey: ['about'], queryFn: () => api.get<{ version: string; commit: string | null; kind?: string }>('/api/about'), staleTime: Infinity })
+  const isCloud = about.data?.kind === 'cloud server'
+  const check = useUpdateCheck(about.data !== undefined && !isCloud)
   const [checking, setChecking] = useState(false)
   const recheck = async () => {
     setChecking(true)
@@ -127,13 +128,19 @@ export function UpdateField() {
           </span>
         )}
         <span className="flex-1" />
-        {info && !info.available && !info.error && !checking && <span className="text-[12.5px] text-muted-foreground">You have the latest version</span>}
-        {info?.error && !checking && <span className="text-[12.5px] text-down">{info.error}</span>}
-        <Button onClick={recheck} disabled={checking}>
-          <RefreshCw className={checking ? 'size-4 animate-spin' : 'size-4'} /> Check for updates
-        </Button>
+        {isCloud ? (
+          <span className="text-[12.5px] text-muted-foreground">Managed on the cloud server</span>
+        ) : (
+          <>
+            {info && !info.available && !info.error && !checking && <span className="text-[12.5px] text-muted-foreground">You have the latest version</span>}
+            {info?.error && !checking && <span className="text-[12.5px] text-down">{info.error}</span>}
+            <Button onClick={recheck} disabled={checking}>
+              <RefreshCw className={checking ? 'size-4 animate-spin' : 'size-4'} /> Check for updates
+            </Button>
+          </>
+        )}
       </div>
-      {info?.available && !checking && (
+      {!isCloud && info?.available && !checking && (
         <div className="rounded-lg border bg-panel p-4">
           <UpdateBody info={info} />
         </div>
@@ -146,7 +153,8 @@ export function UpdateField() {
     "Check for updates at start" in Settings > About turns it off. Waits until the welcome screen is done. */
 export function UpdatePrompt() {
   const { settings, pref, setPref } = useSettings()
-  const ready = settings.update_check && !!settings.sec_email
+  const about = useQuery({ queryKey: ['about'], queryFn: () => api.get<{ kind?: string }>('/api/about'), staleTime: Infinity })
+  const ready = settings.update_check && !!settings.sec_email && about.data !== undefined && about.data.kind !== 'cloud server'
   const check = useUpdateCheck(ready)
   const data = useDataSetup(ready)
   const [closed, setClosed] = useState(false)
