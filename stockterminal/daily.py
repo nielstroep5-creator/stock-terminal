@@ -252,7 +252,7 @@ def _run(argv):
     s = time.time()
     try:
         from . import db as _db, screener
-        _db.bump_data_version(conn, tickers if argv else None)
+        _db.bump_data_version(conn, tickers if argv else None, bump_screener=(not argv))
         rows = screener.refresh_snapshot(conn)
         say(f"screener snapshot: {len(rows)} companies saved ({time.time() - s:.1f}s)")
     except Exception as e:  # noqa: BLE001

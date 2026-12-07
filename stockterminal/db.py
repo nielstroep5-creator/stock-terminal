@@ -648,10 +648,11 @@ CREATE TABLE IF NOT EXISTS company_snapshot (
 
 
 # --------------------------------------------------------------------------- bounded read pool & versioning
-_read_local = threading.local()
-_read_lock = threading.Lock()
-_read_conns: set[sqlite3.Connection] = set()
-_read_gen = 0
+_pool_lock = threading.Lock()
+_pool_conns: list[tuple[tuple, sqlite3.Connection]] = []
+_pool_all: set[sqlite3.Connection] = set()
+_pool_ident: tuple | None = None
+_POOL_MAX = 4
 
 
 def _db_identity(path: Path):
@@ -663,60 +664,94 @@ def _db_identity(path: Path):
         return (str(path), None, None)
 
 
-def read_conn(path: Path | None = None) -> sqlite3.Connection:
-    """Thread-local persistent read-only SQLite connection tuned for fast repeated queries.
-    Uses a modest 16 MB per-thread cache plus shared OS mmap (256 MB) so it stays RAM-safe on 2 GB VMs."""
-    p = Path(path) if path is not None else DB_PATH
-    ident = _db_identity(p)
-    gen = _read_gen
-    cached = getattr(_read_local, "entry", None)
-    if cached is not None:
-        old_gen, old_ident, conn = cached
-        if old_gen == gen and old_ident == ident:
-            return conn
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001
-            pass
-        with _read_lock:
-            _read_conns.discard(conn)
-        _read_local.entry = None
-
+def _open_read_conn(p: Path) -> sqlite3.Connection:
     if p.exists():
         uri = f"file:{p.resolve().as_posix()}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=30)
+        conn = sqlite3.connect(uri, uri=True, timeout=30, check_same_thread=False)
         conn.execute("PRAGMA query_only=ON")
     else:
-        conn = sqlite3.connect(p, timeout=30)
+        conn = sqlite3.connect(p, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=30000")
-    conn.execute("PRAGMA cache_size=-16384")          # 16 MB per thread
+    conn.execute("PRAGMA cache_size=-4096")           # 4 MB x max 4 pooled conns = <=16 MB RAM (2 GB VM safe)
     conn.execute("PRAGMA temp_store=MEMORY")
-    try:
-        conn.execute("PRAGMA mmap_size=268435456")   # 256 MB shared OS page cache
-    except sqlite3.OperationalError:
-        pass
-    _read_local.entry = (gen, ident, conn)
-    with _read_lock:
-        _read_conns.add(conn)
     return conn
 
 
+def _checkout_read_conn(path: Path | None = None) -> tuple[sqlite3.Connection, bool]:
+    """Borrow a pooled read-only connection (at most _POOL_MAX kept alive across the whole process)."""
+    global _pool_ident
+    p = Path(path) if path is not None else DB_PATH
+    ident = _db_identity(p)
+    with _pool_lock:
+        if _pool_ident != ident:
+            old = [c for _, c in _pool_conns]
+            _pool_conns.clear()
+            _pool_ident = ident
+            for c in old:
+                _pool_all.discard(c)
+                try:
+                    c.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        if _pool_conns:
+            _, conn = _pool_conns.pop()
+            return conn, True
+    conn = _open_read_conn(p)
+    with _pool_lock:
+        _pool_all.add(conn)
+    return conn, True
+
+
+def _return_read_conn(conn: sqlite3.Connection, path: Path | None = None) -> None:
+    p = Path(path) if path is not None else DB_PATH
+    ident = _db_identity(p)
+    with _pool_lock:
+        if _pool_ident == ident and len(_pool_conns) < _POOL_MAX:
+            _pool_conns.append((ident, conn))
+            return
+        _pool_all.discard(conn)
+    try:
+        conn.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class _PooledConn:
+    """Context manager for borrowing a bounded read-only connection."""
+    def __init__(self, path: Path | None = None):
+        self._path = path
+        self._conn = None
+
+    def __enter__(self) -> sqlite3.Connection:
+        self._conn, _ = _checkout_read_conn(self._path)
+        return self._conn
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._conn is not None:
+            _return_read_conn(self._conn, self._path)
+            self._conn = None
+
+
+def read_conn(path: Path | None = None) -> _PooledConn:
+    """Context manager borrowing a read-only connection from the bounded pool (max 4 connections)."""
+    return _PooledConn(path)
+
+
 def read_query(sql: str, params=(), path: Path | None = None) -> list[dict]:
-    """Run a read-only SELECT on the thread-local pooled connection and return list[dict]."""
-    conn = read_conn(path)
-    return [dict(r) for r in conn.execute(sql, params)]
+    """Run a read-only SELECT on a pooled connection and immediately return it to the pool."""
+    with _PooledConn(path) as conn:
+        return [dict(r) for r in conn.execute(sql, params)]
 
 
 def close_read_conns() -> None:
-    """Close pooled read connections (useful before replacing/removing DB files in tests or data swaps)."""
-    global _read_gen
-    if getattr(_read_local, "entry", None) is not None:
-        _read_local.entry = None
-    with _read_lock:
-        _read_gen += 1
-        conns = list(_read_conns)
-        _read_conns.clear()
+    """Close all pooled read connections (useful before replacing/removing DB files in tests or data swaps)."""
+    global _pool_ident
+    with _pool_lock:
+        conns = list(_pool_all)
+        _pool_conns.clear()
+        _pool_all.clear()
+        _pool_ident = None
     for c in conns:
         try:
             c.close()
@@ -724,22 +759,39 @@ def close_read_conns() -> None:
             pass
 
 
-def data_version(conn: sqlite3.Connection | None = None, path: Path | None = None) -> int:
-    """Monotonic version bumped whenever company/market data changes (0 if not initialized yet)."""
+def _meta_int(key: str, conn: sqlite3.Connection | None = None, path: Path | None = None) -> int:
     try:
-        c = conn if conn is not None else read_conn(path)
-        row = c.execute("SELECT value FROM data_meta WHERE key='data_version'").fetchone()
+        if conn is not None:
+            row = conn.execute("SELECT value FROM data_meta WHERE key=?", (key,)).fetchone()
+        else:
+            with _PooledConn(path) as c:
+                row = c.execute("SELECT value FROM data_meta WHERE key=?", (key,)).fetchone()
         return int(row[0]) if row and row[0] is not None else 0
     except (sqlite3.OperationalError, ValueError, TypeError):
         return 0
 
 
-def bump_data_version(conn: sqlite3.Connection, tickers=None) -> int:
+def data_version(conn: sqlite3.Connection | None = None, path: Path | None = None) -> int:
+    """Monotonic version bumped whenever company/market data changes (0 if not initialized yet)."""
+    return _meta_int("data_version", conn=conn, path=path)
+
+
+def screener_version(conn: sqlite3.Connection | None = None, path: Path | None = None) -> int:
+    """Version for full Screener/Sectors rebuilds. Bumped only on bulk updates (daily run, ratios
+    upgrade, full recalculate) so a single stock refresh while browsing never triggers a 556-company scan."""
+    return _meta_int("screener_version", conn=conn, path=path)
+
+
+def bump_data_version(conn: sqlite3.Connection, tickers=None, bump_screener: bool = False) -> int:
     """Increment data_version after company/market data changes and drop stale company_snapshot rows.
-    Passing `tickers` drops only those tickers' company snapshots; None clears all company snapshots."""
+    Passing `tickers` drops ONLY those tickers' company snapshots and leaves `screener_version` untouched
+    unless `bump_screener=True` (used by daily update / bulk recalc / ratios upgrade)."""
     cur = data_version(conn)
     nxt = cur + 1
     conn.execute("INSERT OR REPLACE INTO data_meta (key, value) VALUES ('data_version', ?)", (str(nxt),))
+    if tickers is None or bump_screener:
+        s_nxt = screener_version(conn) + 1
+        conn.execute("INSERT OR REPLACE INTO data_meta (key, value) VALUES ('screener_version', ?)", (str(s_nxt),))
     if tickers is None:
         conn.execute("DELETE FROM company_snapshot")
     else:

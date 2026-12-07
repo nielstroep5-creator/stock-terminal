@@ -670,6 +670,7 @@ def live_valuation(row, price):
 
 # --------------------------------------------------------------------------- company snapshots & live overlay
 _snap_mem: dict[str, tuple[int, dict]] = {}
+_snap_mem_dv: int = -1
 _snap_lock = threading.Lock()
 _snap_bg: set[str] = set()
 _meta_cache: dict[tuple, object] = {}
@@ -723,7 +724,8 @@ def _compute_company_info_static(t: str) -> dict:
         # forward yield everywhere (the same as the Dividends tab); trailing kept as dividend_yield_ttm
         v = out["valuation"] = dict(out["valuation"])
         v["dividend_yield_ttm"] = v.get("dividend_yield")
-        fy = dividends.forward_yield(db.read_conn(DB_PATH), t, out["price"])
+        with db.read_conn(DB_PATH) as c_ro:
+            fy = dividends.forward_yield(c_ro, t, out["price"])
         if fy is not None:
             v["dividend_yield"] = fy
     if c.get("cik"):
@@ -847,22 +849,30 @@ def _refresh_company_snapshots_bg(tickers: list[str], ver: int) -> None:
 
 def _get_company_snapshots(tickers: list[str]) -> dict[str, dict]:
     """Fetch precomputed snapshots for `tickers` in 1 batched SQL query (RAM -> company_snapshot -> build).
-    Stale rows return immediately and refresh in the background so Company and Compare never stall."""
+    A single-ticker update drops ONLY that ticker from `company_snapshot` and bumps `data_version` (leaving
+    all other tickers' snapshots valid without rebuilding them); bulk updates bump `screener_version`."""
+    global _snap_mem_dv
     ts = [t.upper() for t in tickers if t]
     if not ts:
         return {}
-    ver = db.data_version(path=DB_PATH)
+    dv = db.data_version(path=DB_PATH)
+    sver = db.screener_version(path=DB_PATH)
     out: dict[str, dict] = {}
     stale: list[str] = []
     missing: list[str] = []
 
     with _snap_lock:
+        if _snap_mem_dv != dv:
+            # A ticker updated in DB: drop RAM cache so we re-check company_snapshot in 1 ms;
+            # untouched tickers are still fresh in company_snapshot and won't be rebuilt.
+            _snap_mem.clear()
+            _snap_mem_dv = dv
         for t in ts:
             hit = _snap_mem.get(t)
             if hit is not None:
                 h_ver, snap = hit
                 out[t] = snap
-                if h_ver != ver:
+                if h_ver != sver:
                     stale.append(t)
             else:
                 missing.append(t)
@@ -884,7 +894,7 @@ def _get_company_snapshots(tickers: list[str]) -> dict[str, dict]:
                 if len(_snap_mem) > 800:
                     _snap_mem.clear()
                 _snap_mem[t] = (s_ver, snap)
-            if s_ver != ver:
+            if s_ver != sver:
                 stale.append(t)
         missing = [t for t in missing if t not in found]
 
@@ -899,11 +909,11 @@ def _get_company_snapshots(tickers: list[str]) -> dict[str, dict]:
                 with _snap_lock:
                     if len(_snap_mem) > 800:
                         _snap_mem.clear()
-                    _snap_mem[t] = (ver, snap)
-        _save_company_snapshots(to_save, ver)
+                    _snap_mem[t] = (sver, snap)
+        _save_company_snapshots(to_save, sver)
 
     if stale:
-        _refresh_company_snapshots_bg(stale, ver)
+        _refresh_company_snapshots_bg(stale, sver)
     return out
 
 

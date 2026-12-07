@@ -1135,10 +1135,12 @@ def fast_read_snapshots():
             server._meta_cache.clear()
             screener.invalidate()
 
-            c1 = db.read_conn(p)
-            c2 = db.read_conn(p)
-            assert c1 is c2, "read_conn did not reuse thread-local connection"
-            assert db.data_version(conn) == 0
+            with db.read_conn(p) as c1:
+                id1 = id(c1)
+            with db.read_conn(p) as c2:
+                id2 = id(c2)
+            assert id1 == id2, "read_conn did not reuse pooled connection"
+            assert db.data_version(conn) == 0 and db.screener_version(conn) == 0
 
             # 2. Verify bulk screener.build matches single-company dividends.current_payout & estimates.brief
             rows = screener.build(conn)
@@ -1179,8 +1181,9 @@ def fast_read_snapshots():
             assert s_rev["AAA"][0][1] == 1000.0 and s_rev["BBB"][0][1] == 2000.0
 
             # 6. Targeted version bump drops ONLY the updated ticker's company_snapshot
+            #    and does NOT bump screener_version (so browsing never triggers a 556-company scan)
             v1 = db.bump_data_version(conn, ["AAA"])
-            assert v1 == 1 and db.data_version(conn) == 1
+            assert v1 == 1 and db.data_version(conn) == 1 and db.screener_version(conn) == 0
             left = [r[0] for r in conn.execute("SELECT ticker FROM company_snapshot")]
             assert left == ["BBB"], f"expected only BBB snapshot left, got {left}"
         finally:

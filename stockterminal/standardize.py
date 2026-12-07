@@ -2206,7 +2206,7 @@ def run(conn, tickers, fetch_raw=True):
             print(f"{t}: standardize failed: {e}")
             db.log(conn, t, "standardize", "error", None, str(e)[:500])
     if tickers:
-        db.bump_data_version(conn, tickers)
+        db.bump_data_version(conn, tickers, bump_screener=(len(tickers) > 10))
     if slim_done:
         print(f"\n{slim_done} companies from the starter pack: ratios and valuation recalculated. Their raw SEC "
               f"data is not on this PC, so their statements are rebuilt when they get a new filing "

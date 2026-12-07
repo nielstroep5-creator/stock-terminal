@@ -223,14 +223,15 @@ def _dividend_stats(conn):
 def build(conn=None):
     """All rows from the database (no internet). Uses PK-clustered seeks on one read connection so it stays
     fast even on slow disks with large multi-GB databases."""
+    import contextlib
     from .app import estimates          # imported here: estimates imports from the app package
-    conn = conn or db.read_conn()
-    try:
+    ctx = contextlib.nullcontext(conn) if conn is not None else db.read_conn()
+    with ctx as conn:
         cos = [dict(zip(("cik", "ticker", "name", "sector", "industry", "sic", "employees", "beta", "fiscal_year_end"), r))
                for r in conn.execute(
-                   "SELECT cik, ticker, COALESCE(display_name, name), sector, industry, sic, employees, beta, fiscal_year_end "
-                   "FROM companies WHERE ticker IS NOT NULL "
-                   "AND EXISTS (SELECT 1 FROM financials f WHERE f.cik=companies.cik LIMIT 1)")]
+                       "SELECT cik, ticker, COALESCE(display_name, name), sector, industry, sic, employees, beta, fiscal_year_end "
+                       "FROM companies WHERE ticker IS NOT NULL "
+                       "AND EXISTS (SELECT 1 FROM financials f WHERE f.cik=companies.cik LIMIT 1)")]
         for c in cos:
             c["name"] = db.readable_name(c["name"])
             c["sector"] = db.sector_of(c["sector"], c["sic"])
@@ -328,8 +329,6 @@ def build(conn=None):
             rows.append(r)
         rows.sort(key=lambda r: -(r.get("market_cap") or 0))
         return rows
-    finally:
-        pass
 
 
 SHARE_BASED = ("market_cap", "enterprise_value", "pe", "ps", "pfcf", "pb", "p_ffo", "ev_ebitda", "ev_sales",
@@ -400,10 +399,13 @@ def reprice(r, price, change=None, live=True, as_of=None):
 
 
 def load_snapshot(conn=None):
-    """Read the persisted Screener table from `screener_snapshot`. Returns (rows, data_version) or (None, None)."""
+    """Read the persisted Screener table from `screener_snapshot`. Returns (rows, screener_version) or (None, None)."""
     try:
-        c = conn if conn is not None else db.read_conn()
-        raw = c.execute("SELECT data_version, payload FROM screener_snapshot").fetchall()
+        if conn is not None:
+            raw = conn.execute("SELECT data_version, payload FROM screener_snapshot").fetchall()
+        else:
+            with db.read_conn() as c:
+                raw = c.execute("SELECT data_version, payload FROM screener_snapshot").fetchall()
     except sqlite3.OperationalError:
         return None, None
     if not raw:
@@ -422,7 +424,7 @@ def load_snapshot(conn=None):
 def save_snapshot(conn, rows_list, version=None):
     """Persist the built Screener table into `screener_snapshot` so restarts and pages open in <20 ms."""
     db.ensure_snapshot_tables(conn)
-    ver = db.data_version(conn) if version is None else version
+    ver = db.screener_version(conn) if version is None else version
     now = db.now_iso()
     conn.execute("DELETE FROM screener_snapshot")
     conn.executemany(
@@ -437,7 +439,7 @@ def refresh_snapshot(conn=None):
     own = conn is None
     conn = conn or db.connect()
     try:
-        ver = db.data_version(conn)
+        ver = db.screener_version(conn)
         out = build(conn)
         save_snapshot(conn, out, ver)
         with _lock:
@@ -470,16 +472,17 @@ def _schedule_refresh(target_version):
 
 
 def invalidate():
-    """Clear the in-memory cache so the next call re-checks the snapshot / data version."""
+    """Clear the in-memory cache so the next call re-checks the snapshot / screener version."""
     with _lock:
         _cache.update(rows=None, at=0.0, stamp=None)
 
 
 def rows(stamp=None, wait=False):
     """The cached Screener table (instant from RAM or persisted `screener_snapshot`).
-    When `data_version` moved ahead of the stored snapshot, returns the last snapshot immediately and
+    Uses `screener_version` (bumped only on bulk/daily updates, never on single-ticker browsing refreshes).
+    When `screener_version` moved ahead of the stored snapshot, returns the last snapshot immediately and
     rebuilds in a background thread so Sectors / Screener / Compare never stall (pass wait=True to block)."""
-    ver = db.data_version() if stamp is None else stamp
+    ver = db.screener_version() if stamp is None else stamp
     with _lock:
         hit = _cache["rows"]
         cur_stamp = _cache["stamp"]
