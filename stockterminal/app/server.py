@@ -1666,8 +1666,9 @@ def about():
         pass
     from ..config import FROZEN
     from ..datasetup import last_import
+    kind = "installed app" if FROZEN else ("cloud server" if os.environ.get("STOCKTERMINAL_ALLOWED_HOSTS", "").strip() else "test copy")
     return dict(version=__version__, commit=commit, data_dir=str(DATA_DIR), imported=last_import(),
-                kind="installed app" if FROZEN else "test copy", window=close_window is not None)
+                kind=kind, window=close_window is not None)
 
 
 @app.post("/api/data/open-folder")

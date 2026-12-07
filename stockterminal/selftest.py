@@ -206,6 +206,8 @@ def server():
         try:
             if requests.get(base + "/api/settings", headers={"Host": "cloud.example.ts.net", "Origin": "https://cloud.example.ts.net"}, timeout=10).status_code != 200:
                 raise RuntimeError("STOCKTERMINAL_ALLOWED_HOSTS did not allow the configured host")
+            if requests.get(base + "/api/about", headers={"Host": "cloud.example.ts.net"}, timeout=10).json().get("kind") != "cloud server":
+                raise RuntimeError("/api/about did not report kind='cloud server' when STOCKTERMINAL_ALLOWED_HOSTS is set")
             if requests.get(base + "/api/settings", headers={"Host": "evil.example"}, timeout=10).status_code != 403:
                 raise RuntimeError("STOCKTERMINAL_ALLOWED_HOSTS allowed an unlisted host")
         finally:

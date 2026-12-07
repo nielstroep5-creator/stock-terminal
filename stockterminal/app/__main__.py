@@ -135,9 +135,7 @@ def _open_remote(url):
         if choice == "local":
             return False
         return True
-    from ..config import FROZEN
-    title = "Stock Terminal (cloud)" if FROZEN else "Stock Terminal (cloud - test copy)"
-    webview.create_window(title, f"{url}/", width=1440, height=920, min_size=(1000, 650))
+    webview.create_window("Stock Terminal (cloud)", f"{url}/", width=1440, height=920, min_size=(1000, 650))
     webview.start()
     return True
 

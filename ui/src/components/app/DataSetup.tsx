@@ -144,7 +144,7 @@ export function DataSetupBody({ info, onDone }: { info: DataInfo; onDone?: () =>
   )
 }
 
-type About = { version: string; data_dir: string; imported: { at: string; source: string } | null; kind: 'installed app' | 'test copy'; window: boolean }
+type About = { version: string; data_dir: string; imported: { at: string; source: string } | null; kind: 'installed app' | 'cloud server' | 'test copy'; window: boolean }
 
 /** Settings > Data and accounts > Data folder: which folder this copy reads and writes, so two copies on one
     computer (the installed app and a test copy) can't be mixed up. */
@@ -162,7 +162,9 @@ export function DataFolderField() {
       <p className="text-xs text-muted-foreground">
         {d.kind === 'installed app'
           ? 'This is the installed app. Its data stays in your own user folder through updates and reinstalling.'
-          : 'This is a test copy (the code folder), not the installed app. Its data is separate: changes here do not show in the installed app.'}
+          : d.kind === 'cloud server'
+            ? 'This is a cloud server. Your data lives on the server so your computer and phone share the same copy.'
+            : 'This is a test copy (the code folder), not the installed app. Its data is separate: changes here do not show in the installed app.'}
         {d.imported &&
           (d.imported.source.startsWith('Data from ')
             ? ` Copied from ${d.imported.source.slice(10)} on ${d.imported.at}; that folder is a separate copy, changes there don't reach this one.`
