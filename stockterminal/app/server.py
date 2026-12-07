@@ -284,7 +284,10 @@ def _unpack_flags(packed) -> dict:
 
 def _compute_flags(cik) -> dict:
     from .. import validate
-    with db.read_conn(DB_PATH) as c:
+    uri = f"file:{DB_PATH.resolve().as_posix()}?mode=ro"
+    c = sqlite3.connect(uri, uri=True, timeout=30) if DB_PATH.exists() else sqlite3.connect(DB_PATH, timeout=30)
+    try:
+        db.attach_raw(c, readonly=True)
         fin = pd.read_sql_query("SELECT * FROM financials WHERE cik=?", c, params=(cik,))
         flags = {}
         if not fin.empty:
@@ -312,7 +315,9 @@ def _compute_flags(cik) -> dict:
                     flags[(f"seg:{r['breakdown']}", r["period_type"], int(r["fiscal_year"]), fq)] = (
                         f"Segments add up to {r['sum'] / 1e9:,.1f}B vs total revenue {r['total'] / 1e9:,.1f}B "
                         f"({r['diff_%']:+.1f}%), usually a reorganisation or unallocated corporate revenue")
-    return flags
+        return flags
+    finally:
+        c.close()
 
 
 def _persist_flags(ticker: str, packed: list) -> None:

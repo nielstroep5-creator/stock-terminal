@@ -113,9 +113,12 @@ def fy_versions(conn, cik, source, start, end):
     if not source or " " in source:
         return []
     tax, tag = source.split(":", 1) if ":" in source else ("us-gaap", source)
-    return [r[0] for r in conn.execute(
-        "SELECT DISTINCT value FROM xbrl_facts WHERE cik=? AND taxonomy=? AND tag=? "
-        "AND start_date=? AND end_date=?", (cik, tax, tag, start, end))]
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT DISTINCT value FROM xbrl_facts WHERE cik=? AND taxonomy=? AND tag=? "
+            "AND start_date=? AND end_date=?", (cik, tax, tag, start, end))]
+    except Exception:  # noqa: BLE001  slim DB without raw_facts.db
+        return []
 
 
 def checks(conn, cik, fin):
