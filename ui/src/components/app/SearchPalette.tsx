@@ -26,7 +26,7 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   const navigate = useNavigate()
   const [text, setText] = useState('')
   const q = useDebounced(text.trim(), 120)
-  const { data: hits = [], isPlaceholderData } = useQuery({
+  const { data: hits = [], isPlaceholderData, isPending, isError } = useQuery({
     queryKey: ['find', q],
     queryFn: () => api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(q)}&limit=8`),
     enabled: open,
@@ -35,7 +35,7 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   // The results belong to the text in the box only once the (debounced) search for that exact text is back.
   // Until then they are the previous search's, and Enter must never open one of those (typing "coca" + Enter
   // used to open Microsoft from the search before).
-  const fresh = !isPlaceholderData && q === text.trim()
+  const fresh = !isPending && !isPlaceholderData && q === text.trim()
   const [selected, setSelected] = useState('')
   const pendingEnter = useRef(false)
   const moved = useRef(false) // the user picked a row with the arrow keys or the mouse
@@ -145,7 +145,13 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
               setText(v)
             }} placeholder="Search companies, ETFs, pages and settings" />
           <CommandList>
-            {fresh ? <CommandEmpty>Nothing found for "{text}".</CommandEmpty> : <CommandEmpty>Searching…</CommandEmpty>}
+            {isError ? (
+              <CommandEmpty>Search could not reach the server — try again.</CommandEmpty>
+            ) : fresh ? (
+              <CommandEmpty>Nothing found for "{text}".</CommandEmpty>
+            ) : (
+              <CommandEmpty>Searching…</CommandEmpty>
+            )}
             {!low && recent.length > 0 && (
               <CommandGroup heading="Recently viewed">
                 {recent.slice(0, 5).map((r) => (

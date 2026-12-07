@@ -1094,6 +1094,8 @@ def fast_read_snapshots():
         d_q2 = "2025-06-30"
         conn.execute("INSERT INTO companies (cik, ticker, name, sector, industry, fiscal_year_end) VALUES (1, 'AAA', 'Alpha Inc', 'Technology', 'Software', '1231')")
         conn.execute("INSERT INTO companies (cik, ticker, name, sector, industry, fiscal_year_end) VALUES (2, 'BBB', 'Beta Corp', 'Technology', 'Software', '1231')")
+        conn.execute("INSERT INTO tickers (ticker, cik, name) VALUES ('AAA', 1, 'ALPHA INC')")
+        conn.execute("INSERT INTO tickers (ticker, cik, name) VALUES ('BBB', 2, 'BETA CORP')")
         for cik, rev, eps in ((1, 1000.0, 5.0), (2, 2000.0, 10.0)):
             conn.execute("INSERT INTO financials (cik, item, period_type, fiscal_year, calendar_quarter, start_date, end_date, value, unit) VALUES (?,?,?,?,?,?,?,?,?)",
                          (cik, "revenue", "FY", 2025, "2025Q4", "2025-01-01", "2025-12-31", rev, "USD"))
@@ -1133,6 +1135,7 @@ def fast_read_snapshots():
             db.close_read_conns()
             server._snap_mem.clear()
             server._meta_cache.clear()
+            server._tickers.update(stamp=None, rows=[])
             screener.invalidate()
 
             with db.read_conn(p) as c1:
@@ -1171,7 +1174,7 @@ def fast_read_snapshots():
             assert live_info["range_52w"]["high"] == 125.0
             assert abs(live_info["analyst"]["target_upside"] - (120.0 / 125.0 - 1)) < 1e-9
 
-            # 5. Batched /api/fields, /api/estimates_annual, /api/series (item, metric, val)
+            # 5. Batched /api/fields, /api/estimates_annual, /api/series (item, metric, val) & /api/find
             flds = server.fields("AAA,BBB")
             keys = {f["key"] for g in flds for f in g["fields"]}
             assert {"item:revenue", "metric:roe", "val:pe_ttm", "est:forward_pe"} <= keys
@@ -1179,6 +1182,9 @@ def fast_read_snapshots():
             assert len(s_val["AAA"]) >= 2 and s_val["AAA"][0][0] == "2025-03-31" and s_val["AAA"][0][1] == 18.0
             s_rev = server.series("AAA,BBB", "item:revenue", "FY")
             assert s_rev["AAA"][0][1] == 1000.0 and s_rev["BBB"][0][1] == 2000.0
+            server._tickers.update(stamp=None, rows=[])
+            hits = server.find("Alpha")
+            assert any(h["ticker"] == "AAA" and h["loaded"] for h in hits), f"find missed AAA: {hits}"
 
             # 6. Targeted version bump drops ONLY the updated ticker's company_snapshot
             #    and does NOT bump screener_version (so browsing never triggers a 556-company scan)
@@ -1192,6 +1198,7 @@ def fast_read_snapshots():
             db.DB_PATH, server.DB_PATH, estimates.DB_PATH = old_db_path, old_srv_path, old_est_path
             server._snap_mem.clear()
             server._meta_cache.clear()
+            server._tickers.update(stamp=None, rows=[])
             screener.invalidate()
     return "read pool, screener/company snapshots, live overlay, batched Compare and data_version ok"
 

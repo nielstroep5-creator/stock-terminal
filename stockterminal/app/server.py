@@ -320,18 +320,31 @@ def flags_for(cik):
 
 # --------------------------------------------------------------------------- search
 _tickers = {"stamp": None, "rows": []}
+_tickers_lock = threading.Lock()
 
 
 def _ticker_rows():
-    stamp = DB_PATH.stat().st_mtime
-    if _tickers["stamp"] != stamp:
+    stamp = db.data_version(path=DB_PATH)
+    if _tickers["stamp"] == stamp and _tickers["rows"]:
+        return _tickers["rows"]
+    with _tickers_lock:
+        if _tickers["stamp"] == stamp and _tickers["rows"]:
+            return _tickers["rows"]
         rows = q("SELECT ticker, name, cik FROM tickers")
         sec_listed = {r["ticker"] for r in rows}
         # loaded = read from the SEC (companies), or is a fund / non-SEC ticker with prices. A company in the SEC list with prices
         # only (a load that could not reach the SEC) counts as not loaded, so opening it loads it properly.
+        # Recursive skip-scan on PK (ticker, date) does ~567 index seeks instead of scanning 4.8M price rows.
+        price_tickers = {r["t"] for r in q(
+            "WITH RECURSIVE pt(t) AS ("
+            "  SELECT MIN(ticker) FROM prices "
+            "  UNION ALL "
+            "  SELECT (SELECT MIN(ticker) FROM prices WHERE ticker > pt.t) FROM pt WHERE pt.t IS NOT NULL"
+            ") SELECT t FROM pt WHERE t IS NOT NULL"
+        )}
         loaded = {r["ticker"] for r in q("SELECT ticker FROM companies WHERE ticker IS NOT NULL")} | \
                  {r["ticker"] for r in q("SELECT ticker FROM etfs")} | \
-                 ({r["ticker"] for r in q("SELECT DISTINCT ticker FROM prices")} - sec_listed)
+                 (price_tickers - sec_listed)
         nice = {r["ticker"]: r["display_name"] for r in q("SELECT ticker, display_name FROM companies "
                                                          "WHERE display_name IS NOT NULL AND ticker IS NOT NULL")}
         for r in rows:
@@ -352,7 +365,7 @@ def _ticker_rows():
                 r["name"] = etfs[r["ticker"]]
                 r["_n"] = r["name"].lower()
         _tickers.update(stamp=stamp, rows=rows)
-    return _tickers["rows"]
+        return _tickers["rows"]
 
 
 @app.get("/api/find")
@@ -1245,11 +1258,10 @@ def _etf_list_extra(rows):
     """Per ETF: the dividend yield the way its own page works it out (last 12 months / price; Yahoo's figure
     differed: 1.00% on the list, 0.92% on the page) and total returns over 1, 3 and 5 years (per year for 3 and 5),
     for a sortable list. Kept until the database changes."""
-    key = DB_PATH.stat().st_mtime if DB_PATH.exists() else 0
+    key = db.data_version(path=DB_PATH)
     if _etf_extra_cache.get("key") != key:
         out = {}
-        conn = db.connect()
-        try:
+        with db.read_conn(DB_PATH) as conn:
             for r in rows:
                 t = r["ticker"]
                 px = conn.execute("SELECT date, close, adj_close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date",
@@ -1261,8 +1273,6 @@ def _etf_list_extra(rows):
                               r_1y=(rets.get("1Y") or {}).get("total"),
                               r_3y=(rets.get("3Y") or {}).get("total_ann"),
                               r_5y=(rets.get("5Y") or {}).get("total_ann"))
-        finally:
-            conn.close()
         _etf_extra_cache.clear()
         _etf_extra_cache.update(key=key, data=out)
     for r in rows:
@@ -1786,7 +1796,12 @@ def reveal(payload: dict):
 
 # ---------------------------------------------------------------- screener (see stockterminal/screener.py)
 def _screener_warm():
-    time.sleep(8)                     # after the first page has loaded: the Screener then opens instantly
+    time.sleep(2)
+    try:
+        _ticker_rows()
+    except Exception:  # noqa: BLE001
+        pass
+    time.sleep(6)                     # after the first page has loaded: the Screener then opens instantly
     try:
         screener.rows()
     except Exception:  # noqa: BLE001  an empty or odd database only means the page builds it when opened
