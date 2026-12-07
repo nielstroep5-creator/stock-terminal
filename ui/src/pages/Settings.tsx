@@ -1,4 +1,4 @@
-import { Bell, ChartLine, Database, Info, Monitor, Moon, Search, Sun, Table2 } from 'lucide-react'
+import { Bell, ChartLine, Database, Info, Monitor, Moon, Search, Sparkles, Sun, Table2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -26,6 +26,7 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'charts', label: 'Price charts', icon: ChartLine },
   { id: 'financials', label: 'Financials and Compare', icon: Table2 },
   { id: 'data', label: 'Data and accounts', icon: Database },
+  { id: 'ai', label: 'AI', icon: Sparkles },
   { id: 'alerts', label: 'Alerts', icon: Bell },
   { id: 'about', label: 'About', icon: Info },
 ]
@@ -50,6 +51,8 @@ const ROWS: Row[] = [
   { id: 'sec_email', section: 'data', name: 'Contact email for the SEC', desc: 'The SEC asks for one on every download. It stays on this computer.' },
   { id: 't212', section: 'data', name: 'Trading 212', desc: 'Connect your account to see your portfolio.' },
   { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.' },
+  { id: 'ai_server', section: 'ai', name: 'Google Colab AI server', desc: 'Connect the Stock Terminal Colab notebook (uses your Colab CCUs or google.colab.ai) or any local OpenAI-compatible server like Ollama.' },
+  { id: 'ai_auto_overview', section: 'ai', name: 'Auto-generate AI overview', desc: 'Generate an AI overview automatically when you open a stock that does not have one cached yet. Off: click Generate on each stock.' },
   { id: 'alerts_rules', section: 'alerts', name: 'Alert rules', desc: 'What you hear about: price limits, big daily moves, results, dividend cuts, analysts. Price limits and moves are checked every 5 minutes while markets are open.' },
   { id: 'alerts_limits', section: 'alerts', name: 'Price limits per stock', desc: 'Every price limit, own daily-move % and muted stock in one table. Or use the bell on a stock page.' },
   { id: 'alerts_phone', section: 'alerts', name: 'Phone messages and quiet hours', desc: 'Alerts on your phone through the free ntfy app, and the hours they wait until the morning.' },
@@ -285,6 +288,175 @@ function HiddenField() {
   )
 }
 
+type AiStatus = {
+  connected: boolean
+  url: string
+  model: string
+  backend: string
+  has_token: boolean
+  token_last4: string
+  checked_at?: number | null
+}
+
+/** Google Colab / OpenAI-compatible AI server connection (data/ai.json; access token never sent to browser). */
+function AiField() {
+  const qc = useQueryClient()
+  const status = useQuery({ queryKey: ['ai', 'status'], queryFn: () => api.get<AiStatus>('/api/ai/status') })
+  const s = status.data
+  const [editing, setEditing] = useState(false)
+  const [url, setUrl] = useState('')
+  const [token, setToken] = useState('')
+  const [model, setModel] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  useEffect(() => {
+    if (s && !editing) {
+      setUrl(s.url || '')
+      setModel(s.model || '')
+    }
+  }, [s, editing])
+
+  const after = () => {
+    void qc.invalidateQueries({ queryKey: ['ai'] })
+  }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await api.put<AiStatus>('/api/ai/connect', {
+        url,
+        token,
+        model,
+        keep_token: !!s?.connected && !token.trim(),
+      })
+      setToken('')
+      setEditing(false)
+      const label = [r.model, r.backend].filter(Boolean).join(' · ')
+      setMsg({ ok: true, text: `Connected${label ? ` (${label})` : ''}. Ready to generate AI overviews.` })
+      after()
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const retest = async () => {
+    if (!s?.url) return
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await api.put<AiStatus>('/api/ai/connect', {
+        url: s.url,
+        token: '',
+        model: s.model,
+        keep_token: true,
+      })
+      const label = [r.model, r.backend].filter(Boolean).join(' · ')
+      setMsg({ ok: true, text: `Server is reachable${label ? ` (${label})` : ''}.` })
+      after()
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const disconnect = async () => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await api.del('/api/ai/connect')
+      setUrl('')
+      setToken('')
+      setModel('')
+      setEditing(false)
+      setMsg({ ok: true, text: 'Disconnected. Saved server details removed; cached stock overviews stay in your database.' })
+      after()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!s) return null
+  if (!s.connected || editing) {
+    return (
+      <form onSubmit={submit} autoComplete="off" className="flex w-[340px] max-w-full flex-col gap-2">
+        <Input
+          id="set-ai_server"
+          type="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://example.trycloudflare.com"
+          spellCheck={false}
+          autoComplete="off"
+          aria-label="AI server URL"
+        />
+        <Input
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          type="password"
+          placeholder={s.connected && s.has_token ? 'Access token (blank = keep saved)' : 'Access token (optional for local Ollama)'}
+          spellCheck={false}
+          autoComplete="new-password"
+          aria-label="AI server access token"
+        />
+        <Input
+          value={model}
+          onChange={(e) => setModel(e.target.value)}
+          placeholder="Model (optional — auto-detected)"
+          spellCheck={false}
+          autoComplete="off"
+          aria-label="AI model name"
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="default" disabled={busy || !url.trim()}>
+            {busy ? 'Testing…' : 'Test & save'}
+          </Button>
+          {s.connected && (
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setToken(''); setMsg(null) }}>
+              Cancel
+            </Button>
+          )}
+        </div>
+        {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
+        <p className="text-xs text-muted-foreground">
+          Run <span className="font-mono">colab/stock_terminal_ai.ipynb</span> in Google Colab to use your Colab CCUs (Ollama on GPU) or{' '}
+          <span className="font-mono">google.colab.ai</span> without Google Cloud billing. Local Ollama works at{' '}
+          <span className="font-mono">http://127.0.0.1:11434</span>.
+        </p>
+      </form>
+    )
+  }
+
+  return (
+    <div className="flex w-[340px] max-w-full flex-col gap-2 text-[13px]">
+      <div>
+        <span className="font-semibold text-up">Connected</span>
+        {s.model && <> · <span className="font-medium">{s.model}</span></>}
+        {s.backend && <span className="text-muted-foreground"> ({s.backend})</span>}
+        <div className="truncate font-mono text-xs text-muted-foreground" title={s.url}>{s.url}</div>
+        {s.has_token && <div className="text-xs text-muted-foreground">Access token …{s.token_last4}</div>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy} onClick={() => { setUrl(s.url); setModel(s.model); setToken(''); setMsg(null); setEditing(true) }}>
+          Update URL / token
+        </Button>
+        <Button size="sm" disabled={busy} onClick={() => void retest()}>
+          {busy ? 'Testing…' : 'Test'}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void disconnect()}>
+          Disconnect
+        </Button>
+      </div>
+      {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
+    </div>
+  )
+}
+
 function Control({ id }: { id: string }) {
   const { settings, update } = useSettings()
   const set = <K extends keyof S>(key: K) => (value: S[K]) => void update({ [key]: value } as Partial<S>)
@@ -396,6 +568,10 @@ function Control({ id }: { id: string }) {
       return <T212Field />
     case 'pf_hidden':
       return <HiddenField />
+    case 'ai_server':
+      return <AiField />
+    case 'ai_auto_overview':
+      return <Switch id="set-ai_auto_overview" aria-label="Auto-generate AI overview" checked={settings.ai_auto_overview} onCheckedChange={set('ai_auto_overview')} />
     case 'version':
       return <UpdateField />
     case 'report':
@@ -417,7 +593,7 @@ function SettingRow({ row, highlight, children }: { row: Row; highlight: boolean
       id={`row-${row.id}`}
       className={cn('-mx-5 flex flex-wrap items-center gap-x-6 gap-y-3 border-t px-5 py-3.5 transition-colors duration-700', highlight && 'bg-accent')}
     >
-      <div className="min-w-[220px] flex-1">
+      <div className="min-w-0 flex-1 basis-[220px]">
         <label htmlFor={`set-${row.id}`} className="font-medium">
           {row.name}
         </label>

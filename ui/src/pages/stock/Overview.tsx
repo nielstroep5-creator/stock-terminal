@@ -18,6 +18,7 @@ import type { Settings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import type { AccuracyItem, ChartEvents, CompanyInfo, McapCheck, Peer, Peers, Prices, Range52, Row, Statements } from '@/pages/stock/types'
 import { Logo } from '@/components/app/Logo'
+import { AiOverview } from '@/components/app/AiOverview'
 import { NewsCard } from '@/components/app/News'
 import { IndustryRankCard, sectorPath } from '@/components/app/IndustryRank'
 import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
@@ -804,6 +805,7 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
         {info.has_prices ? <PriceCard t={t} latest={latest} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
         <KeyNumbers info={info} />
       </div>
+      <AiOverview ticker={t} />
       {st.data && <Tiles st={st.data} />}
       {info.has_financials && <ValuationBand t={t} info={info} />}
       {(st.data || info.analyst) && (

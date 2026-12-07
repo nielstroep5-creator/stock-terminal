@@ -526,6 +526,15 @@ CREATE TABLE IF NOT EXISTS news_cache (       -- news per Yahoo symbol (news.py)
     data    TEXT,                      -- JSON list of news items (news.item)
     fetched REAL                       -- unix time
 );
+CREATE TABLE IF NOT EXISTS ai_cache (         -- cached AI overviews per ticker (ai.py), a cache: not personal, not in a starter pack
+    ticker     TEXT NOT NULL,
+    kind       TEXT NOT NULL,          -- 'overview' (future: 'earnings', 'compare', ...)
+    model      TEXT NOT NULL,
+    data_hash  TEXT,
+    content    TEXT NOT NULL,          -- JSON payload
+    created_at REAL NOT NULL,          -- unix time
+    PRIMARY KEY (ticker, kind)
+);
 CREATE TABLE IF NOT EXISTS insider_filings (   -- Form 4s already read (insiders.py): never downloaded twice
     accn    TEXT PRIMARY KEY,
     cik     INTEGER,                   -- the company (issuer)

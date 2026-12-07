@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import alerts, allocation, analysis, costs, db, quality, dividends, etf, events, intraday, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
+from .. import ai, alerts, allocation, analysis, costs, db, quality, dividends, etf, events, intraday, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
 from ..config import DATA_DIR, DB_PATH, ROOT, module_cmd
 from ..mapping import INDUSTRY_SIC, ITEMS
 from ..metrics import NEEDS_POSITIVE_BASE
@@ -2298,6 +2298,47 @@ def news_list(ticker: str = "", symbol: str = "", refresh: int = 0):
     if not sym or len(sym) > 20:
         raise HTTPException(400, "give a ticker or a Yahoo symbol")
     return news.get(sym, refresh=bool(refresh))
+
+
+# ---------------------------------------------------------------- AI Overview (stockterminal/ai.py)
+# Connection details (Colab tunnel URL, model, access token) live in data/ai.json on this PC only;
+# the browser only sees status() (url, model, backend, last 4 chars of token).
+@app.get("/api/ai/status")
+def ai_status():
+    return ai.status()
+
+
+@app.put("/api/ai/connect")
+def ai_connect(body: dict):
+    try:
+        return ai.connect(
+            body.get("url", ""),
+            body.get("token", ""),
+            body.get("model", ""),
+            keep_token=bool(body.get("keep_token")),
+        )
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/ai/connect")
+def ai_disconnect():
+    return ai.disconnect()
+
+
+@app.get("/api/ai/overview/{ticker}")
+def ai_overview_get(ticker: str):
+    """Cached AI overview for one stock (offline; never contacts Colab)."""
+    return ai.get_overview(ticker)
+
+
+@app.post("/api/ai/overview/{ticker}")
+def ai_overview_generate(ticker: str):
+    """Generate (or regenerate) an AI overview for one stock via the connected Colab / AI server."""
+    try:
+        return ai.generate_overview(ticker)
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/alerts/summary")

@@ -1319,6 +1319,142 @@ def split_raw_db():
     return "fresh two-file DB, legacy single-file fallback, splitdb migration, server isolation and backups ok"
 
 
+def ai_overview_checks():
+    """AI overview context builder, Colab/OpenAI-compatible client, secret masking, caching and notebook JSON (offline)."""
+    import sqlite3
+    import tempfile
+    from unittest.mock import patch
+    from stockterminal import ai, ai_context, db
+
+    # 1. URL normalization
+    assert ai.normalize_url("https://demo.trycloudflare.com/v1/chat/completions") == "https://demo.trycloudflare.com"
+    assert ai.normalize_url("http://127.0.0.1:11434/v1/") == "http://127.0.0.1:11434"
+    for bad in ("", "ftp://example.com", "https://user:pass@example.com", "https://example.com/?q=1"):
+        try:
+            ai.normalize_url(bad)
+            raise AssertionError(f"should reject bad URL: {bad!r}")
+        except ai.AIError:
+            pass
+
+    # 2. Structured + think-tag + fallback parsing
+    parsed = ai.parse_overview('<think>checking numbers</think>\n```json\n{"headline":"Solid compounder","snapshot":"Growing 15%.","valuation":"22x PE.","strengths":["High ROIC"],"risks":["Customer concentration"],"catalysts":["New product launch"]}\n```')
+    assert not parsed["raw"] and parsed["headline"] == "Solid compounder" and parsed["strengths"] == ["High ROIC"]
+    fallback = ai.parse_overview("Plain prose summary without JSON.")
+    assert fallback["raw"] and "Plain prose summary" in fallback["snapshot"]
+
+    # 3. Context builder + ai_cache + mocked Colab bridge connect/generate/stale detection
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(db.SCHEMA)
+    conn.execute(
+        "INSERT INTO companies (cik, ticker, name, exchange, sector, industry, employees, description) "
+        "VALUES (101, 'ACME', 'Acme Corp', 'NASDAQ', 'Technology', 'Software', 5000, 'Cloud analytics platform.')"
+    )
+    conn.executemany(
+        "INSERT INTO prices (ticker, date, close) VALUES ('ACME', ?, ?)",
+        [("2025-12-01", 80.0), ("2026-11-30", 118.0), ("2026-12-01", 120.0)],
+    )
+    conn.execute(
+        "INSERT INTO valuation_daily (ticker, date, close, market_cap, pe_ttm, ev_ebitda_ttm, pfcf_ttm) "
+        "VALUES ('ACME', '2026-12-01', 120.0, 24e9, 24.0, 18.5, 22.0)"
+    )
+    conn.executemany(
+        "INSERT INTO financials (cik, item, period_type, fiscal_year, end_date, value, unit) VALUES (101, ?, ?, ?, ?, ?, 'USD')",
+        [
+            ("revenue", "TTM", 2026, "2026-09-30", 5e9),
+            ("net_income", "TTM", 2026, "2026-09-30", 1e9),
+            ("fcf", "TTM", 2026, "2026-09-30", 1.1e9),
+            ("cash_and_sti", "Q", 2026, "2026-09-30", 3e9),
+            ("total_debt", "Q", 2026, "2026-09-30", 1e9),
+            ("revenue", "FY", 2025, "2025-12-31", 4.5e9),
+        ],
+    )
+    conn.execute(
+        "INSERT INTO metrics (cik, metric, period_type, fiscal_year, end_date, value) "
+        "VALUES (101, 'revenue_yoy', 'TTM', 2026, '2026-09-30', 0.16)"
+    )
+    conn.execute(
+        "INSERT INTO segment_financials (cik, breakdown, member_key, member_label, in_partition, item, period_type, fiscal_year, end_date, value) "
+        "VALUES (101, 'product', 'cloud', 'Cloud', 1, 'revenue', 'FY', 2025, '2025-12-31', 3.5e9)"
+    )
+    conn.execute(
+        "INSERT INTO news_cache (symbol, data, fetched) VALUES ('ACME', ?, 1700000000)",
+        (json.dumps([{"title": "Acme launches AI suite", "published": "2026-11-28T12:00:00Z", "source": "Reuters"}]),),
+    )
+    conn.commit()
+
+    ctx1 = ai_context.build(conn, "ACME")
+    assert ctx1["has_data"] and ctx1["packet"]["valuation"]["pe_ttm"] == "24.0x"
+    assert any("Acme launches AI suite" in h for h in ctx1["packet"]["recent_news"])
+
+    class _Resp:
+        def __init__(self, status_code, data):
+            self.status_code = status_code
+            self._data = data
+            self.text = json.dumps(data) if isinstance(data, dict) else str(data)
+        def json(self):
+            if not isinstance(self._data, dict):
+                raise ValueError("not json")
+            return self._data
+
+    old_path = ai.PATH
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            ai.PATH = Path(tmp) / "ai.json"
+            assert not ai.status()["connected"]
+
+            def _fake_get(url, headers=None, timeout=None):
+                assert headers.get("Authorization") == "Bearer secret-colab-9876"
+                if url.endswith("/health"):
+                    return _Resp(200, {"ok": True, "backend": "ollama", "model": "qwen2.5:14b"})
+                return _Resp(404, {})
+
+            calls = {"n": 0}
+            def _fake_post(url, headers=None, json=None, timeout=None):
+                calls["n"] += 1
+                if calls["n"] == 1 and "response_format" in (json or {}):
+                    return _Resp(400, {"detail": "response_format unsupported"})
+                return _Resp(200, {
+                    "model": "qwen2.5:14b",
+                    "choices": [{
+                        "message": {
+                            "content": '{"headline":"Strong cloud growth at 24x P/E.","snapshot":"Revenue reached $5.00B (+16.0% YoY).","valuation":"Trades at 24.0x P/E and 18.5x EV/EBITDA.","strengths":["$2.00B net cash balance sheet"],"risks":["Single-product concentration"],"catalysts":["Acme launches AI suite"]}'
+                        }
+                    }],
+                })
+
+            with patch.object(ai.requests, "get", side_effect=_fake_get), patch.object(ai.requests, "post", side_effect=_fake_post):
+                st = ai.connect("https://demo.trycloudflare.com", token="secret-colab-9876")
+                assert st["connected"] and st["model"] == "qwen2.5:14b" and st["backend"] == "ollama"
+                assert st["token_last4"] == "9876" and "secret-colab-9876" not in json.dumps(st)
+
+                before = ai.get_overview("ACME", conn=conn)
+                assert before["connected"] and not before["cached"]
+
+                gen = ai.generate_overview("ACME", conn=conn)
+                assert gen["cached"] and calls["n"] == 2  # verified response_format retry fallback
+                assert gen["overview"]["headline"] == "Strong cloud growth at 24x P/E."
+
+                cached = ai.get_overview("ACME", conn=conn)
+                assert cached["cached"] and not cached["data_changed"]
+
+                # Changing stored revenue flips data_changed to True
+                conn.execute("UPDATE financials SET value = 6e9 WHERE cik=101 AND item='revenue' AND period_type='TTM'")
+                conn.commit()
+                stale = ai.get_overview("ACME", conn=conn)
+                assert stale["cached"] and stale["data_changed"]
+
+                disc = ai.disconnect()
+                assert not disc["connected"]
+    finally:
+        ai.PATH = old_path
+        conn.close()
+
+    # 4. Companion Colab notebook is valid nbformat JSON
+    nb = json.loads((ROOT / "colab" / "stock_terminal_ai.ipynb").read_text(encoding="utf-8"))
+    assert nb.get("nbformat") == 4 and len(nb.get("cells") or []) >= 4
+    return "context packet, Colab bridge auth/masking, response_format fallback, ai_cache staleness and notebook ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -1346,6 +1482,7 @@ def main():
     check("cloud server mode and backup helper (offline)", cloud_mode)
     check("fast read layer and snapshots (made-up companies)", fast_read_snapshots)
     check("split hot/cold database (offline)", split_raw_db)
+    check("AI overview via Colab bridge (offline)", ai_overview_checks)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

@@ -5,6 +5,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 
 ## 1.7.0 (coming)
 
+### Highlights
+- AI overview on the stock page (under the price chart), powered by your own Google Colab notebook (`colab/stock_terminal_ai.ipynb`, using your Colab CCUs with Ollama on GPU or `google.colab.ai` — no Google Cloud billing required) or any local OpenAI-compatible server. Synthesizes Stock Terminal's stored financials, valuation, segments, analyst estimates and news into a structured brief, cached locally in `data/terminal.db`, and configured under Settings > AI.
+
 ### Improved
 - Split hot serving data (`data/terminal.db`) from cold raw SEC filings (`data/raw_facts.db`, attached automatically by ingest/CLI tools via `ATTACH DATABASE`) with a verifiable `python -m stockterminal.splitdb` migration command, keeping the live serving database small enough to stay warm in OS RAM cache while remaining fully backward-compatible with existing single-file databases.
 - Much faster Screener, Sectors, Company Overview, and Compare loading: added a persistent read-only SQLite connection pool, persisted `screener_snapshot` and `company_snapshot` read caches with background refresh, bulk queries in `screener.build()`, batched Compare/series queries, and explicit `data_version` invalidation so background jobs no longer expire read caches every 15 minutes.

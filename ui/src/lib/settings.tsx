@@ -21,6 +21,7 @@ export type Settings = {
   logo_style: 'plain' | 'dark' | 'soft' | 'round'
   update_check: boolean
   server_url: string
+  ai_auto_overview: boolean
   prefs: Record<string, PrefValue | Record<string, PrefValue>>
 }
 
