@@ -9,4 +9,3 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels: Skip startup update pop-up in cloud server mode (AppUpdate.tsx) - since 2026-12-07
