@@ -352,28 +352,28 @@ def current_payout(conn, ticker, cik):
 
 
 def payout_bulk(conn, pays_by_ticker, ciks_by_ticker):
-    """Bulk version of current_payout() for screener.build(): 1 SQL query over TTM financials instead
-    of 3 per-company queries, returning {ticker: payout_ratio_or_None}."""
+    """Bulk version of current_payout() for screener.build(): uses PK (cik, item, period_type, end_date)
+    seeks to read only the latest TTM row per item for dividend-paying companies."""
     today = dt.date.today()
-    ciks = {cik for t, cik in ciks_by_ticker.items() if cik and pays_by_ticker.get(t)}
+    ciks = sorted({cik for t, cik in ciks_by_ticker.items() if cik and pays_by_ticker.get(t)})
     if not ciks:
         return {}
     fin_by_cik = {}
     shares_by_cik = {}
-    for cik, item, start, end, v in conn.execute(
-            "SELECT cik, item, start_date, end_date, value FROM financials "
-            "WHERE period_type='TTM' "
-            "AND item IN ('dividends_paid','net_income','fcf','ffo','eps_diluted','shares_diluted') "
-            "AND value IS NOT NULL"):
-        if cik not in ciks:
-            continue
-        if item == "shares_diluted":
-            if v > 0:
-                prev = shares_by_cik.get(cik)
-                if prev is None or end > prev[0]:
-                    shares_by_cik[cik] = (end, v)
-        else:
-            fin_by_cik.setdefault(cik, {}).setdefault(item, {})[end] = (start, v)
+    sql_item = ("SELECT start_date, end_date, value FROM financials "
+                "WHERE cik=? AND item=? AND period_type='TTM' AND value IS NOT NULL "
+                "ORDER BY end_date DESC LIMIT 1")
+    sql_sh = ("SELECT end_date, value FROM financials "
+              "WHERE cik=? AND item='shares_diluted' AND period_type='TTM' AND value > 0 "
+              "ORDER BY end_date DESC LIMIT 1")
+    for cik in ciks:
+        for item in ("dividends_paid", "net_income", "fcf", "ffo", "eps_diluted"):
+            r = conn.execute(sql_item, (cik, item)).fetchone()
+            if r is not None:
+                fin_by_cik.setdefault(cik, {}).setdefault(item, {})[r[1]] = (r[0], r[2])
+        sh = conn.execute(sql_sh, (cik,)).fetchone()
+        if sh is not None:
+            shares_by_cik[cik] = (sh[0], sh[1])
 
     def ratio(num, den):
         return abs(num) / den if num is not None and den and den > 0 else None

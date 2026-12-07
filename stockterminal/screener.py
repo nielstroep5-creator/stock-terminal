@@ -143,32 +143,41 @@ def stale_valuation(val_date, price_date) -> bool:
                 val_date < (dt.date.fromisoformat(price_date[:10]) - dt.timedelta(days=VALUATION_STALE_DAYS)).isoformat())
 
 
-def _latest(conn, table, key, ptype, keys):
-    """{cik: {key: value}}: the newest value of each key, dropping values far older than the company's newest."""
-    ph = ",".join("?" * len(keys))
-    rows = conn.execute(
-        f"SELECT cik, {key}, value, MAX(end_date) FROM {table} WHERE period_type=? AND {key} IN ({ph}) "
-        f"GROUP BY cik, {key}", (ptype, *keys)).fetchall()
-    # the company's newest period of this type, over every key (an item it stopped reporting keeps an old value)
-    newest = dict(conn.execute(f"SELECT cik, MAX(end_date) FROM {table} WHERE period_type=? GROUP BY cik", (ptype,)))
+def _latest(conn, table, key, ptype, keys, ciks):
+    """{cik: {key: value}}: the newest value of each key, dropping values far older than the company's newest.
+    Uses PK (cik, key, period_type, end_date) seeks so each company reads only its newest clustered pages
+    instead of scanning millions of historical rows via secondary indexes."""
     out = {}
-    for cik, k, v, end in rows:
-        cutoff = (dt.date.fromisoformat(newest[cik]) - dt.timedelta(days=STALE_DAYS)).isoformat()
-        if end >= cutoff and (k not in NEEDS_POSITIVE_BASE or end == newest[cik]):
-            out.setdefault(cik, {})[k] = v
+    sql_one = f"SELECT value, end_date FROM {table} WHERE cik=? AND {key}=? AND period_type=? ORDER BY end_date DESC LIMIT 1"
+    sql_max = f"SELECT MAX(end_date) FROM {table} WHERE cik=? AND period_type=?"
+    for cik in ciks:
+        hits = []
+        for k in keys:
+            r = conn.execute(sql_one, (cik, k, ptype)).fetchone()
+            if r is not None:
+                hits.append((k, r[0], r[1]))
+        if not hits:
+            continue
+        nw = conn.execute(sql_max, (cik, ptype)).fetchone()[0]
+        if not nw:
+            continue
+        cutoff = (dt.date.fromisoformat(nw) - dt.timedelta(days=STALE_DAYS)).isoformat()
+        for k, v, end in hits:
+            if end >= cutoff and (k not in NEEDS_POSITIVE_BASE or end == nw):
+                out.setdefault(cik, {})[k] = v
     return out
 
 
 def _price_history(conn, tickers):
-    """{ticker: ([dates], [closes])} for the last 5 years and a bit."""
+    """{ticker: ([dates], [closes])} for the last 5 years and a bit.
+    Seeks directly on PK (ticker, date) per loaded ticker so older history and other tickers are skipped."""
     since = (dt.date.today() - dt.timedelta(days=1840)).isoformat()
     out = {}
-    for t, d, c in conn.execute("SELECT ticker, date, close FROM prices WHERE date>=? AND close IS NOT NULL "
-                                "ORDER BY ticker, date", (since,)):
-        if t in tickers:
-            h = out.setdefault(t, ([], []))
-            h[0].append(d)
-            h[1].append(c)
+    sql = "SELECT date, close FROM prices WHERE ticker=? AND date>=? AND close IS NOT NULL ORDER BY date"
+    for t in sorted(tickers):
+        rows = conn.execute(sql, (t, since)).fetchall()
+        if rows:
+            out[t] = ([r[0] for r in rows], [r[1] for r in rows])
     return out
 
 
@@ -212,28 +221,34 @@ def _dividend_stats(conn):
 
 
 def build(conn=None):
-    """All rows from the database (no internet). Uses bulk queries on one connection (no per-company
-    connections or N+1 loops)."""
+    """All rows from the database (no internet). Uses PK-clustered seeks on one read connection so it stays
+    fast even on slow disks with large multi-GB databases."""
     from .app import estimates          # imported here: estimates imports from the app package
-    own = conn is None
-    conn = conn or db.connect()
+    conn = conn or db.read_conn()
     try:
         cos = [dict(zip(("cik", "ticker", "name", "sector", "industry", "sic", "employees", "beta", "fiscal_year_end"), r))
-               for r in conn.execute("SELECT cik, ticker, COALESCE(display_name, name), sector, industry, sic, employees, beta, fiscal_year_end "
-                                     "FROM companies WHERE ticker IS NOT NULL AND cik IN (SELECT DISTINCT cik FROM financials)")]
+               for r in conn.execute(
+                   "SELECT cik, ticker, COALESCE(display_name, name), sector, industry, sic, employees, beta, fiscal_year_end "
+                   "FROM companies WHERE ticker IS NOT NULL "
+                   "AND EXISTS (SELECT 1 FROM financials f WHERE f.cik=companies.cik LIMIT 1)")]
         for c in cos:
             c["name"] = db.readable_name(c["name"])
             c["sector"] = db.sector_of(c["sector"], c["sic"])
         tickers = {c["ticker"] for c in cos}
-        cols = ", ".join(f"v.{k}" for k in VAL)
-        val = {r[0]: dict(zip(("date", *VAL.values()), r[1:])) for r in conn.execute(
-            f"SELECT v.ticker, v.date, {cols} FROM valuation_daily v JOIN (SELECT ticker, MAX(date) d FROM valuation_daily "
-            f"GROUP BY ticker) m ON m.ticker=v.ticker AND m.d=v.date")}
-        m_ttm = _latest(conn, "metrics", "metric", "TTM", METRICS_TTM)
-        m_fy = _latest(conn, "metrics", "metric", "FY", METRICS_FY)
-        f_ttm = _latest(conn, "financials", "item", "TTM", FIN_TTM)
-        f_q = _latest(conn, "financials", "item", "Q", FIN_Q)
-        banks = {r[0] for r in conn.execute("SELECT DISTINCT cik FROM financials WHERE item='deposits'")}
+        ciks = [c["cik"] for c in cos]
+        cols = ", ".join(VAL)
+        sql_val = f"SELECT date, {cols} FROM valuation_daily WHERE ticker=? ORDER BY date DESC LIMIT 1"
+        val = {}
+        for t in tickers:
+            r = conn.execute(sql_val, (t,)).fetchone()
+            if r:
+                val[t] = dict(zip(("date", *VAL.values()), r))
+        m_ttm = _latest(conn, "metrics", "metric", "TTM", METRICS_TTM, ciks)
+        m_fy = _latest(conn, "metrics", "metric", "FY", METRICS_FY, ciks)
+        f_ttm = _latest(conn, "financials", "item", "TTM", FIN_TTM, ciks)
+        f_q = _latest(conn, "financials", "item", "Q", FIN_Q, ciks)
+        banks = {cik for cik in ciks if conn.execute(
+            "SELECT 1 FROM financials WHERE cik=? AND item='deposits' LIMIT 1", (cik,)).fetchone()}
         quality = dict(conn.execute("SELECT cik, score FROM data_quality"))
         from . import accuracy
         ymatch = accuracy.match_share(conn)
@@ -314,8 +329,7 @@ def build(conn=None):
         rows.sort(key=lambda r: -(r.get("market_cap") or 0))
         return rows
     finally:
-        if own:
-            conn.close()
+        pass
 
 
 SHARE_BASED = ("market_cap", "enterprise_value", "pe", "ps", "pfcf", "pb", "p_ffo", "ev_ebitda", "ev_sales",

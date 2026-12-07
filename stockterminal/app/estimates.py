@@ -490,19 +490,19 @@ def brief_bulk(conn, companies, prices=None):
             (sec.setdefault(p, {}) if p else sec)[f] = v if v is not None else txt
 
     rep_by_cik = {}
-    if ciks:
-        for cik, item, ptype, fy, fq, end, val, filed in conn.execute(
-                "SELECT cik, item, period_type, fiscal_year, fiscal_quarter, end_date, value, "
-                "COALESCE(original_filed, filed) FROM financials "
-                "WHERE item IN ('revenue','eps_diluted') AND period_type IN ('FY','Q')"):
-            if cik not in ciks:
-                continue
-            fy_rep, q_rep = rep_by_cik.setdefault(cik, ({}, {}))
-            k = "revenue" if item == "revenue" else "eps"
-            d = fy_rep.setdefault(fy, {"end": end}) if ptype == "FY" else q_rep.setdefault((fy, fq), {"end": end})
-            d[k] = val
-            if filed:
-                d["filed"] = min(d.get("filed") or filed, filed)
+    active_ciks = sorted({c["cik"] for c in companies if c.get("cik") and (c.get("ticker") or "").upper() in snaps_by_t})
+    if active_ciks:
+        sql_rep = ("SELECT item, period_type, fiscal_year, fiscal_quarter, end_date, value, "
+                   "COALESCE(original_filed, filed) FROM financials "
+                   "WHERE cik=? AND item IN ('revenue','eps_diluted') AND period_type IN ('FY','Q')")
+        for cik in active_ciks:
+            for item, ptype, fy, fq, end, val, filed in conn.execute(sql_rep, (cik,)):
+                fy_rep, q_rep = rep_by_cik.setdefault(cik, ({}, {}))
+                k = "revenue" if item == "revenue" else "eps"
+                d = fy_rep.setdefault(fy, {"end": end}) if ptype == "FY" else q_rep.setdefault((fy, fq), {"end": end})
+                d[k] = val
+                if filed:
+                    d["filed"] = min(d.get("filed") or filed, filed)
 
     surp_by_t = {}
     for t, qe, act in conn.execute(
