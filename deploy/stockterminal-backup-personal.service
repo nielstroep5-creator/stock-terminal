@@ -1,0 +1,12 @@
+[Unit]
+Description=Stock Terminal Weekly Personal Backup to Google Drive (~2 MB)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=stockterminal
+Group=stockterminal
+WorkingDirectory=/opt/stock-terminal
+EnvironmentFile=/etc/stockterminal.env
+ExecStart=/opt/stock-terminal/.venv/bin/python /opt/stock-terminal/deploy/backup_to_gdrive.py --mode personal --remote gdrive:StockTerminal/backups/weekly-personal --keep 12
+Nice=15

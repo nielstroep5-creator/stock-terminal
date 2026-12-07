@@ -34,7 +34,7 @@ def module_cmd(module, *args, unbuffered=False):
         helper = Path(sys.executable).with_name("stockterminal-run.exe" if os.name == "nt" else "stockterminal-run")
         return [str(helper), module, *args]
     return [sys.executable, *(["-u"] if unbuffered else []), "-m", module, *args]
-RAW_DIR = DATA_DIR / "raw"
+RAW_DIR = Path(os.environ["STOCKTERMINAL_RAW_DIR"]) if os.environ.get("STOCKTERMINAL_RAW_DIR") else DATA_DIR / "raw"
 DB_PATH = DATA_DIR / "terminal.db"
 
 # SEC requires automated tools to identify themselves WITH a contact email,

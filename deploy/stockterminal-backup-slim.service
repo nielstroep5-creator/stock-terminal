@@ -1,0 +1,12 @@
+[Unit]
+Description=Stock Terminal Monthly Slim Backup to Google Drive (~350 MB)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=stockterminal
+Group=stockterminal
+WorkingDirectory=/opt/stock-terminal
+EnvironmentFile=/etc/stockterminal.env
+ExecStart=/opt/stock-terminal/.venv/bin/python /opt/stock-terminal/deploy/backup_to_gdrive.py --mode slim --remote gdrive:StockTerminal/backups/monthly-slim --keep 6
+Nice=15

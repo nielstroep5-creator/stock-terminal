@@ -1041,16 +1041,35 @@ def cloud_mode():
         d = Path(tmp) / "data"
         d.mkdir()
         c = sqlite3.connect(d / "terminal.db")
-        c.execute("CREATE TABLE t (x INTEGER)")
-        c.execute("INSERT INTO t VALUES (42)")
+        c.execute("CREATE TABLE companies (cik INTEGER PRIMARY KEY, ticker TEXT)")
+        c.execute("CREATE TABLE xbrl_facts (cik INTEGER, val REAL)")
+        c.execute("CREATE TABLE pf_watchlists (id INTEGER PRIMARY KEY, name TEXT)")
+        c.execute("INSERT INTO companies VALUES (1, 'AAA')")
+        c.execute("INSERT INTO xbrl_facts VALUES (1, 99.0)")
+        c.execute("INSERT INTO pf_watchlists VALUES (1, 'Main')")
         c.commit()
         c.close()
         (d / "settings.json").write_text('{"theme": "dark"}', encoding="utf-8")
-        out = mod.snapshot(d, Path(tmp) / "backup.tar.gz")
-        with tarfile.open(out, "r:gz") as tar:
-            names = set(tar.getnames())
-            assert {"terminal.db", "settings.json"} <= names, names
-    return "server_url validation and online SQLite backup archive ok"
+        for mode, db_name in (("full", "terminal.db"), ("slim", "terminal.db"), ("personal", "personal.db")):
+            out = mod.snapshot(d, Path(tmp) / f"{mode}.tar.gz", mode=mode)
+            with tarfile.open(out, "r:gz") as tar:
+                names = set(tar.getnames())
+                assert {db_name, "settings.json"} <= names, (mode, names)
+                ex_dir = Path(tmp) / f"ex_{mode}"
+                ex_dir.mkdir()
+                tar.extract(db_name, ex_dir, filter="data")
+            chk = sqlite3.connect(ex_dir / db_name)
+            try:
+                assert chk.execute("SELECT name FROM pf_watchlists").fetchall() == [("Main",)], f"{mode} lost pf_watchlists"
+                if mode == "slim":
+                    assert chk.execute("SELECT COUNT(*) FROM xbrl_facts").fetchone()[0] == 0, "slim kept raw xbrl_facts"
+                    assert chk.execute("SELECT ticker FROM companies").fetchall() == [("AAA",)], "slim lost companies"
+                elif mode == "personal":
+                    tbls = {r[0] for r in chk.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    assert tbls == {"pf_watchlists"}, f"personal included non-pf tables: {tbls}"
+            finally:
+                chk.close()
+    return "server_url validation and full / slim / personal online SQLite backups ok"
 
 
 def main():

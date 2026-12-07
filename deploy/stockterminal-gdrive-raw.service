@@ -1,0 +1,23 @@
+[Unit]
+Description=Mount Google Drive Raw SEC Cache via rclone
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=stockterminal
+Group=stockterminal
+ExecStartPre=/usr/bin/mkdir -p /var/lib/stockterminal/raw /var/lib/stockterminal/rclone-cache
+ExecStart=/usr/bin/rclone mount gdrive:StockTerminal/raw-cache /var/lib/stockterminal/raw \
+  --vfs-cache-mode writes \
+  --vfs-cache-max-size 2G \
+  --vfs-cache-max-age 72h \
+  --cache-dir /var/lib/stockterminal/rclone-cache \
+  --dir-cache-time 30m \
+  --poll-interval 5m
+ExecStop=/usr/bin/fusermount3 -u /var/lib/stockterminal/raw
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
