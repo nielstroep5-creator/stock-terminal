@@ -6,6 +6,7 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 ## 1.7.0 (coming)
 
 ### Improved
+- Much faster Screener, Sectors, Company Overview, and Compare loading: added a persistent read-only SQLite connection pool, persisted `screener_snapshot` and `company_snapshot` read caches with background refresh, bulk queries in `screener.build()`, batched Compare/series queries, and explicit `data_version` invalidation so background jobs no longer expire read caches every 15 minutes.
 - Cloud storage integration: optional `STOCKTERMINAL_RAW_DIR` override (e.g. for an `rclone` Google Drive mount),
   tiered `personal` / `slim` / `full` online SQLite backups in `deploy/backup_to_gdrive.py`, and matching `systemd` timers.
 - Cloud server mode no longer shows "Update available" pop-ups or self-update prompts in the browser (updates are managed on the server).

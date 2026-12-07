@@ -248,6 +248,16 @@ def _run(argv):
             except Exception as e:  # noqa: BLE001
                 say(f"alerts: failed: {e}")
 
+    # Refresh persisted Screener/Sectors snapshot so pages open immediately after the daily update
+    s = time.time()
+    try:
+        from . import db as _db, screener
+        _db.bump_data_version(conn, tickers if argv else None)
+        rows = screener.refresh_snapshot(conn)
+        say(f"screener snapshot: {len(rows)} companies saved ({time.time() - s:.1f}s)")
+    except Exception as e:  # noqa: BLE001
+        say(f"screener snapshot: skipped - {e}")
+
     conn.close()
     if not argv:
         LAST.write_text(dt.date.today().isoformat(), encoding="utf-8")

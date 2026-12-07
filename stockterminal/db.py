@@ -1,7 +1,9 @@
 """SQLite database: schema and small helpers."""
 import re
 import sqlite3
+import threading
 from datetime import datetime, timezone
+from pathlib import Path
 
 from .config import DATA_DIR, DB_PATH
 
@@ -622,7 +624,145 @@ CREATE TABLE IF NOT EXISTS fetch_log (
     message    TEXT,
     fetched_at TEXT
 );
+
+-- Explicit version counter & precomputed read snapshots (fast Screener, Sectors, Company & Compare).
+-- data_version is bumped only when company/market data changes (not on watchlist edits or news_cache),
+-- so read caches stay warm across frequent background jobs (e.g. earnings_watch every 5 minutes).
+CREATE TABLE IF NOT EXISTS data_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS screener_snapshot (
+    ticker       TEXT PRIMARY KEY,
+    built_at     TEXT,
+    data_version INTEGER,
+    payload      TEXT
+);
+CREATE TABLE IF NOT EXISTS company_snapshot (
+    ticker       TEXT PRIMARY KEY,
+    built_at     TEXT,
+    data_version INTEGER,
+    payload      TEXT
+);
 """
+
+
+# --------------------------------------------------------------------------- bounded read pool & versioning
+_read_local = threading.local()
+_read_lock = threading.Lock()
+_read_conns: set[sqlite3.Connection] = set()
+_read_gen = 0
+
+
+def _db_identity(path: Path):
+    """(resolved_str, st_dev, st_ino) so a swapped or recreated database file opens a fresh handle."""
+    try:
+        st = path.stat()
+        return (str(path.resolve()), st.st_dev, st.st_ino)
+    except OSError:
+        return (str(path), None, None)
+
+
+def read_conn(path: Path | None = None) -> sqlite3.Connection:
+    """Thread-local persistent read-only SQLite connection tuned for fast repeated queries.
+    Uses a modest 16 MB per-thread cache plus shared OS mmap (256 MB) so it stays RAM-safe on 2 GB VMs."""
+    p = Path(path) if path is not None else DB_PATH
+    ident = _db_identity(p)
+    gen = _read_gen
+    cached = getattr(_read_local, "entry", None)
+    if cached is not None:
+        old_gen, old_ident, conn = cached
+        if old_gen == gen and old_ident == ident:
+            return conn
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        with _read_lock:
+            _read_conns.discard(conn)
+        _read_local.entry = None
+
+    if p.exists():
+        uri = f"file:{p.resolve().as_posix()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=30)
+        conn.execute("PRAGMA query_only=ON")
+    else:
+        conn = sqlite3.connect(p, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA cache_size=-16384")          # 16 MB per thread
+    conn.execute("PRAGMA temp_store=MEMORY")
+    try:
+        conn.execute("PRAGMA mmap_size=268435456")   # 256 MB shared OS page cache
+    except sqlite3.OperationalError:
+        pass
+    _read_local.entry = (gen, ident, conn)
+    with _read_lock:
+        _read_conns.add(conn)
+    return conn
+
+
+def read_query(sql: str, params=(), path: Path | None = None) -> list[dict]:
+    """Run a read-only SELECT on the thread-local pooled connection and return list[dict]."""
+    conn = read_conn(path)
+    return [dict(r) for r in conn.execute(sql, params)]
+
+
+def close_read_conns() -> None:
+    """Close pooled read connections (useful before replacing/removing DB files in tests or data swaps)."""
+    global _read_gen
+    if getattr(_read_local, "entry", None) is not None:
+        _read_local.entry = None
+    with _read_lock:
+        _read_gen += 1
+        conns = list(_read_conns)
+        _read_conns.clear()
+    for c in conns:
+        try:
+            c.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def data_version(conn: sqlite3.Connection | None = None, path: Path | None = None) -> int:
+    """Monotonic version bumped whenever company/market data changes (0 if not initialized yet)."""
+    try:
+        c = conn if conn is not None else read_conn(path)
+        row = c.execute("SELECT value FROM data_meta WHERE key='data_version'").fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+    except (sqlite3.OperationalError, ValueError, TypeError):
+        return 0
+
+
+def bump_data_version(conn: sqlite3.Connection, tickers=None) -> int:
+    """Increment data_version after company/market data changes and drop stale company_snapshot rows.
+    Passing `tickers` drops only those tickers' company snapshots; None clears all company snapshots."""
+    cur = data_version(conn)
+    nxt = cur + 1
+    conn.execute("INSERT OR REPLACE INTO data_meta (key, value) VALUES ('data_version', ?)", (str(nxt),))
+    if tickers is None:
+        conn.execute("DELETE FROM company_snapshot")
+    else:
+        ts = sorted({t.upper() for t in tickers if t})
+        if ts:
+            ph = ",".join("?" * len(ts))
+            conn.execute(f"DELETE FROM company_snapshot WHERE ticker IN ({ph})", ts)
+    conn.commit()
+    return nxt
+
+
+def ensure_snapshot_tables(conn: sqlite3.Connection) -> None:
+    """Idempotently create only the lightweight snapshot/meta tables on an existing database."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS data_meta (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS screener_snapshot (
+            ticker TEXT PRIMARY KEY, built_at TEXT, data_version INTEGER, payload TEXT
+        );
+        CREATE TABLE IF NOT EXISTS company_snapshot (
+            ticker TEXT PRIMARY KEY, built_at TEXT, data_version INTEGER, payload TEXT
+        );
+    """)
+    conn.commit()
 
 
 def now_iso() -> str:

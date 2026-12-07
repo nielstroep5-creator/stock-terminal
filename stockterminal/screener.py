@@ -11,7 +11,9 @@ x (multiple), usd, usdps (per share), num, int, days (calendar days from today),
 """
 import bisect
 import datetime as dt
+import json
 import re
+import sqlite3
 import threading
 import time
 
@@ -126,7 +128,9 @@ STALE_DAYS = 400          # a number older than this (vs the company's newest) i
 
 _cache = {"rows": None, "at": 0.0, "stamp": None}
 _lock = threading.Lock()
-KEEP_SECONDS = 15 * 60    # the database changes for small things too (a watchlist edit): rebuild at most this often
+_bg_lock = threading.Lock()
+_bg_running = False
+KEEP_SECONDS = 15 * 60    # fallback TTL when a caller passes an mtime stamp instead of data_version
 
 
 VALUATION_STALE_DAYS = 30
@@ -174,7 +178,7 @@ def _close_on(hist, day):
 
 
 def _dividend_stats(conn):
-    """{ticker: dict(div_cagr_5y, div_years_growth, div_years_paid)}: the light part of dividends.summary."""
+    """({ticker: stats}, {ticker: [(date, amount)]}): the light part of dividends.summary + raw payments."""
     pays = {}
     for t, d, a in conn.execute("SELECT ticker, date, amount FROM dividends WHERE amount > 0 ORDER BY ticker, date"):
         pays.setdefault(t, []).append((dt.date.fromisoformat(d[:10]), a))
@@ -204,11 +208,12 @@ def _dividend_stats(conn):
             prev = rate
         out[t] = dict(div_cagr_5y=dividends._cagr(now, then, 5) if then else None,
                       div_years_growth=growth, div_years_paid=paid, div_annual=dividends.forward_annual(raw, today))
-    return out
+    return out, pays
 
 
 def build(conn=None):
-    """All rows from the database (no internet). A few seconds for the S&P 500."""
+    """All rows from the database (no internet). Uses bulk queries on one connection (no per-company
+    connections or N+1 loops)."""
     from .app import estimates          # imported here: estimates imports from the app package
     own = conn is None
     conn = conn or db.connect()
@@ -233,16 +238,26 @@ def build(conn=None):
         from . import accuracy
         ymatch = accuracy.match_share(conn)
         hist = _price_history(conn, tickers)
-        divs = _dividend_stats(conn)
-        rows = []
+        divs, pays = _dividend_stats(conn)
+        ciks_by_t = {c["ticker"]: c["cik"] for c in cos}
+        payouts = dividends.payout_bulk(conn, pays, ciks_by_t)
+        # Pre-compute effective prices so estimates.brief_bulk can calculate forward_pe / target_upside once
+        px_by_t = {}
+        val_eff = {}
         for c in cos:
-            t, cik = c["ticker"], c["cik"]
+            t = c["ticker"]
             v = val.get(t) or {}
             h = hist.get(t)
             if h and stale_valuation(v.get("date"), h[0][-1]):
-                # valuation stopped long before the last price (no current share count): its market cap and
-                # multiples are years old, so show only the latest price instead of an old one
                 v = dict(date=h[0][-1], close=h[1][-1])
+            val_eff[t] = v
+            px_by_t[t] = v.get("close")
+        est_by_t = estimates.brief_bulk(conn, cos, px_by_t)
+        rows = []
+        for c in cos:
+            t, cik = c["ticker"], c["cik"]
+            v = val_eff[t]
+            h = hist.get(t)
             kind = ("bank" if cik in banks else
                     "insurer" if re.match(INDUSTRY_SIC["insurer"], str(c["sic"] or "")) else
                     "reit" if str(c["sic"] or "") == "6798" else "")
@@ -268,7 +283,7 @@ def build(conn=None):
             r["quality"] = quality[cik] / 100 if quality.get(cik) is not None else None
             r["yahoo_match"] = ymatch.get(t)
             r.update(divs.get(t, dict(div_years_growth=0, div_years_paid=0)))
-            r["payout_ratio"] = dividends.current_payout(conn, t, cik)      # the Dividends tab's number
+            r["payout_ratio"] = payouts.get(t)
             # the main yield is the forward one (latest regular dividend x frequency / price, specials left
             # out), the same number as on the Dividends tab; the trailing one is its own column
             r["div_yield_ttm"] = r.get("div_yield")
@@ -289,10 +304,7 @@ def build(conn=None):
                 if year:
                     bases["hi"], bases["lo"] = max(year), min(year)
             r["_bases"] = bases
-            try:
-                a = estimates.brief(t, c, px) or {}
-            except Exception:  # noqa: BLE001  one company's odd analyst data never breaks the screener
-                a = {}
+            a = est_by_t.get(t.upper()) or {}
             r.update(fwd_pe=a.get("forward_pe"), peg=a.get("peg"), target=a.get("target_mean"),
                      rating=a.get("rating_mean"), analysts=a.get("analysts"),
                      rev_growth_next=a.get("rev_growth_next"), eps_growth_next=a.get("eps_growth_next"),
@@ -373,17 +385,122 @@ def reprice(r, price, change=None, live=True, as_of=None):
     return out
 
 
-def rows(stamp=None):
-    """The cached table: rebuilt when the database changed (`stamp`) and the copy is older than KEEP_SECONDS,
-    or always when there is none yet. Two pages asking at once build it only once."""
+def load_snapshot(conn=None):
+    """Read the persisted Screener table from `screener_snapshot`. Returns (rows, data_version) or (None, None)."""
+    try:
+        c = conn if conn is not None else db.read_conn()
+        raw = c.execute("SELECT data_version, payload FROM screener_snapshot").fetchall()
+    except sqlite3.OperationalError:
+        return None, None
+    if not raw:
+        return None, None
+    ver = max((r[0] if r[0] is not None else 0) for r in raw)
+    rows_out = [json.loads(r[1]) for r in raw]
+    # Refresh days-to-earnings relative to today's calendar date (cached payload may be from yesterday)
+    today = dt.date.today()
+    for r in rows_out:
+        d = r.get("earnings_date")
+        r["earnings_in"] = (dt.date.fromisoformat(d[:10]) - today).days if d else None
+    rows_out.sort(key=lambda r: -(r.get("market_cap") or 0))
+    return rows_out, ver
+
+
+def save_snapshot(conn, rows_list, version=None):
+    """Persist the built Screener table into `screener_snapshot` so restarts and pages open in <20 ms."""
+    db.ensure_snapshot_tables(conn)
+    ver = db.data_version(conn) if version is None else version
+    now = db.now_iso()
+    conn.execute("DELETE FROM screener_snapshot")
+    conn.executemany(
+        "INSERT OR REPLACE INTO screener_snapshot (ticker, built_at, data_version, payload) VALUES (?,?,?,?)",
+        [(r["ticker"], now, ver, json.dumps(r, separators=(",", ":"))) for r in rows_list],
+    )
+    conn.commit()
+
+
+def refresh_snapshot(conn=None):
+    """Rebuild the Screener table, persist it to `screener_snapshot`, and update the in-memory cache."""
+    own = conn is None
+    conn = conn or db.connect()
+    try:
+        ver = db.data_version(conn)
+        out = build(conn)
+        save_snapshot(conn, out, ver)
+        with _lock:
+            _cache.update(rows=out, at=time.time(), stamp=ver)
+        return out
+    finally:
+        if own:
+            conn.close()
+
+
+def _schedule_refresh(target_version):
+    """Refresh the Screener snapshot in a single background thread (stale-while-revalidate)."""
+    global _bg_running
+    with _bg_lock:
+        if _bg_running:
+            return
+        _bg_running = True
+
+    def _worker():
+        global _bg_running
+        try:
+            refresh_snapshot()
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            with _bg_lock:
+                _bg_running = False
+
+    threading.Thread(target=_worker, daemon=True, name="screener-refresh").start()
+
+
+def invalidate():
+    """Clear the in-memory cache so the next call re-checks the snapshot / data version."""
+    with _lock:
+        _cache.update(rows=None, at=0.0, stamp=None)
+
+
+def rows(stamp=None, wait=False):
+    """The cached Screener table (instant from RAM or persisted `screener_snapshot`).
+    When `data_version` moved ahead of the stored snapshot, returns the last snapshot immediately and
+    rebuilds in a background thread so Sectors / Screener / Compare never stall (pass wait=True to block)."""
+    ver = db.data_version() if stamp is None else stamp
     with _lock:
         hit = _cache["rows"]
-        fresh = hit is not None and (stamp == _cache["stamp"] or time.time() - _cache["at"] < KEEP_SECONDS)
-        if fresh:
+        cur_stamp = _cache["stamp"]
+    if hit is not None:
+        if cur_stamp == ver:
             return hit
+        if not wait:
+            _schedule_refresh(ver)
+            return hit
+
+    # Try persisted disk snapshot before doing a full build
+    if not wait:
+        snap_rows, snap_ver = load_snapshot()
+        if snap_rows is not None:
+            with _lock:
+                _cache.update(rows=snap_rows, at=time.time(), stamp=snap_ver)
+            if snap_ver != ver:
+                _schedule_refresh(ver)
+            return snap_rows
+
+    # True cold start (no snapshot yet) or explicit synchronous wait=True
+    with _lock:
+        if not wait and _cache["rows"] is not None and _cache["stamp"] == ver:
+            return _cache["rows"]
         out = build()
-        _cache.update(rows=out, at=time.time(), stamp=stamp)
-        return out
+        _cache.update(rows=out, at=time.time(), stamp=ver)
+    try:
+        conn = db.connect()
+        try:
+            save_snapshot(conn, out, ver)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001  read-only or locked DB still serves the in-memory rows
+        pass
+    return out
 
 
 def public(r):

@@ -351,6 +351,77 @@ def current_payout(conn, ticker, cik):
     return headline_payout(_payout(conn, cik, regular, 0.0 if stopped else _rate_at(regular, dt.date.today())))
 
 
+def payout_bulk(conn, pays_by_ticker, ciks_by_ticker):
+    """Bulk version of current_payout() for screener.build(): 1 SQL query over TTM financials instead
+    of 3 per-company queries, returning {ticker: payout_ratio_or_None}."""
+    today = dt.date.today()
+    ciks = {cik for t, cik in ciks_by_ticker.items() if cik and pays_by_ticker.get(t)}
+    if not ciks:
+        return {}
+    fin_by_cik = {}
+    shares_by_cik = {}
+    for cik, item, start, end, v in conn.execute(
+            "SELECT cik, item, start_date, end_date, value FROM financials "
+            "WHERE period_type='TTM' "
+            "AND item IN ('dividends_paid','net_income','fcf','ffo','eps_diluted','shares_diluted') "
+            "AND value IS NOT NULL"):
+        if cik not in ciks:
+            continue
+        if item == "shares_diluted":
+            if v > 0:
+                prev = shares_by_cik.get(cik)
+                if prev is None or end > prev[0]:
+                    shares_by_cik[cik] = (end, v)
+        else:
+            fin_by_cik.setdefault(cik, {}).setdefault(item, {})[end] = (start, v)
+
+    def ratio(num, den):
+        return abs(num) / den if num is not None and den and den > 0 else None
+
+    out = {}
+    for t, cik in ciks_by_ticker.items():
+        raw = pays_by_ticker.get(t)
+        if not cik or not raw:
+            continue
+        fin = fin_by_cik.get(cik)
+        if not fin:
+            out[t] = None
+            continue
+        regular = [(d, a) for d, a, s in clean_rows(raw) if not s]
+        stopped = (today - raw[-1][0]).days > 400
+        rate_ps = 0.0 if stopped else _rate_at(regular, today)
+        ttm = sorted(set(fin.get("dividends_paid", {})) | set(fin.get("eps_diluted", {})))
+        if not ttm:
+            out[t] = None
+            continue
+        end = ttm[-1]
+        paid = (fin.get("dividends_paid", {}).get(end) or (None, None))[1]
+        payout = ratio(paid, (fin.get("net_income", {}).get(end) or (None, None))[1])
+        ffo_payout = ratio(paid, (fin.get("ffo", {}).get(end) or (None, None))[1])
+        if paid is None:
+            eps_row = fin.get("eps_diluted", {}).get(end)
+            eps = eps_row[1] if eps_row else None
+            start = eps_row[0] if eps_row else None
+            if start:
+                s0, e0 = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+                got = [a for d, a in regular if s0 <= d <= e0]
+                payout = ratio(sum(got) if got else None, eps)
+            else:
+                payout = None
+        if rate_ps:
+            def latest(item):
+                m = fin.get(item)
+                return m[max(m)][1] if m else None
+            eps, ffo = latest("eps_diluted"), latest("ffo")
+            if eps is not None:
+                payout = ratio(rate_ps, eps)
+            sh = shares_by_cik.get(cik)
+            if sh and ffo is not None:
+                ffo_payout = ratio(rate_ps * sh[1], ffo)
+        out[t] = ffo_payout if ffo_payout is not None else payout
+    return out
+
+
 def headline_payout(p):
     """From a _payout() result: the one number to show (a REIT's FFO payout, else the payout)."""
     return p.get("ffo_payout") if p.get("ffo_payout") is not None else p.get("payout")

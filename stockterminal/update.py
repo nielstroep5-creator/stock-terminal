@@ -151,6 +151,8 @@ def update_prices(conn, t):
         else:
             metrics.compute_valuation(conn, cik, t)
     after = _q(conn, "SELECT date, close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 1", (t,))
+    if before != after:
+        db.bump_data_version(conn, [t])
     return dict(rows=n, changed=before != after)
 
 
@@ -170,6 +172,8 @@ def after_split(conn, t):
 def update_analyst(conn, t):
     from . import analyst
     n = analyst.load_analyst(conn, t)
+    if n:
+        db.bump_data_version(conn, [t])
     return dict(values=n)
 
 
@@ -241,6 +245,9 @@ def batch_prices(conn, tickers):
         except Exception as e:  # noqa: BLE001
             db.log(conn, t, "yahoo_prices", "error", None, str(e)[:500])
             out[t] = None
+    changed_ts = [t for t, v in out.items() if v]
+    if changed_ts:
+        db.bump_data_version(conn, changed_ts)
     return out
 
 

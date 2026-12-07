@@ -75,6 +75,7 @@ def fetch_ticker(conn, ticker: str, refresh=False, with_prices=True, since=None)
             n = step(conn, ticker, "yahoo_prices", lambda: prices.load_prices(conn, ticker))
             print(f"  ETF: fund profile ok, price rows: {n}")
             etf.load_holdings(conn, ticker)
+            db.bump_data_version(conn, [ticker])
             return
     if cik is None:
         print("  ! not in SEC ticker list (ETF or non-US company?) - prices only")
@@ -110,6 +111,7 @@ def fetch_ticker(conn, ticker: str, refresh=False, with_prices=True, since=None)
             if ok:
                 print("  ETF profile: ok")
                 etf.load_holdings(conn, ticker)
+                db.bump_data_version(conn, [ticker])
                 return
         if cik is not None:
             info = step(conn, ticker, "yahoo_profile", lambda: prices.load_profile(conn, ticker, cik))

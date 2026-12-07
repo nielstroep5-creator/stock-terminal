@@ -138,7 +138,12 @@ def _ratios_upgrade():
     try:
         from .. import metrics
         if metrics.recalc_if_outdated():
-            screener._cache["rows"] = None          # the Screener / Sectors table is built again
+            conn = db.connect()
+            try:
+                db.bump_data_version(conn)
+            finally:
+                conn.close()
+            screener.invalidate()                   # the Screener / Sectors table is built again
     except Exception as e:  # noqa: BLE001
         print(f"ratios upgrade: {e}")
 
@@ -231,12 +236,7 @@ BREAKDOWNS = {"product": "Products & services", "business_segment": "Business se
 
 
 def q(sql, params=()):
-    c = sqlite3.connect(DB_PATH)
-    c.row_factory = sqlite3.Row
-    try:
-        return [dict(r) for r in c.execute(sql, params)]
-    finally:
-        c.close()
+    return db.read_query(sql, params, path=DB_PATH)
 
 
 def company(ticker):
@@ -668,11 +668,27 @@ def live_valuation(row, price):
     return out
 
 
-@app.get("/api/company/{ticker}")
-def company_info(ticker: str, live: int = 0):
-    """live=0: database only (instant). live=1: plus the live regular-session price (Yahoo, cached 30 s)
-    and every price-based statistic recalculated with it."""
-    t = ticker.upper()
+# --------------------------------------------------------------------------- company snapshots & live overlay
+_snap_mem: dict[str, tuple[int, dict]] = {}
+_snap_lock = threading.Lock()
+_snap_bg: set[str] = set()
+_meta_cache: dict[tuple, object] = {}
+
+
+def _meta_cached(key, fn):
+    ver = db.data_version(path=DB_PATH)
+    full_key = (key, ver)
+    if full_key in _meta_cache:
+        return _meta_cache[full_key]
+    if len(_meta_cache) > 4000:
+        _meta_cache.clear()
+    val = fn()
+    _meta_cache[full_key] = val
+    return val
+
+
+def _compute_company_info_static(t: str) -> dict:
+    """Database-only company_info(t, live=0) payload."""
     c = company(t) or dict(ticker=t, name=t, cik=None)
     px = q("SELECT date, close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 2", (t,))
     val = q("SELECT * FROM valuation_daily WHERE ticker=? ORDER BY date DESC LIMIT 1", (t,))
@@ -690,15 +706,6 @@ def company_info(ticker: str, live: int = 0):
             # the same rule as the Screener: market cap and multiples from years ago are not shown
             out["valuation_stale"] = val[0]["date"]
             out["valuation"] = dict(date=px[0]["date"], close=px[0]["close"])
-    qt = quote.get_quote(t) if live else None
-    rp = regular_price(qt)
-    if qt:
-        out["quote"] = qt
-    if rp and px:
-        price, day, is_live = rp
-        out.update(price=price, price_date=day, price_live=is_live, change=qt["regular"].get("change_pct"))
-        if out["valuation"]:
-            out["valuation"] = {**live_valuation(out["valuation"], price), "date": day}
     if px and out["price"]:
         # 52-week range from daily closes (the same rule as the Screener and Watchlist), today's price included
         since = (dt.date.fromisoformat(str(out["price_date"])[:10]) - dt.timedelta(days=365)).isoformat()
@@ -716,11 +723,7 @@ def company_info(ticker: str, live: int = 0):
         # forward yield everywhere (the same as the Dividends tab); trailing kept as dividend_yield_ttm
         v = out["valuation"] = dict(out["valuation"])
         v["dividend_yield_ttm"] = v.get("dividend_yield")
-        conn = db.connect()
-        try:
-            fy = dividends.forward_yield(conn, t, out["price"])
-        finally:
-            conn.close()
+        fy = dividends.forward_yield(db.read_conn(DB_PATH), t, out["price"])
         if fy is not None:
             v["dividend_yield"] = fy
     if c.get("cik"):
@@ -767,13 +770,202 @@ def company_info(ticker: str, live: int = 0):
     return out
 
 
+def _compute_company_fields_single(t: str, cik):
+    """Per-ticker available Compare fields + latest FY revenue segments (stored in company_snapshot)."""
+    have = set()
+    segs = []
+    if cik:
+        have |= {"item:" + r["k"] for r in q("SELECT DISTINCT item k FROM financials WHERE cik=?", (cik,))}
+        have |= {"metric:" + r["k"] for r in q("SELECT DISTINCT metric k FROM metrics WHERE cik=? AND value IS NOT NULL", (cik,))}
+        for r in q("SELECT DISTINCT breakdown, member_key, member_label FROM segment_financials "
+                   "WHERE cik=? AND in_partition=1 AND item='revenue' AND period_type='FY' "
+                   "AND fiscal_year >= (SELECT MAX(fiscal_year)-1 FROM segment_financials WHERE cik=?)", (cik, cik)):
+            segs.append(dict(key=f"seg:{r['breakdown']}:{r['member_key']}:revenue",
+                             label=f"{t}: {r['member_label']} revenue", fmt="usd"))
+    counts = q(f"SELECT {', '.join(f'COUNT({k}) AS {k}' for k, _, _ in VALUATION)} FROM valuation_daily WHERE ticker=?", (t,))
+    have |= {"val:" + k for k, _, _ in VALUATION if counts and counts[0][k]}
+    if q("SELECT 1 FROM analyst_estimates WHERE ticker=? LIMIT 1", (t,)):
+        have |= {"est:" + k for k, _, _ in ANALYST_FIELDS}
+    return sorted(have), segs
+
+
+def _build_company_snapshot(t: str) -> dict:
+    info = _compute_company_info_static(t)
+    c = info.get("company") or {}
+    cik = c.get("cik")
+    flds, segs = _compute_company_fields_single(t, cik)
+    ann = estimates.annual_only(t, c) if cik else []
+    return dict(info=info, fields=flds, segments_fy=segs, estimates_annual=ann)
+
+
+def _save_company_snapshots(snaps: dict[str, dict], ver: int) -> None:
+    if not snaps:
+        return
+    try:
+        conn = db.connect()
+        try:
+            db.ensure_snapshot_tables(conn)
+            now = db.now_iso()
+            conn.executemany(
+                "INSERT OR REPLACE INTO company_snapshot (ticker, built_at, data_version, payload) VALUES (?,?,?,?)",
+                [(t, now, ver, json.dumps(p, separators=(",", ":"))) for t, p in snaps.items()],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001  read-only or locked DB still returns computed snapshot
+        pass
+
+
+def _refresh_company_snapshots_bg(tickers: list[str], ver: int) -> None:
+    with _snap_lock:
+        todo = [t for t in tickers if t not in _snap_bg]
+        _snap_bg.update(todo)
+    if not todo:
+        return
+
+    def _worker():
+        try:
+            built = {}
+            for t in todo:
+                snap = _build_company_snapshot(t)
+                info = snap["info"]
+                if info.get("has_financials") or info.get("is_etf") or info.get("has_prices"):
+                    built[t] = snap
+                    with _snap_lock:
+                        _snap_mem[t] = (ver, snap)
+            _save_company_snapshots(built, ver)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            with _snap_lock:
+                for t in todo:
+                    _snap_bg.discard(t)
+
+    threading.Thread(target=_worker, daemon=True, name="company-snap-refresh").start()
+
+
+def _get_company_snapshots(tickers: list[str]) -> dict[str, dict]:
+    """Fetch precomputed snapshots for `tickers` in 1 batched SQL query (RAM -> company_snapshot -> build).
+    Stale rows return immediately and refresh in the background so Company and Compare never stall."""
+    ts = [t.upper() for t in tickers if t]
+    if not ts:
+        return {}
+    ver = db.data_version(path=DB_PATH)
+    out: dict[str, dict] = {}
+    stale: list[str] = []
+    missing: list[str] = []
+
+    with _snap_lock:
+        for t in ts:
+            hit = _snap_mem.get(t)
+            if hit is not None:
+                h_ver, snap = hit
+                out[t] = snap
+                if h_ver != ver:
+                    stale.append(t)
+            else:
+                missing.append(t)
+
+    if missing:
+        try:
+            ph = ",".join("?" * len(missing))
+            rows = q(f"SELECT ticker, data_version, payload FROM company_snapshot WHERE ticker IN ({ph})", missing)
+        except sqlite3.OperationalError:
+            rows = []
+        found = set()
+        for r in rows:
+            t = r["ticker"]
+            snap = json.loads(r["payload"])
+            s_ver = r["data_version"] if r["data_version"] is not None else 0
+            out[t] = snap
+            found.add(t)
+            with _snap_lock:
+                if len(_snap_mem) > 800:
+                    _snap_mem.clear()
+                _snap_mem[t] = (s_ver, snap)
+            if s_ver != ver:
+                stale.append(t)
+        missing = [t for t in missing if t not in found]
+
+    if missing:
+        to_save = {}
+        for t in missing:
+            snap = _build_company_snapshot(t)
+            out[t] = snap
+            info = snap["info"]
+            if info.get("has_financials") or info.get("is_etf") or info.get("has_prices"):
+                to_save[t] = snap
+                with _snap_lock:
+                    if len(_snap_mem) > 800:
+                        _snap_mem.clear()
+                    _snap_mem[t] = (ver, snap)
+        _save_company_snapshots(to_save, ver)
+
+    if stale:
+        _refresh_company_snapshots_bg(stale, ver)
+    return out
+
+
+def _apply_live_company_info(static_info: dict, qt) -> dict:
+    """Return a copy of `static_info` with live price overlay (matches uncached company_info(t, live=1))."""
+    out = dict(static_info)
+    if out.get("analyst"):
+        a = out["analyst"] = dict(out["analyst"])
+        d = a.get("earnings_date")
+        a["earnings_upcoming"] = bool(d and d >= dt.date.today().isoformat())
+    if not qt:
+        return out
+    out["quote"] = qt
+    rp = regular_price(qt)
+    if not (rp and out.get("has_prices")):
+        return out
+    price, day, is_live = rp
+    old_price = out.get("price")
+    out.update(price=price, price_date=day, price_live=is_live, change=qt["regular"].get("change_pct"))
+    if out.get("valuation"):
+        v0 = out["valuation"]
+        v = {**live_valuation(v0, price), "date": day}
+        if v0.get("close") and price and v0.get("dividend_yield_ttm") is not None:
+            v["dividend_yield_ttm"] = v0["dividend_yield_ttm"] / (price / v0["close"])
+        out["valuation"] = v
+    if out.get("range_52w") and price:
+        r52 = dict(out["range_52w"])
+        low, low_d = (price, day) if price < r52["low"] else (r52["low"], r52["low_date"])
+        high, high_d = (price, day) if price > r52["high"] else (r52["high"], r52["high_date"])
+        r52.update(low=low, low_date=low_d, high=high, high_date=high_d,
+                   from_low=price / low - 1 if low else None, from_high=price / high - 1 if high else None)
+        out["range_52w"] = r52
+    if out.get("analyst") and price:
+        a = out["analyst"]
+        mean = a.get("target_mean")
+        a["target_upside"] = (mean / price - 1) if mean and price else None
+        if a.get("forward_pe") is None and a.get("forward_eps") and a["forward_eps"] > 0:
+            a["forward_pe"] = price / a["forward_eps"]
+        elif old_price and a.get("forward_pe") and a.get("forward_eps") and a["forward_eps"] > 0:
+            # only rescale if forward_pe was computed from old_price / forward_eps
+            if abs(a["forward_pe"] - old_price / a["forward_eps"]) < 1e-6:
+                a["forward_pe"] = price / a["forward_eps"]
+    return out
+
+
+@app.get("/api/company/{ticker}")
+def company_info(ticker: str, live: int = 0):
+    """live=0: database snapshot (instant). live=1: plus the live regular-session price (Yahoo, cached 30 s)
+    and every price-based statistic recalculated with it."""
+    t = ticker.upper()
+    snap = _get_company_snapshots([t])[t]
+    qt = quote.get_quote(t) if live else None
+    return _apply_live_company_info(snap["info"], qt)
+
+
 @app.get("/api/peers/{ticker}")
 def peers(ticker: str, n: int = 5, live: int = 0):
     """Similar companies for the Overview: same industry (else same sector), closest in market cap, with a few
     numbers from the Screener table (kept in memory, so this is instant once the Screener has been built).
     live=1: market cap, P/E and 1-year return at live prices, like the page header."""
     t = ticker.upper()
-    rows = screener.rows(DB_PATH.stat().st_mtime)
+    rows = screener.rows()
     me = next((r for r in rows if r["ticker"] == t), None)
     if not me:
         return dict(ticker=t, by=None, peers=[])
@@ -1159,22 +1351,29 @@ def _table(rows, key_col, ptype, flags):
 
 def reporting_currency(cik):
     """Currency of the statements: USD, or EUR / DKK / ... for a foreign company (ASML)."""
-    r = q("SELECT unit FROM financials WHERE cik=? AND item='revenue' AND unit IS NOT NULL LIMIT 1", (cik,))
-    return r[0]["unit"] if r else "USD"
+    return _meta_cached(("cur", cik), lambda: (
+        (lambda r: r[0]["unit"] if r else "USD")(
+            q("SELECT unit FROM financials WHERE cik=? AND item='revenue' AND unit IS NOT NULL LIMIT 1", (cik,))
+        )
+    ))
 
 
 def converted_from(cik):
     """The company's own reporting currency when its statements were converted to US dollars (ASML: EUR)."""
-    if reporting_currency(cik) != "USD":
-        return None
-    r = q("SELECT unit FROM xbrl_facts WHERE cik=? AND taxonomy='us-gaap' AND tag='Assets' LIMIT 1", (cik,))
-    return r[0]["unit"] if r and r[0]["unit"] != "USD" else None
+    def _calc():
+        if reporting_currency(cik) != "USD":
+            return None
+        r = q("SELECT unit FROM xbrl_facts WHERE cik=? AND taxonomy='us-gaap' AND tag='Assets' LIMIT 1", (cik,))
+        return r[0]["unit"] if r and r[0]["unit"] != "USD" else None
+    return _meta_cached(("conv", cik), _calc)
 
 
 def annual_only(cik):
     """True for a company that reports once a year (foreign filers on 20-F / 40-F): no quarterly numbers."""
-    return bool(q("SELECT 1 FROM financials WHERE cik=? AND period_type='FY' LIMIT 1", (cik,))) and \
+    return _meta_cached(("ann", cik), lambda: (
+        bool(q("SELECT 1 FROM financials WHERE cik=? AND period_type='FY' LIMIT 1", (cik,))) and
         not q("SELECT 1 FROM financials WHERE cik=? AND period_type='Q' AND item IN ('revenue','net_income') LIMIT 1", (cik,))
+    ))
 
 
 @app.get("/api/statements/{ticker}")
@@ -1366,24 +1565,15 @@ def fields(tickers: str = ""):
                        fields=[dict(key=f"val:{k}", label=l, fmt=f) for k, l, f in VALUATION]))
     groups.append(dict(group="Analyst estimates (daily snapshots)", fields=[
         dict(key=f"est:{k}", label=l, fmt=f) for k, l, f in ANALYST_FIELDS]))
-    seg = []
-    for t in [x for x in tickers.upper().split(",") if x]:
-        c = company(t)
-        if not c:
-            continue
-        for r in q("SELECT DISTINCT breakdown, member_key, member_label FROM segment_financials "
-                   "WHERE cik=? AND in_partition=1 AND item='revenue' AND period_type='FY' "
-                   "AND fiscal_year >= (SELECT MAX(fiscal_year)-1 FROM segment_financials WHERE cik=?)",
-                   (c["cik"], c["cik"])):
-            seg.append(dict(key=f"seg:{r['breakdown']}:{r['member_key']}:revenue",
-                            label=f"{t}: {r['member_label']} revenue", fmt="usd"))
-    if seg:
-        groups.append(dict(group="Segments (revenue)", fields=seg))
     ts = [x for x in tickers.upper().split(",") if x]
     if ts:
+        snaps = _get_company_snapshots(ts)
+        seg = [s for t in ts for s in (snaps.get(t, {}).get("segments_fy") or [])]
+        if seg:
+            groups.append(dict(group="Segments (revenue)", fields=seg))
         # only the fields at least one of these companies has data for (no bank lines for Apple and
         # Microsoft, no financials at all for ETFs)
-        have = _fields_with_data(ts)
+        have = {k for t in ts for k in (snaps.get(t, {}).get("fields") or [])}
         groups = [dict(g, fields=[f for f in g["fields"] if f["key"] in have or f["key"].startswith("seg:")])
                   for g in groups]
         groups = [g for g in groups if g["fields"]]
@@ -1426,26 +1616,64 @@ def _flag_of(flags, item, period, fy, fq):
     return None
 
 
+_Q_END = {"1": "03-31", "2": "06-30", "3": "09-30", "4": "12-31"}
+
+
 @app.get("/api/series")
 def series(tickers: str, field: str, period: str = "TTM"):
     """Values per ticker on a calendar-quarter timeline: {ticker: [[date, value, label, warning], ...]}."""
-    out = {}
+    ts = [x for x in tickers.upper().split(",") if x]
+    out = {t: [] for t in ts}
+    if not ts:
+        return out
     kind, _, name = field.partition(":")
-    for t in [x for x in tickers.upper().split(",") if x]:
+    if kind in ("item", "metric"):
+        ph = ",".join("?" * len(ts))
+        cos = {r["ticker"]: r for r in q(f"SELECT cik, ticker FROM companies WHERE ticker IN ({ph})", ts)}
+        ciks = [cos[t]["cik"] for t in ts if t in cos and cos[t].get("cik")]
+        if not ciks:
+            return out
+        table, col = ("financials", "item") if kind == "item" else ("metrics", "metric")
+        item = name if kind == "item" else METRIC_INPUT.get(name) or next(
+            (i["key"] for i in sorted(ITEMS, key=lambda i: -len(i["key"])) if name.startswith(i["key"] + "_")), None)
+        cph = ",".join("?" * len(ciks))
+        by_cik: dict[int, list] = {}
+        for r in q(f"SELECT cik, calendar_quarter, fiscal_year, fiscal_quarter, value, end_date FROM {table} "
+                   f"WHERE cik IN ({cph}) AND {col}=? AND period_type=? ORDER BY cik, end_date",
+                   (*ciks, name, period)):
+            if r["value"] is not None:
+                by_cik.setdefault(r["cik"], []).append(r)
+        for t in ts:
+            c = cos.get(t)
+            if not c or not c.get("cik"):
+                continue
+            flags = flags_for(c["cik"]) if item else {}
+            out[t] = [
+                [cq_date(r["calendar_quarter"]), r["value"],
+                 period_label(period, r["fiscal_year"], r["fiscal_quarter"]),
+                 _flag_of(flags, item, period, r["fiscal_year"], r["fiscal_quarter"]) if item else None,
+                 r["end_date"]]
+                for r in by_cik.get(c["cik"], ())
+            ]
+        return out
+    if kind == "val" and name in VALUATION_KEYS:      # only known columns: the name goes into the query
+        ph = ",".join("?" * len(ts))
+        rows = q(f"SELECT ticker, "
+                 f"substr(date, 1, 4) || 'Q' || ((CAST(substr(date, 6, 2) AS INTEGER) - 1) / 3 + 1) AS qtr, "
+                 f"MAX(date) AS max_d, {name} AS v "
+                 f"FROM valuation_daily WHERE ticker IN ({ph}) AND {name} IS NOT NULL "
+                 f"GROUP BY ticker, qtr ORDER BY ticker, max_d", ts)
+        for r in rows:
+            if r["v"] is not None:
+                qtr = r["qtr"]
+                yr, qn = qtr[:4], qtr[5:]
+                end_d = f"{yr}-{_Q_END[qn]}" if qn in _Q_END else r["max_d"]
+                out[r["ticker"]].append([end_d, float(r["v"]), qtr])
+        return out
+    for t in ts:
         c = company(t)
         pts = []
-        if kind in ("item", "metric") and c:
-            table, col = ("financials", "item") if kind == "item" else ("metrics", "metric")
-            item = name if kind == "item" else METRIC_INPUT.get(name) or next(
-                (i["key"] for i in sorted(ITEMS, key=lambda i: -len(i["key"])) if name.startswith(i["key"] + "_")), None)
-            flags = flags_for(c["cik"]) if item else {}
-            for r in q(f"SELECT calendar_quarter, fiscal_year, fiscal_quarter, value, end_date FROM {table} "
-                       f"WHERE cik=? AND {col}=? AND period_type=? ORDER BY end_date", (c["cik"], name, period)):
-                pts.append([cq_date(r["calendar_quarter"]), r["value"],
-                            period_label(period, r["fiscal_year"], r["fiscal_quarter"]),
-                            _flag_of(flags, item, period, r["fiscal_year"], r["fiscal_quarter"]) if item else None,
-                            r["end_date"]])
-        elif kind == "seg" and c:
+        if kind == "seg" and c:
             bd, key, item = name.split(":")
             for r in q("SELECT calendar_quarter, fiscal_year, fiscal_quarter, value, end_date FROM segment_financials "
                        "WHERE cik=? AND breakdown=? AND member_key=? AND item=? AND period_type=? ORDER BY end_date",
@@ -1454,14 +1682,6 @@ def series(tickers: str, field: str, period: str = "TTM"):
                             period_label(period, r["fiscal_year"], r["fiscal_quarter"]), None, r["end_date"]])
         elif kind == "est":
             pts = estimates.snapshot_series(t, c, name)
-        elif kind == "val" and name in VALUATION_KEYS:      # only known columns: the name goes into the query
-            rows = q(f"SELECT date, {name} AS v FROM valuation_daily WHERE ticker=? ORDER BY date", (t,))
-            if rows:
-                df = pd.DataFrame(rows).dropna(subset=["v"])
-                df["date"] = pd.to_datetime(df.date)
-                qe = df.groupby(df.date.dt.to_period("Q")).last()
-                for p, r in qe.iterrows():
-                    pts.append([p.end_time.strftime("%Y-%m-%d"), float(r.v), f"{p}"])
         out[t] = [p for p in pts if p[1] is not None]
     return out
 
@@ -1470,21 +1690,16 @@ def series(tickers: str, field: str, period: str = "TTM"):
 def peers(tickers: str, n: int = 5):
     """Compare's "Add peers": the largest companies in the same industry (then sector) as these tickers."""
     ts = [x for x in tickers.upper().split(",") if x][:20]
-    return sectors.peers(screener.rows(DB_PATH.stat().st_mtime), ts, max(1, min(n, 10)))
+    return sectors.peers(screener.rows(), ts, max(1, min(n, 10)))
 
 
 @app.get("/api/estimates_annual")
 def estimates_annual(tickers: str):
     """Per ticker the yearly revenue / EPS list of the Estimates tab: reported years plus analyst estimates
     (est=True) for the coming fiscal years. Compare draws the estimates as (E) bars."""
-    out = {}
-    for t in [x for x in tickers.upper().split(",") if x]:
-        c = company(t)
-        d = estimates.full(t, c) if c else {}
-        out[t] = [dict(fy=a["fy"], est=a["est"], revenue=a.get("revenue"), eps=a.get("eps"),
-                       revenue_growth=a.get("revenue_growth"), eps_growth=a.get("eps_growth"))
-                  for a in (d or {}).get("annual", [])]
-    return out
+    ts = [x for x in tickers.upper().split(",") if x]
+    snaps = _get_company_snapshots(ts)
+    return {t: snaps[t].get("estimates_annual", []) for t in ts}
 
 
 # ---------------------------------------------------------------- export (Compare: chart as PNG, data as CSV)
@@ -1563,7 +1778,7 @@ def reveal(payload: dict):
 def _screener_warm():
     time.sleep(8)                     # after the first page has loaded: the Screener then opens instantly
     try:
-        screener.rows(DB_PATH.stat().st_mtime)
+        screener.rows()
     except Exception:  # noqa: BLE001  an empty or odd database only means the page builds it when opened
         pass
 
@@ -1577,7 +1792,7 @@ def _start_screener_warm():
 def data_health():
     """Every company with a number that cannot be right (stockterminal/health.py), worst first."""
     from .. import health
-    return health.summary(screener.rows(DB_PATH.stat().st_mtime))
+    return health.summary(screener.rows())
 
 
 def _live_rows(rows):
@@ -1594,7 +1809,7 @@ def _live_rows(rows):
 def screener_rows(live: int = 0):
     """Every loaded company with ~75 numbers (database only, kept in memory). live=1: live prices (one
     batched quote request) and every price-based number recalculated with them."""
-    rows = screener.rows(DB_PATH.stat().st_mtime)
+    rows = screener.rows()
     out = rows
     if live and rows:
         out = _live_rows(rows)
@@ -1611,19 +1826,19 @@ def screener_fields():
 @app.get("/api/sectors")
 def sectors_overview():
     """The Sectors page: every sector with its medians (stockterminal/sectors.py, from the Screener table)."""
-    return sectors.overview(screener.rows(DB_PATH.stat().st_mtime))
+    return sectors.overview(screener.rows())
 
 
 @app.get("/api/sectors/names")
 def sectors_names():
     """Every sector and industry (Ctrl+K finds them)."""
-    return sectors.names(screener.rows(DB_PATH.stat().st_mtime))
+    return sectors.names(screener.rows())
 
 
 @app.get("/api/sectors/group")
 def sectors_group(sector: str, industry: str | None = None):
     """One sector (with its industries) or one industry: medians and every company with its ranks."""
-    out = sectors.group(screener.rows(DB_PATH.stat().st_mtime), sector, industry)
+    out = sectors.group(screener.rows(), sector, industry)
     if out is None:
         raise HTTPException(404, "No companies in this group")
     return out
@@ -1632,7 +1847,7 @@ def sectors_group(sector: str, industry: str | None = None):
 @app.get("/api/sectors/rank/{ticker}")
 def sectors_rank(ticker: str):
     """Where one company ranks in its industry and sector (the stock page)."""
-    out = sectors.position(screener.rows(DB_PATH.stat().st_mtime), ticker)
+    out = sectors.position(screener.rows(), ticker)
     if out is None:
         raise HTTPException(404, "Company not in the Screener table")
     return out
@@ -1641,9 +1856,9 @@ def sectors_rank(ticker: str):
 @app.get("/api/compare_table")
 def compare_table(tickers: str, live: int = 0):
     ts = [t for t in tickers.upper().split(",") if t]
-    if live:
-        quote.get_quotes(ts)          # one batched request; company_info then reads the cache
-    return {t: company_info(t, live) for t in ts}
+    snaps = _get_company_snapshots(ts)
+    qs = quote.get_quotes(ts) if (live and ts) else {}
+    return {t: _apply_live_company_info(snaps[t]["info"], qs.get(t) if live else None) for t in ts}
 
 
 # ---------------------------------------------------------------- settings (see stockterminal/settings.py)

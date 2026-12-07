@@ -8,8 +8,8 @@ back. So the period of every row is found on its own (see _map_section), anchore
 that is not reported yet in `financials`; stale rows are hidden and never shift the other section.
 """
 import datetime as dt
-import sqlite3
 
+from .. import db
 from ..config import DB_PATH
 
 YEARS, QUARTERS = ("0y", "+1y"), ("0q", "+1q")
@@ -18,12 +18,7 @@ REC = ["strongBuy", "buy", "hold", "sell", "strongSell"]
 
 
 def _q(sql, params=()):
-    c = sqlite3.connect(DB_PATH)
-    c.row_factory = sqlite3.Row
-    try:
-        return [dict(r) for r in c.execute(sql, params)]
-    finally:
-        c.close()
+    return db.read_query(sql, params, path=DB_PATH)
 
 
 def qlabel(fy, fq):
@@ -294,11 +289,7 @@ def _splits(ticker):
     return [(r["date"], r["ratio"]) for r in _q("SELECT date, ratio FROM splits WHERE ticker=? AND ratio>0", (ticker,))]
 
 
-def _surprise_sums(ticker, q_rep):
-    """{fy: sum of Yahoo's actual (adjusted) EPS of the 4 quarters} for fiscal years whose 4 quarter
-    ends (from the SEC financials) each match exactly one earnings-history row."""
-    rows = [(dt.date.fromisoformat(r["quarter_end"][:10]), r["eps_actual"]) for r in
-            _q("SELECT quarter_end, eps_actual FROM earnings_surprises WHERE ticker=? AND eps_actual IS NOT NULL", (ticker,))]
+def _surprise_sums_from(rows, q_rep):
     out = {}
     if not rows:
         return out
@@ -316,6 +307,14 @@ def _surprise_sums(ticker, q_rep):
         if len(hit) == 4:
             out[fy] = round(sum(hit), 4)
     return out
+
+
+def _surprise_sums(ticker, q_rep):
+    """{fy: sum of Yahoo's actual (adjusted) EPS of the 4 quarters} for fiscal years whose 4 quarter
+    ends (from the SEC financials) each match exactly one earnings-history row."""
+    rows = [(dt.date.fromisoformat(r["quarter_end"][:10]), r["eps_actual"]) for r in
+            _q("SELECT quarter_end, eps_actual FROM earnings_surprises WHERE ticker=? AND eps_actual IS NOT NULL", (ticker,))]
+    return _surprise_sums_from(rows, q_rep)
 
 
 def _until(table, date):
@@ -360,12 +359,9 @@ def _check(v, gaap, end, splits):
     return None
 
 
-def adjusted_eps(ticker, snaps, fy_rep, q_rep, fye):
-    """{fy: dict(value, gaap, source, reason, quarters_sum)} per reported fiscal year with an adjusted-EPS
-    candidate. value is None when the candidates were rejected (reason says why)."""
+def _adjusted_eps_from(snaps, fy_rep, q_rep, fye, surp_rows, splits):
     cands = _yearago_candidates(snaps, fy_rep, q_rep, fye)
-    sums = {fy: v for fy, v in _surprise_sums(ticker, q_rep).items() if fy in fy_rep}
-    splits = _splits(ticker)
+    sums = {fy: v for fy, v in _surprise_sums_from(surp_rows, q_rep).items() if fy in fy_rep}
     out = {}
     for fy in sorted(set(cands) | set(sums)):
         gaap, end = fy_rep[fy].get("eps"), fy_rep[fy]["end"]
@@ -389,6 +385,14 @@ def adjusted_eps(ticker, snaps, fy_rep, q_rep, fye):
             else:
                 a.update(value=su, source="sum of the 4 quarterly actual EPS (Yahoo earnings history)", reason=None)
     return out
+
+
+def adjusted_eps(ticker, snaps, fy_rep, q_rep, fye):
+    """{fy: dict(value, gaap, source, reason, quarters_sum)} per reported fiscal year with an adjusted-EPS
+    candidate. value is None when the candidates were rejected (reason says why)."""
+    rows = [(dt.date.fromisoformat(r["quarter_end"][:10]), r["eps_actual"]) for r in
+            _q("SELECT quarter_end, eps_actual FROM earnings_surprises WHERE ticker=? AND eps_actual IS NOT NULL", (ticker,))]
+    return _adjusted_eps_from(snaps, fy_rep, q_rep, fye, rows, _splits(ticker))
 
 
 def eps_base(res, fy_rep, adj):
@@ -466,6 +470,99 @@ def brief(ticker, company, price=None):
     res = resolve(snaps[date], fy_rep, q_rep, fye, date)
     adj = adjusted_eps(ticker.upper(), snaps, fy_rep, q_rep, fye)
     return {**brief_from(snaps[date], res, fy_rep, price, adj), "snapshot_date": date}
+
+
+def brief_bulk(conn, companies, prices=None):
+    """Compute brief() for many companies using 4 bulk SQL queries on one connection instead of
+    thousands of per-company connections (used by screener.build)."""
+    prices = prices or {}
+    tickers = {c["ticker"].upper() for c in companies if c.get("ticker")}
+    ciks = {c["cik"] for c in companies if c.get("cik")}
+    if not tickers:
+        return {}
+
+    snaps_by_t = {}
+    for t, d, s, p, f, v, txt in conn.execute(
+            "SELECT ticker, snapshot_date, section, period, field, value, text "
+            "FROM analyst_estimates ORDER BY ticker, snapshot_date"):
+        if t in tickers:
+            sec = snaps_by_t.setdefault(t, {}).setdefault(d, {}).setdefault(s, {})
+            (sec.setdefault(p, {}) if p else sec)[f] = v if v is not None else txt
+
+    rep_by_cik = {}
+    if ciks:
+        for cik, item, ptype, fy, fq, end, val, filed in conn.execute(
+                "SELECT cik, item, period_type, fiscal_year, fiscal_quarter, end_date, value, "
+                "COALESCE(original_filed, filed) FROM financials "
+                "WHERE item IN ('revenue','eps_diluted') AND period_type IN ('FY','Q')"):
+            if cik not in ciks:
+                continue
+            fy_rep, q_rep = rep_by_cik.setdefault(cik, ({}, {}))
+            k = "revenue" if item == "revenue" else "eps"
+            d = fy_rep.setdefault(fy, {"end": end}) if ptype == "FY" else q_rep.setdefault((fy, fq), {"end": end})
+            d[k] = val
+            if filed:
+                d["filed"] = min(d.get("filed") or filed, filed)
+
+    surp_by_t = {}
+    for t, qe, act in conn.execute(
+            "SELECT ticker, quarter_end, eps_actual FROM earnings_surprises WHERE eps_actual IS NOT NULL"):
+        if t in tickers:
+            surp_by_t.setdefault(t, []).append((dt.date.fromisoformat(qe[:10]), act))
+
+    splits_by_t = {}
+    for t, d, ratio in conn.execute("SELECT ticker, date, ratio FROM splits WHERE ratio > 0"):
+        if t in tickers:
+            splits_by_t.setdefault(t, []).append((d, ratio))
+
+    out = {}
+    for c in companies:
+        t = (c.get("ticker") or "").upper()
+        snaps = snaps_by_t.get(t)
+        if not snaps:
+            continue
+        try:
+            date = max(snaps)
+            fy_rep, q_rep = rep_by_cik.get(c.get("cik"), ({}, {}))
+            fye = c.get("fiscal_year_end")
+            res = resolve(snaps[date], fy_rep, q_rep, fye, date)
+            adj = _adjusted_eps_from(snaps, fy_rep, q_rep, fye, surp_by_t.get(t, ()), splits_by_t.get(t, ()))
+            out[t] = {**brief_from(snaps[date], res, fy_rep, prices.get(t), adj), "snapshot_date": date}
+        except Exception:  # noqa: BLE001  one company's odd analyst data never breaks bulk build
+            pass
+    return out
+
+
+def annual_only(ticker, company, price=None):
+    """Lightweight version of full()['annual'] for Compare's (E) bars: skips analyst_actions,
+    earnings_surprises list, and the full multi-snapshot consensus history loop."""
+    t = ticker.upper()
+    snaps = snapshots(t)
+    if not snaps:
+        return []
+    date = max(snaps)
+    snap = snaps[date]
+    cik = (company or {}).get("cik")
+    fye = (company or {}).get("fiscal_year_end")
+    fy_rep, q_rep = reported(cik)
+    res = resolve(snap, fy_rep, q_rep, fye, date)
+    adj = adjusted_eps(t, snaps, fy_rep, q_rep, fye)
+    annual = [dict(fy=y, est=False, revenue=d.get("revenue"), eps=d.get("eps"))
+              for y, d in sorted(fy_rep.items())[-6:]]
+    yr = res["rows"]["year"]
+    for fy in sorted(set(yr["eps"]) | set(yr["revenue"])):
+        if fy in fy_rep:
+            continue
+        e, r = yr["eps"].get(fy) or {}, yr["revenue"].get(fy) or {}
+        annual.append(dict(fy=fy, est=True, revenue=r.get("avg"), eps=e.get("avg")))
+    for k in ("revenue", "eps"):
+        for i, a in enumerate(annual):
+            if a["est"]:
+                a[f"{k}_growth"] = _est_growth(res, fy_rep, k, a["fy"], adj)
+                continue
+            prev = annual[i - 1].get(k) if i else None
+            a[f"{k}_growth"] = a[k] / prev - 1 if a.get(k) is not None and prev and prev > 0 else None
+    return annual
 
 
 def snapshot_series(ticker, company, metric):

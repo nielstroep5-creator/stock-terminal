@@ -1072,6 +1072,127 @@ def cloud_mode():
     return "server_url validation and full / slim / personal online SQLite backups ok"
 
 
+def fast_read_snapshots():
+    """Offline check of Step A read layer: pooled read_conn, data_version invalidation, bulk screener
+    build & persisted screener_snapshot, company_snapshot + live overlay, and batched Compare endpoints."""
+    import datetime as dt
+    import sqlite3
+    import tempfile
+    from . import db, dividends, screener
+    from .app import estimates, server
+
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "test.db"
+        conn = sqlite3.connect(p)
+        conn.executescript(db.SCHEMA)
+        db._migrate(conn)
+        today = dt.date.today()
+        d1 = (today - dt.timedelta(days=10)).isoformat()
+        d2 = (today - dt.timedelta(days=2)).isoformat()
+        d_prev = (today - dt.timedelta(days=400)).isoformat()
+        d_q1 = "2025-03-31"
+        d_q2 = "2025-06-30"
+        conn.execute("INSERT INTO companies (cik, ticker, name, sector, industry, fiscal_year_end) VALUES (1, 'AAA', 'Alpha Inc', 'Technology', 'Software', '1231')")
+        conn.execute("INSERT INTO companies (cik, ticker, name, sector, industry, fiscal_year_end) VALUES (2, 'BBB', 'Beta Corp', 'Technology', 'Software', '1231')")
+        for cik, rev, eps in ((1, 1000.0, 5.0), (2, 2000.0, 10.0)):
+            conn.execute("INSERT INTO financials (cik, item, period_type, fiscal_year, calendar_quarter, start_date, end_date, value, unit) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (cik, "revenue", "FY", 2025, "2025Q4", "2025-01-01", "2025-12-31", rev, "USD"))
+            conn.execute("INSERT INTO financials (cik, item, period_type, fiscal_year, calendar_quarter, start_date, end_date, value, unit) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (cik, "eps_diluted", "FY", 2025, "2025Q4", "2025-01-01", "2025-12-31", eps, "USD"))
+            conn.execute("INSERT INTO financials (cik, item, period_type, fiscal_year, calendar_quarter, start_date, end_date, value, unit) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (cik, "revenue", "TTM", 2025, "2025Q4", "2025-01-01", "2025-12-31", rev, "USD"))
+            conn.execute("INSERT INTO financials (cik, item, period_type, fiscal_year, calendar_quarter, start_date, end_date, value, unit) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (cik, "eps_diluted", "TTM", 2025, "2025Q4", "2025-01-01", "2025-12-31", eps, "USD"))
+            conn.execute("INSERT INTO financials (cik, item, period_type, fiscal_year, calendar_quarter, start_date, end_date, value, unit) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (cik, "net_income", "TTM", 2025, "2025Q4", "2025-01-01", "2025-12-31", rev * 0.2, "USD"))
+            conn.execute("INSERT INTO metrics (cik, metric, period_type, fiscal_year, calendar_quarter, end_date, value) VALUES (?,?,?,?,?,?,?)",
+                         (cik, "roe", "TTM", 2025, "2025Q4", "2025-12-31", 0.25))
+        for t, px1, px2, mcap in (("AAA", 90.0, 100.0, 10e9), ("BBB", 180.0, 200.0, 20e9)):
+            conn.execute("INSERT INTO prices (ticker, date, close) VALUES (?,?,?)", (t, d_prev, px1 * 0.9))
+            conn.execute("INSERT INTO prices (ticker, date, close) VALUES (?,?,?)", (t, d1, px1))
+            conn.execute("INSERT INTO prices (ticker, date, close) VALUES (?,?,?)", (t, d2, px2))
+            conn.execute("INSERT INTO valuation_daily (ticker, date, close, market_cap, pe_ttm, dividend_yield) VALUES (?,?,?,?,?,?)",
+                         (t, d_q1, px1, mcap * 0.9, 18.0, 0.02))
+            conn.execute("INSERT INTO valuation_daily (ticker, date, close, market_cap, pe_ttm, dividend_yield) VALUES (?,?,?,?,?,?)",
+                         (t, d_q2, px1 * 1.05, mcap * 0.95, 19.0, 0.02))
+            conn.execute("INSERT INTO valuation_daily (ticker, date, close, market_cap, pe_ttm, dividend_yield) VALUES (?,?,?,?,?,?)",
+                         (t, d2, px2, mcap, 20.0, 0.02))
+            # Quarterly dividends for AAA so payout_bulk == current_payout is verified
+            if t == "AAA":
+                for qd in (today - dt.timedelta(days=280), today - dt.timedelta(days=190),
+                           today - dt.timedelta(days=100), today - dt.timedelta(days=10)):
+                    conn.execute("INSERT INTO dividends (ticker, date, amount) VALUES (?,?,?)", (t, qd.isoformat(), 0.5))
+        conn.execute("INSERT INTO analyst_estimates (ticker, snapshot_date, section, period, field, value, text) VALUES ('AAA', ?, 'summary', '', 'forwardPE', 17.5, NULL)", (d2,))
+        conn.execute("INSERT INTO analyst_estimates (ticker, snapshot_date, section, period, field, value, text) VALUES ('AAA', ?, 'price_target', '', 'mean', 120.0, NULL)", (d2,))
+        conn.commit()
+
+        # 1. Verify read_conn reuse + close_read_conns + data_version bump
+        old_db_path, old_srv_path, old_est_path = db.DB_PATH, server.DB_PATH, estimates.DB_PATH
+        try:
+            db.DB_PATH = server.DB_PATH = estimates.DB_PATH = p
+            db.close_read_conns()
+            server._snap_mem.clear()
+            server._meta_cache.clear()
+            screener.invalidate()
+
+            c1 = db.read_conn(p)
+            c2 = db.read_conn(p)
+            assert c1 is c2, "read_conn did not reuse thread-local connection"
+            assert db.data_version(conn) == 0
+
+            # 2. Verify bulk screener.build matches single-company dividends.current_payout & estimates.brief
+            rows = screener.build(conn)
+            by_t = {r["ticker"]: r for r in rows}
+            assert set(by_t) == {"AAA", "BBB"}, by_t.keys()
+            exp_payout = dividends.current_payout(conn, "AAA", 1)
+            assert by_t["AAA"]["payout_ratio"] == exp_payout, (by_t["AAA"]["payout_ratio"], exp_payout)
+            exp_brief = estimates.brief("AAA", {"cik": 1, "fiscal_year_end": "1231"}, 100.0)
+            assert by_t["AAA"]["fwd_pe"] == exp_brief["forward_pe"] == 17.5
+            assert abs(by_t["AAA"]["target_upside"] - 0.2) < 1e-9
+
+            # 3. Persisted screener_snapshot survives RAM cache clear
+            screener.save_snapshot(conn, rows, version=0)
+            screener.invalidate()
+            loaded, ver = screener.load_snapshot()
+            assert ver == 0 and [r["ticker"] for r in loaded] == ["BBB", "AAA"]
+
+            # 4. Company snapshots + batched Compare + live overlay parity
+            tbl = server.compare_table("AAA,BBB", live=0)
+            assert set(tbl) == {"AAA", "BBB"} and tbl["AAA"]["price"] == 100.0 and tbl["BBB"]["price"] == 200.0
+            assert conn.execute("SELECT COUNT(*) FROM company_snapshot").fetchone()[0] == 2
+            # Live overlay adjusts price, valuation, 52W high, and target upside
+            qt = {"regular": {"price": 125.0, "time": int(dt.datetime.now(dt.timezone.utc).timestamp()), "change_pct": 0.25},
+                  "market_state": "REGULAR"}
+            live_info = server._apply_live_company_info(tbl["AAA"], qt)
+            assert live_info["price"] == 125.0 and abs(live_info["valuation"]["pe_ttm"] - 25.0) < 1e-6
+            assert abs(live_info["valuation"]["dividend_yield"] - tbl["AAA"]["valuation"]["dividend_yield"] / 1.25) < 1e-9
+            assert live_info["range_52w"]["high"] == 125.0
+            assert abs(live_info["analyst"]["target_upside"] - (120.0 / 125.0 - 1)) < 1e-9
+
+            # 5. Batched /api/fields, /api/estimates_annual, /api/series (item, metric, val)
+            flds = server.fields("AAA,BBB")
+            keys = {f["key"] for g in flds for f in g["fields"]}
+            assert {"item:revenue", "metric:roe", "val:pe_ttm", "est:forward_pe"} <= keys
+            s_val = server.series("AAA,BBB", "val:pe_ttm", "TTM")
+            assert len(s_val["AAA"]) >= 2 and s_val["AAA"][0][0] == "2025-03-31" and s_val["AAA"][0][1] == 18.0
+            s_rev = server.series("AAA,BBB", "item:revenue", "FY")
+            assert s_rev["AAA"][0][1] == 1000.0 and s_rev["BBB"][0][1] == 2000.0
+
+            # 6. Targeted version bump drops ONLY the updated ticker's company_snapshot
+            v1 = db.bump_data_version(conn, ["AAA"])
+            assert v1 == 1 and db.data_version(conn) == 1
+            left = [r[0] for r in conn.execute("SELECT ticker FROM company_snapshot")]
+            assert left == ["BBB"], f"expected only BBB snapshot left, got {left}"
+        finally:
+            db.close_read_conns()
+            conn.close()
+            db.DB_PATH, server.DB_PATH, estimates.DB_PATH = old_db_path, old_srv_path, old_est_path
+            server._snap_mem.clear()
+            server._meta_cache.clear()
+            screener.invalidate()
+    return "read pool, screener/company snapshots, live overlay, batched Compare and data_version ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -1097,6 +1218,7 @@ def main():
     check("company data from another copy (swap at start)", data_swap)
     check("update check and saved view choices (made-up answers)", update_check)
     check("cloud server mode and backup helper (offline)", cloud_mode)
+    check("fast read layer and snapshots (made-up companies)", fast_read_snapshots)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0
