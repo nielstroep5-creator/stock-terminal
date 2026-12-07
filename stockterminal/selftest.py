@@ -201,6 +201,18 @@ def server():
         for bad in ({"Host": "evil.example"}, {"Origin": "https://evil.example"}):    # a web page elsewhere gets nothing
             if requests.get(base + "/api/settings", headers=bad, timeout=10).status_code != 403:
                 raise RuntimeError(f"the server answered a call from another site ({bad})")
+        prev_hosts = os.environ.get("STOCKTERMINAL_ALLOWED_HOSTS")
+        os.environ["STOCKTERMINAL_ALLOWED_HOSTS"] = "https://cloud.example.ts.net"
+        try:
+            if requests.get(base + "/api/settings", headers={"Host": "cloud.example.ts.net", "Origin": "https://cloud.example.ts.net"}, timeout=10).status_code != 200:
+                raise RuntimeError("STOCKTERMINAL_ALLOWED_HOSTS did not allow the configured host")
+            if requests.get(base + "/api/settings", headers={"Host": "evil.example"}, timeout=10).status_code != 403:
+                raise RuntimeError("STOCKTERMINAL_ALLOWED_HOSTS allowed an unlisted host")
+        finally:
+            if prev_hosts is None:
+                os.environ.pop("STOCKTERMINAL_ALLOWED_HOSTS", None)
+            else:
+                os.environ["STOCKTERMINAL_ALLOWED_HOSTS"] = prev_hosts
         if requests.get(base + "/api/settings", headers={"Origin": "http://localhost:5173"}, timeout=10).status_code != 200:
             raise RuntimeError("the server refused the screen's own development server")
         get("/api/about")                    # Settings > About: version
@@ -1008,6 +1020,37 @@ def update_check():
     return "lagging or failing release list, installer not uploaded yet, offline, view choices of two windows"
 
 
+def cloud_mode():
+    """Cloud server URL validation and the online SQLite backup helper (offline, temp folder only)."""
+    import importlib.util
+    import sqlite3
+    import tarfile
+    import tempfile
+    from . import settings as st
+    for ok_url in ("", "https://stock-terminal.example.ts.net", "http://127.0.0.1:8765"):
+        assert st.valid_server_url(ok_url), f"valid server_url rejected: {ok_url!r}"
+    for bad_url in ("ftp://host", "https://user:pass@example.com", "https://host.example?a=1", "not a url", "https://host.example/a b"):
+        assert not st.valid_server_url(bad_url), f"invalid server_url accepted: {bad_url!r}"
+    backup_script = ROOT / "deploy" / "backup_to_gdrive.py"
+    spec = importlib.util.spec_from_file_location("_st_backup", backup_script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "data"
+        d.mkdir()
+        c = sqlite3.connect(d / "terminal.db")
+        c.execute("CREATE TABLE t (x INTEGER)")
+        c.execute("INSERT INTO t VALUES (42)")
+        c.commit()
+        c.close()
+        (d / "settings.json").write_text('{"theme": "dark"}', encoding="utf-8")
+        out = mod.snapshot(d, Path(tmp) / "backup.tar.gz")
+        with tarfile.open(out, "r:gz") as tar:
+            names = set(tar.getnames())
+            assert {"terminal.db", "settings.json"} <= names, names
+    return "server_url validation and online SQLite backup archive ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -1032,6 +1075,7 @@ def main():
     check("version and release notes agree", version_notes)
     check("company data from another copy (swap at start)", data_swap)
     check("update check and saved view choices (made-up answers)", update_check)
+    check("cloud server mode and backup helper (offline)", cloud_mode)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

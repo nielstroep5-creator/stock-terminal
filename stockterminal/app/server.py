@@ -37,13 +37,28 @@ def _host_of(value):
         return ""
 
 
+def _allowed_hosts():
+    """Hostnames allowed to talk to this server: localhost by default, plus any hostnames explicitly listed in
+    STOCKTERMINAL_ALLOWED_HOSTS (comma-separated, e.g. a private Tailscale hostname for cloud hosting)."""
+    extra = os.environ.get("STOCKTERMINAL_ALLOWED_HOSTS", "")
+    if not extra.strip():
+        return _LOCAL
+    hosts = set(_LOCAL)
+    for part in extra.split(","):
+        h = _host_of(part.strip())
+        if h:
+            hosts.add(h)
+    return hosts
+
+
 @app.middleware("http")
 async def only_this_app(request, call_next):
-    """The server answers only the app itself: a web page elsewhere that calls http://127.0.0.1:8765 (from your browser,
-    or through a DNS name that points at your computer) gets nothing, so it cannot read your portfolio or change it."""
+    """The server answers only the app itself (and explicitly allowed cloud hostnames): a web page elsewhere that
+    calls this server gets nothing, so it cannot read your portfolio or change it."""
+    allowed = _allowed_hosts()
     host = request.headers.get("host")
     origin = request.headers.get("origin")
-    if (host and _host_of(host) not in _LOCAL) or (origin and origin != "null" and _host_of(origin) not in _LOCAL):
+    if (host and _host_of(host) not in allowed) or (origin and origin != "null" and _host_of(origin) not in allowed):
         return Response("Only the Stock Terminal app itself can use this server.", status_code=403)
     return await call_next(request)
 db.connect().close()  # apply schema migrations / name cleanup once at startup
@@ -1529,7 +1544,9 @@ def tax_export(payload: dict):
 
 @app.post("/api/reveal")
 def reveal(payload: dict):
-    """Open the export folder with the file selected (only files in the export folder)."""
+    """Open the export folder with the file selected (only files in the export folder, and only in the local window)."""
+    if close_window is None:
+        return dict(ok=False)
     path = Path(str(payload.get("path") or ""))
     if path.parent.resolve() != export_dir().resolve() or not path.exists():
         raise HTTPException(400, "not an exported file")

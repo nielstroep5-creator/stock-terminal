@@ -20,6 +20,7 @@ export type Settings = {
   show_logos: boolean
   logo_style: 'plain' | 'dark' | 'soft' | 'round'
   update_check: boolean
+  server_url: string
   prefs: Record<string, PrefValue | Record<string, PrefValue>>
 }
 

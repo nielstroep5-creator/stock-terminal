@@ -1,0 +1,8 @@
+# Headless Linux server dependencies (same as requirements.txt, without pywebview).
+requests>=2.31
+yfinance>=0.2.40
+pandas>=2.0
+tabulate>=0.9
+fastapi>=0.110
+uvicorn>=0.29
+pillow>=10.0

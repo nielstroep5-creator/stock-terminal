@@ -10,6 +10,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   how far the price is above the low and below the high.
 
 ### Improved
+- Cloud server mode: run the app headless on a Linux server (opt-in `STOCKTERMINAL_ALLOWED_HOSTS` and `--host`,
+  plus `systemd` units and Google Drive backup scripts in `deploy/`) and point the desktop app to it under
+  Settings > Data and accounts > **Cloud server** (with automatic fallback to local mode if unreachable).
 - Segments split revenue properly for many more companies: regions tagged per product are now read (Netflix shows
   UCAN, EMEA, LATAM and APAC back to 2017 instead of only "United States"), a split that covers only part of the
   revenue gets an "Other" or "Outside ..." line so it is never drawn as 100%, and a "split" with one member that is

@@ -46,6 +46,7 @@ const ROWS: Row[] = [
   { id: 'earnings_watch', section: 'data', name: 'Watch for new results', desc: "On a company's results day, look every 5 minutes for its results and load the official numbers as soon as they are filed. Works with the app closed; the computer has to be on." },
   { id: 'data_folder', section: 'data', name: 'Data folder', desc: 'Where this copy keeps your companies, portfolio, watchlists and settings. Another copy on this computer (installed app or test copy) has its own folder.' },
   { id: 'company_data', section: 'data', name: 'Company data', desc: 'Get the S&P 500 in one go (starter pack), or use the data of another Stock Terminal copy on this computer.' },
+  { id: 'server_url', section: 'data', name: 'Cloud server', desc: 'Open a remote Stock Terminal server in this window instead of running one on this computer. Leave blank for local mode; restart to apply.' },
   { id: 'sec_email', section: 'data', name: 'Contact email for the SEC', desc: 'The SEC asks for one on every download. It stays on this computer.' },
   { id: 't212', section: 'data', name: 'Trading 212', desc: 'Connect your account to see your portfolio.' },
   { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.' },
@@ -117,6 +118,52 @@ function EmailField() {
       />
       {error && <span className="text-xs text-down">{error}</span>}
       {saved && <span className="text-xs text-up">Saved</span>}
+    </div>
+  )
+}
+
+function ServerUrlField() {
+  const { settings, update } = useSettings()
+  const [text, setText] = useState(settings.server_url)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+  useEffect(() => {
+    setText(settings.server_url)
+  }, [settings.server_url])
+  const save = async (next?: string) => {
+    const clean = (next ?? text).trim().replace(/\/+$/, '')
+    if (clean === settings.server_url) return
+    const err = await update({ server_url: clean })
+    setError(err)
+    setSaved(!err)
+    if (!err) setText(clean)
+  }
+  return (
+    <div className="flex w-[320px] max-w-full flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <Input
+          id="set-server_url"
+          type="url"
+          value={text}
+          placeholder="https://stock-terminal.example.ts.net"
+          spellCheck={false}
+          aria-invalid={!!error}
+          onChange={(e) => {
+            setText(e.target.value)
+            setSaved(false)
+            setError(null)
+          }}
+          onBlur={() => void save()}
+          onKeyDown={(e) => e.key === 'Enter' && void save()}
+        />
+        {settings.server_url && (
+          <Button type="button" size="sm" onClick={() => void save('')}>
+            Clear
+          </Button>
+        )}
+      </div>
+      {error && <span className="text-xs text-down">{error}</span>}
+      {saved && <span className="text-xs text-up">Saved — restart Stock Terminal to apply</span>}
     </div>
   )
 }
@@ -341,6 +388,8 @@ function Control({ id }: { id: string }) {
       return <DataFolderField />
     case 'company_data':
       return <DataField />
+    case 'server_url':
+      return <ServerUrlField />
     case 'sec_email':
       return <EmailField />
     case 't212':

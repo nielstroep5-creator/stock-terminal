@@ -1,0 +1,17 @@
+[Unit]
+Description=Stock Terminal Web Server
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=stockterminal
+Group=stockterminal
+WorkingDirectory=/opt/stock-terminal
+EnvironmentFile=/etc/stockterminal.env
+ExecStart=/opt/stock-terminal/.venv/bin/python -m stockterminal.app --serve --host 127.0.0.1 --port 8765
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

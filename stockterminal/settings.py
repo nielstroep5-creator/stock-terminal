@@ -27,6 +27,7 @@ DEFAULTS = {
     "show_logos": True,          # company logos next to tickers (logos.py, downloaded once into data/logos)
     "update_check": True,        # at start, look for a newer version of the app and offer it (pop-up; stockterminal/appupdate.py)
     "logo_style": "dark",        # plain (no background) | dark (dark app-icon tile, like fiscal.ai) | soft (tile in the page colour) | round
+    "server_url": "",            # optional cloud server URL (e.g. https://stock-terminal.tail.ts.net); blank = run locally
     "prefs": {},                 # the last choice of every view switch (chart ranges, tabs, Compare...), see useSettings in ui/src/lib/settings.tsx
 }
 CHOICES = {
@@ -77,6 +78,22 @@ def _valid_prefs(value):
     return _clean_prefs(value) == value
 
 
+def valid_server_url(value):
+    """Empty string (local mode) or an http(s)://host[:port] URL with no credentials, query or whitespace."""
+    if not isinstance(value, str):
+        return False
+    if value == "":
+        return True
+    if len(value) > 255 or any(ch.isspace() for ch in value):
+        return False
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(value)
+    except ValueError:
+        return False
+    return u.scheme in ("http", "https") and bool(u.hostname) and not u.username and not u.password and not u.query and not u.fragment
+
+
 def _valid(key, value):
     if key == "prefs":
         return _valid_prefs(value)
@@ -84,6 +101,8 @@ def _valid(key, value):
         return value in CHOICES[key] and type(value) is type(DEFAULTS[key])
     if key == "sec_email":
         return isinstance(value, str) and (value == "" or bool(EMAIL.match(value)))
+    if key == "server_url":
+        return valid_server_url(value)
     return False
 
 
@@ -162,12 +181,18 @@ def _update(changes):
             raise ValueError(f"unknown setting: {k}")
         if isinstance(v, str):
             v = v.strip()
+            if k == "server_url":
+                v = v.rstrip("/")
         if k == "prefs":
             v = _clean_prefs(v)
             if v is None:
                 raise ValueError("invalid value for prefs")
         elif not _valid(k, v):
-            raise ValueError("That doesn't look like an email address." if k == "sec_email" else f"invalid value for {k}")
+            if k == "sec_email":
+                raise ValueError("That doesn't look like an email address.")
+            if k == "server_url":
+                raise ValueError("Enter a full http:// or https:// address (for example https://stock-terminal.example.ts.net).")
+            raise ValueError(f"invalid value for {k}")
         cur[k] = v
     PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = PATH.with_suffix(f".{os.getpid()}.tmp")   # another process (daily update) never shares it

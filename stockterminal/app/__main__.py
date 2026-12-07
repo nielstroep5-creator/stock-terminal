@@ -1,9 +1,11 @@
-"""Start Stock Terminal: local server + native window.
+"""Start Stock Terminal: local server + native window (or connect to a cloud server).
 
-    python -m stockterminal.app            # open the app window
-    python -m stockterminal.app --serve    # only run the server (open http://127.0.0.1:8765 in a browser)
-    python -m stockterminal.app --serve --port 8799    # a second copy next to an open app (testing)
-    python -m stockterminal.app --after PID            # used by 'Update now': open once process PID has closed
+    python -m stockterminal.app                                   # open the app window (or cloud server if configured)
+    python -m stockterminal.app --local                           # ignore configured cloud server, start local copy
+    python -m stockterminal.app --remote https://host.ts.net      # open a remote Stock Terminal server in the app window
+    python -m stockterminal.app --serve                           # only run the server (open http://127.0.0.1:8765 in a browser)
+    python -m stockterminal.app --serve --host 127.0.0.1 --port 8799   # custom bind host / port
+    python -m stockterminal.app --after PID                       # used by 'Update now': open once process PID has closed
 """
 import os
 import socket
@@ -45,13 +47,99 @@ def already_open():
         return False
 
 
-def serve(port):
+def serve(port, host="127.0.0.1"):
     from ..datasetup import apply_incoming
     apply_incoming()                           # company data prepared in Settings: swap it in before the database opens
     from .server import app
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
     server = uvicorn.Server(config)
     return server
+
+
+def _arg_value(flag, default=None):
+    if flag in sys.argv[:-1]:
+        return sys.argv[sys.argv.index(flag) + 1]
+    return default
+
+
+def _remote_url():
+    """Remote server URL to connect the app window to, or '' to run locally."""
+    if "--local" in sys.argv:
+        return ""
+    raw = (_arg_value("--remote") or os.environ.get("STOCKTERMINAL_REMOTE_URL") or "").strip()
+    if not raw:
+        from .. import settings
+        raw = settings.read().get("server_url", "")
+    url = raw.rstrip("/")
+    if not url:
+        return ""
+    from ..settings import valid_server_url
+    if not valid_server_url(url):
+        raise ValueError(f"Invalid cloud server URL: {url!r}")
+    return url
+
+
+def _check_remote(url, timeout=6):
+    """Verify the cloud server answers /api/about before opening the window."""
+    import json
+    import urllib.request
+    from ..config import plain_error
+    try:
+        req = urllib.request.Request(f"{url}/api/about", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if r.status != 200:
+                return False, f"HTTP {r.status}"
+            data = json.loads(r.read() or b"{}")
+            if not isinstance(data, dict) or "version" not in data:
+                return False, "that address did not answer like a Stock Terminal server"
+            return True, data
+    except Exception as e:  # noqa: BLE001
+        return False, plain_error(e)
+
+
+def _ask_remote_fallback(url, err):
+    """Ask the user what to do when the configured cloud server cannot be reached: 'retry', 'local' or 'quit'."""
+    msg = (f"Could not reach your Stock Terminal cloud server at:\n{url}\n\n"
+           f"Reason: {err}\n\n"
+           f"Check that Tailscale (or your VPN) is connected.\n"
+           f"Choose Yes to retry, No to open your local copy instead, or Cancel to quit.")
+    if os.name == "nt":
+        import ctypes
+        # MB_YESNOCANCEL (3) | MB_ICONWARNING (0x30): IDYES=6, IDNO=7, IDCANCEL=2
+        res = ctypes.windll.user32.MessageBoxW(None, msg, "Stock Terminal cloud server", 0x33)
+        return "retry" if res == 6 else ("local" if res == 7 else "quit")
+    if sys.platform == "darwin":
+        import subprocess
+        esc = msg.replace("\\", "\\\\").replace('"', '\\"')
+        r = subprocess.run(
+            ["osascript", "-e",
+             f'button returned of (display dialog "{esc}" with title "Stock Terminal cloud server" '
+             f'buttons {{"Quit", "Open local copy", "Retry"}} default button "Retry" with icon caution)'],
+            capture_output=True, text=True, timeout=600)
+        out = r.stdout.strip()
+        return "retry" if out == "Retry" else ("local" if out == "Open local copy" else "quit")
+    print(f"Cloud server unreachable ({url}): {err}. Starting local copy instead.", file=sys.stderr)
+    return "local"
+
+
+def _open_remote(url):
+    """Open the native desktop window pointed directly at a remote Stock Terminal server (thin client mode)."""
+    import webview
+    while True:
+        ok, info = _check_remote(url)
+        if ok:
+            break
+        choice = _ask_remote_fallback(url, info)
+        if choice == "retry":
+            continue
+        if choice == "local":
+            return False
+        return True
+    from ..config import FROZEN
+    title = "Stock Terminal (cloud)" if FROZEN else "Stock Terminal (cloud - test copy)"
+    webview.create_window(title, f"{url}/", width=1440, height=920, min_size=(1000, 650))
+    webview.start()
+    return True
 
 
 def show_error(text):
@@ -89,14 +177,19 @@ def main():
 
 def _main():
     if "--serve" in sys.argv:
-        port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv[:-1] else 8765
-        print(f"Stock Terminal running at http://127.0.0.1:{port}")
-        serve(port).run()
+        port = int(_arg_value("--port", 8765))
+        host = _arg_value("--host", "127.0.0.1")
+        print(f"Stock Terminal running at http://{host}:{port}")
+        serve(port, host=host).run()
         return
 
     if "--after" in sys.argv[:-1]:             # started by "Update now": wait until the old window has closed
         from ..appupdate import wait_for_exit
         wait_for_exit(sys.argv[sys.argv.index("--after") + 1])
+
+    remote = _remote_url()
+    if remote and _open_remote(remote):
+        return
 
     import webview  # pywebview: native window using Edge WebView2
 
