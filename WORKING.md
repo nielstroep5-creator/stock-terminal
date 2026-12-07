@@ -9,3 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels: Cloud server mode, thin desktop app & Linux deploy helpers (server.py, app/__main__.py, settings.py, Settings.tsx, deploy/) - since 2026-12-07
