@@ -437,7 +437,7 @@ def save_snapshot(conn, rows_list, version=None):
 def refresh_snapshot(conn=None):
     """Rebuild the Screener table, persist it to `screener_snapshot`, and update the in-memory cache."""
     own = conn is None
-    conn = conn or db.connect()
+    conn = conn or db.connect(with_raw=False)
     try:
         ver = db.screener_version(conn)
         out = build(conn)
@@ -510,7 +510,7 @@ def rows(stamp=None, wait=False):
         out = build()
         _cache.update(rows=out, at=time.time(), stamp=ver)
     try:
-        conn = db.connect()
+        conn = db.connect(with_raw=False)
         try:
             save_snapshot(conn, out, ver)
         finally:

@@ -27,7 +27,7 @@ from pathlib import Path
 
 SUFFIX = ".tar.gz"
 RAW_TABLES = ("xbrl_facts", "segment_facts", "parsed_filings", "news_cache", "holders_cache")
-SKIP_TABLES = ("sqlite_sequence", "slim_companies")
+SKIP_TABLES = ("sqlite_sequence", "sqlite_stat1", "sqlite_stat4", "slim_companies")
 PERSONAL_PREFIX = "pf_"
 
 
@@ -78,8 +78,23 @@ def _copy_selected_tables(src_path: Path, dst_path: Path, mode: str) -> None:
         src.close()
 
 
+def _drop_page_cache(path: Path) -> None:
+    """Ask Linux not to keep cold raw archive pages in RAM cache so backups never evict hot terminal.db."""
+    if not hasattr(os, "posix_fadvise") or not hasattr(os, "POSIX_FADV_DONTNEED"):
+        return
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def snapshot(data_dir: Path, out_archive: Path, mode: str = "full") -> Path:
-    """Create a compressed tar.gz containing terminal.db (full, slim, or personal-only) and settings.json."""
+    """Create a compressed tar.gz containing terminal.db (full, slim, or personal-only) and settings.json.
+    In `full` mode, also archives `raw_facts.db` when present (split two-file layout)."""
     if mode not in ("full", "slim", "personal"):
         raise ValueError(f"Unsupported backup mode: {mode!r}")
     db_path = data_dir / "terminal.db"
@@ -91,9 +106,18 @@ def snapshot(data_dir: Path, out_archive: Path, mode: str = "full") -> Path:
         tmp_db = Path(tmp) / ("personal.db" if mode == "personal" else "terminal.db")
         _copy_selected_tables(db_path, tmp_db, mode)
 
+        raw_src = data_dir / "raw_facts.db"
+        tmp_raw = None
+        if mode == "full" and raw_src.exists():
+            tmp_raw = Path(tmp) / "raw_facts.db"
+            _copy_selected_tables(raw_src, tmp_raw, "full")
+            _drop_page_cache(raw_src)
+
         part = out_archive.with_suffix(".tmp")
         with tarfile.open(part, "w:gz", compresslevel=6) as tar:
             tar.add(tmp_db, arcname=tmp_db.name)
+            if tmp_raw is not None:
+                tar.add(tmp_raw, arcname="raw_facts.db")
             settings_path = data_dir / "settings.json"
             if settings_path.exists():
                 tar.add(settings_path, arcname="settings.json")

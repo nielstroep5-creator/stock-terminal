@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
-from .config import DATA_DIR, DB_PATH
+from .config import DATA_DIR, DB_PATH, RAW_DB_PATH
 
 INCOMING = DATA_DIR / "incoming"
 READY = INCOMING / "ready.json"            # written last: only a complete preparation is ever swapped in
@@ -161,18 +161,25 @@ def _unzip(zpath, dest_db):
                 _set(done=done)
 
 
-def _copy_db(src_dir, dest_db):
+def _copy_db_file(src_file, dest_db, track_progress=True):
     """A consistent copy, also while the other copy's app or daily update is using its database."""
-    src = sqlite3.connect(f"file:{(src_dir / 'terminal.db').as_posix()}?mode=ro", uri=True, timeout=60)
+    src = sqlite3.connect(f"file:{Path(src_file).as_posix()}?mode=ro", uri=True, timeout=60)
     dst = sqlite3.connect(dest_db)
     try:
         def progress(_status, remaining, total):
             _set(done=total - remaining, total=total)
-        _set(step="Copying the data", done=0, total=0)
-        src.backup(dst, pages=4096, progress=progress)
+        if track_progress:
+            _set(step="Copying the data", done=0, total=0)
+            src.backup(dst, pages=4096, progress=progress)
+        else:
+            src.backup(dst, pages=4096)
     finally:
         dst.close()
         src.close()
+
+
+def _copy_db(src_dir, dest_db):
+    _copy_db_file(src_dir / "terminal.db", dest_db, track_progress=True)
 
 
 def _prepare(kind, src, label):
@@ -190,6 +197,13 @@ def _prepare(kind, src, label):
             _unzip(src, db)
         else:
             _copy_db(src, db)
+            if (src / "raw_facts.db").is_file():
+                raw_dest = INCOMING / "raw_facts.db"
+                _set(step="Copying raw SEC archive", done=0, total=0)
+                _copy_db_file(src / "raw_facts.db", raw_dest, track_progress=False)
+                rc = sqlite3.connect(raw_dest)
+                rc.execute("PRAGMA journal_mode=DELETE")
+                rc.close()
             for name in OTHER_FILES:
                 if (src / name).is_file():
                     shutil.copy2(src / name, INCOMING / name)
@@ -283,6 +297,27 @@ def apply_incoming():
             if info.get("keep_personal"):
                 _copy_personal(new, old)
         _move(new, DB_PATH)
+        new_raw = INCOMING / "raw_facts.db"
+        if new_raw.is_file():
+            old_raw = BACKUP / "raw_facts-before-import.db"
+            for f in BACKUP.glob("raw_facts-before-import.db*"):
+                f.unlink()
+            if RAW_DB_PATH.exists():
+                rc = sqlite3.connect(RAW_DB_PATH, timeout=30)
+                rc.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                rc.close()
+                _move(RAW_DB_PATH, old_raw)
+                for ext in ("-wal", "-shm"):
+                    Path(str(RAW_DB_PATH) + ext).unlink(missing_ok=True)
+            _move(new_raw, RAW_DB_PATH)
+        elif info.get("keep_personal") and RAW_DB_PATH.exists():
+            # Swapping in a slim starter pack: keep old raw archive safely in backup instead of mixing mismatched raw rows
+            old_raw = BACKUP / "raw_facts-before-import.db"
+            for f in BACKUP.glob("raw_facts-before-import.db*"):
+                f.unlink()
+            _move(RAW_DB_PATH, old_raw)
+            for ext in ("-wal", "-shm"):
+                Path(str(RAW_DB_PATH) + ext).unlink(missing_ok=True)
         for name in OTHER_FILES:
             if (INCOMING / name).is_file():
                 if (DATA_DIR / name).is_file():

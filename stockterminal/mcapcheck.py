@@ -171,9 +171,10 @@ def dry(tickers=None):
     database): for a change to the market-cap rules (metrics.compute_valuation) before a full recalculation.
     Writes data/reports/market_cap_dry.md. Returns (before_off, after_off) counts of companies > LIMIT off."""
     import sqlite3
-    from . import metrics
+    from . import db, metrics
     from .config import DB_PATH
-    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True)
+    db.attach_raw(conn, readonly=True)
     cos = conn.execute("SELECT cik, ticker FROM companies WHERE cik IS NOT NULL AND ticker IS NOT NULL "
                        "ORDER BY ticker").fetchall()
     if tickers:

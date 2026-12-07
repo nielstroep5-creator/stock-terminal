@@ -817,7 +817,7 @@ def _save_company_snapshots(snaps: dict[str, dict], ver: int) -> None:
     if not snaps:
         return
     try:
-        conn = db.connect()
+        conn = db.connect(with_raw=False)
         try:
             db.ensure_snapshot_tables(conn)
             now = db.now_iso()
@@ -1379,12 +1379,22 @@ def reporting_currency(cik):
 
 
 def converted_from(cik):
-    """The company's own reporting currency when its statements were converted to US dollars (ASML: EUR)."""
+    """The company's own reporting currency when its statements were converted to US dollars (ASML: EUR).
+    Reads `companies.converted_from` first so split databases never need to open `raw_facts.db`."""
     def _calc():
         if reporting_currency(cik) != "USD":
             return None
-        r = q("SELECT unit FROM xbrl_facts WHERE cik=? AND taxonomy='us-gaap' AND tag='Assets' LIMIT 1", (cik,))
-        return r[0]["unit"] if r and r[0]["unit"] != "USD" else None
+        try:
+            c = q("SELECT converted_from FROM companies WHERE cik=?", (cik,))
+            if c and c[0].get("converted_from"):
+                return c[0]["converted_from"]
+        except sqlite3.OperationalError:
+            pass
+        try:
+            r = q("SELECT unit FROM xbrl_facts WHERE cik=? AND taxonomy='us-gaap' AND tag='Assets' LIMIT 1", (cik,))
+            return r[0]["unit"] if r and r[0]["unit"] != "USD" else None
+        except sqlite3.OperationalError:
+            return None
     return _meta_cached(("conv", cik), _calc)
 
 

@@ -5,9 +5,69 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .config import DATA_DIR, DB_PATH
+from .config import DATA_DIR, DB_PATH, RAW_DB_PATH
 
-SCHEMA = """
+RAW_TABLES = ("xbrl_facts", "segment_facts", "parsed_filings")
+
+
+def raw_schema(prefix: str = "") -> str:
+    """Schema for cold raw SEC tables (`xbrl_facts`, `segment_facts`, `parsed_filings`).
+    Lives in `data/raw_facts.db` (attached as `raw`) on fresh and split databases so `data/terminal.db`
+    stays ~1 GB and fits in OS RAM cache; still included in `SCHEMA` for in-memory unit tests."""
+    p = f"{prefix}." if prefix else ""
+    return f"""
+-- Every XBRL fact from SEC companyfacts, unfiltered (long format).
+-- start_date is '' (not NULL) for point-in-time facts so the UNIQUE key works.
+CREATE TABLE IF NOT EXISTS {p}xbrl_facts (
+    cik        INTEGER NOT NULL,
+    taxonomy   TEXT NOT NULL,
+    tag        TEXT NOT NULL,
+    label      TEXT,
+    unit       TEXT NOT NULL,
+    value      REAL,
+    start_date TEXT NOT NULL DEFAULT '',
+    end_date   TEXT NOT NULL,
+    fy         INTEGER,
+    fp         TEXT,
+    form       TEXT,
+    filed      TEXT,
+    accn       TEXT NOT NULL,
+    frame      TEXT,
+    UNIQUE (cik, taxonomy, tag, unit, start_date, end_date, accn)
+);
+CREATE INDEX IF NOT EXISTS {p}ix_facts_cik_tag ON xbrl_facts(cik, tag);
+
+-- ---------------------------------------------------------------- filing-level XBRL (step 3)
+CREATE TABLE IF NOT EXISTS {p}parsed_filings (
+    cik INTEGER, accn TEXT, parser_version INTEGER, segment_facts INTEGER,
+    extension_facts INTEGER, note TEXT, parsed_at TEXT,
+    PRIMARY KEY (cik, accn)
+);
+
+-- Raw dimensional facts (segment / product / geography) from each filing's XBRL instance.
+CREATE TABLE IF NOT EXISTS {p}segment_facts (
+    cik          INTEGER NOT NULL,
+    accn         TEXT NOT NULL,
+    form         TEXT,
+    filed        TEXT,
+    concept      TEXT NOT NULL,      -- e.g. us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax
+    breakdown    TEXT NOT NULL,      -- business_segment / product / geography ('a|b' when 2 dimensions)
+    member       TEXT NOT NULL,      -- e.g. aapl:IPhoneMember
+    member_label TEXT,               -- company's own label, e.g. iPhone
+    ndims        INTEGER,
+    value        REAL,
+    unit         TEXT,
+    start_date   TEXT NOT NULL DEFAULT '',
+    end_date     TEXT NOT NULL,
+    UNIQUE (cik, accn, concept, breakdown, member, unit, start_date, end_date)
+);
+CREATE INDEX IF NOT EXISTS {p}ix_segfacts ON segment_facts(cik, breakdown, concept);
+"""
+
+
+RAW_SCHEMA = raw_schema()
+
+SERVING_SCHEMA = """
 CREATE TABLE IF NOT EXISTS companies (
     cik               INTEGER PRIMARY KEY,
     ticker            TEXT,
@@ -35,27 +95,6 @@ CREATE TABLE IF NOT EXISTS tickers (
     name     TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_tickers_cik ON tickers(cik);
-
--- Every XBRL fact from SEC companyfacts, unfiltered (long format).
--- start_date is '' (not NULL) for point-in-time facts so the UNIQUE key works.
-CREATE TABLE IF NOT EXISTS xbrl_facts (
-    cik        INTEGER NOT NULL,
-    taxonomy   TEXT NOT NULL,
-    tag        TEXT NOT NULL,
-    label      TEXT,
-    unit       TEXT NOT NULL,
-    value      REAL,
-    start_date TEXT NOT NULL DEFAULT '',
-    end_date   TEXT NOT NULL,
-    fy         INTEGER,
-    fp         TEXT,
-    form       TEXT,
-    filed      TEXT,
-    accn       TEXT NOT NULL,
-    frame      TEXT,
-    UNIQUE (cik, taxonomy, tag, unit, start_date, end_date, accn)
-);
-CREATE INDEX IF NOT EXISTS ix_facts_cik_tag ON xbrl_facts(cik, tag);
 
 CREATE TABLE IF NOT EXISTS filings (
     cik          INTEGER NOT NULL,
@@ -218,32 +257,6 @@ CREATE TABLE IF NOT EXISTS valuation_daily (
     dividend_yield    REAL,
     PRIMARY KEY (ticker, date)
 );
-
--- ---------------------------------------------------------------- filing-level XBRL (step 3)
-CREATE TABLE IF NOT EXISTS parsed_filings (
-    cik INTEGER, accn TEXT, parser_version INTEGER, segment_facts INTEGER,
-    extension_facts INTEGER, note TEXT, parsed_at TEXT,
-    PRIMARY KEY (cik, accn)
-);
-
--- Raw dimensional facts (segment / product / geography) from each filing's XBRL instance.
-CREATE TABLE IF NOT EXISTS segment_facts (
-    cik          INTEGER NOT NULL,
-    accn         TEXT NOT NULL,
-    form         TEXT,
-    filed        TEXT,
-    concept      TEXT NOT NULL,      -- e.g. us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax
-    breakdown    TEXT NOT NULL,      -- business_segment / product / geography ('a|b' when 2 dimensions)
-    member       TEXT NOT NULL,      -- e.g. aapl:IPhoneMember
-    member_label TEXT,               -- company's own label, e.g. iPhone
-    ndims        INTEGER,
-    value        REAL,
-    unit         TEXT,
-    start_date   TEXT NOT NULL DEFAULT '',
-    end_date     TEXT NOT NULL,
-    UNIQUE (cik, accn, concept, breakdown, member, unit, start_date, end_date)
-);
-CREATE INDEX IF NOT EXISTS ix_segfacts ON segment_facts(cik, breakdown, concept);
 
 -- Standardized segment data: same period logic as `financials`.
 CREATE TABLE IF NOT EXISTS segment_financials (
@@ -646,6 +659,9 @@ CREATE TABLE IF NOT EXISTS company_snapshot (
 );
 """
 
+# Full combined schema (serving + raw), kept so in-memory unit tests can do `conn.executescript(db.SCHEMA)`.
+SCHEMA = SERVING_SCHEMA + "\n" + RAW_SCHEMA
+
 
 # --------------------------------------------------------------------------- bounded read pool & versioning
 _pool_lock = threading.Lock()
@@ -821,7 +837,46 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def connect() -> sqlite3.Connection:
+def has_raw_in_main(conn: sqlite3.Connection) -> bool:
+    """True when `xbrl_facts` lives inside `main` (`terminal.db`, legacy unsplit single-file layout)."""
+    return bool(conn.execute(
+        "SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='xbrl_facts'"
+    ).fetchone())
+
+
+def _is_raw_attached(conn: sqlite3.Connection) -> bool:
+    return any(r[1] == "raw" for r in conn.execute("PRAGMA database_list"))
+
+
+def attach_raw(conn: sqlite3.Connection, raw_path: Path | None = None, readonly: bool = False) -> bool:
+    """Attach `raw_facts.db` as `raw` when using the split two-file layout.
+    Returns True when `raw` is attached; returns False on legacy unsplit DBs (where `xbrl_facts`
+    already lives in `main`) or when `readonly=True` and `raw_facts.db` does not exist yet."""
+    if _is_raw_attached(conn):
+        return True
+    rp = Path(raw_path) if raw_path is not None else RAW_DB_PATH
+    # Legacy unsplit DB (e.g. TvR / existing desktop install before running splitdb): keep reading/writing main.
+    if has_raw_in_main(conn) and not rp.exists():
+        if not readonly:
+            conn.executescript(RAW_SCHEMA)
+        return False
+    if readonly:
+        if not rp.exists():
+            return False
+        uri = f"file:{rp.resolve().as_posix()}?mode=ro"
+        try:
+            conn.execute("ATTACH DATABASE ? AS raw", (uri,))
+        except sqlite3.OperationalError:
+            conn.execute("ATTACH DATABASE ? AS raw", (str(rp),))
+        return True
+    rp.parent.mkdir(parents=True, exist_ok=True)
+    conn.execute("ATTACH DATABASE ? AS raw", (str(rp),))
+    conn.execute("PRAGMA raw.journal_mode=WAL")
+    conn.executescript(raw_schema("raw"))
+    return True
+
+
+def connect(with_raw: bool = True) -> sqlite3.Connection:
     if not DB_PATH.exists():                    # first start on a new PC: use a starter pack if there is one
         from . import starter
         starter.import_if_needed()
@@ -830,7 +885,9 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, timeout=60)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
-    conn.executescript(SCHEMA)
+    conn.executescript(SERVING_SCHEMA)
+    if with_raw:
+        attach_raw(conn, raw_path=RAW_DB_PATH, readonly=False)
     _migrate(conn)
     return conn
 
@@ -847,6 +904,7 @@ MIGRATIONS = [
     ("etfs", "countries", "TEXT"),
     ("etfs", "asset_mix", "TEXT"),
     ("companies", "display_name", "TEXT"),      # Yahoo's name ("Amazon.com, Inc."), nicer than the SEC's ("AMAZON COM INC")
+    ("companies", "converted_from", "TEXT"),    # Foreign reporting currency before USD conversion (e.g. 'EUR' for ASML)
     ("pf_alerts", "ticker", "TEXT"),            # the app's ticker of the stock (links, the stock page's bell); NULL: none
 ]
 

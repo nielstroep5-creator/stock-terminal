@@ -1203,6 +1203,114 @@ def fast_read_snapshots():
     return "read pool, screener/company snapshots, live overlay, batched Compare and data_version ok"
 
 
+def split_raw_db():
+    """Offline check of Option B two-file layout: fresh split DB, legacy single-file fallback,
+    splitdb migration with converted_from backfill + row-count verification, web server isolation,
+    and full/slim backup handling."""
+    import importlib.util
+    import sqlite3
+    import tarfile
+    import tempfile
+    from . import db, splitdb
+    from .app import server
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "data"
+        d.mkdir()
+        main_p = d / "terminal.db"
+        raw_p = d / "raw_facts.db"
+
+        old_db, old_raw, old_data, old_srv = db.DB_PATH, db.RAW_DB_PATH, db.DATA_DIR, server.DB_PATH
+        try:
+            db.DB_PATH, db.RAW_DB_PATH, db.DATA_DIR, server.DB_PATH = main_p, raw_p, d, main_p
+            db.close_read_conns()
+            server._meta_cache.clear()
+
+            # 1. Fresh install creates split layout automatically (raw tables in raw_facts.db, not main)
+            c = db.connect()
+            try:
+                assert not db.has_raw_in_main(c), "fresh DB should not put xbrl_facts in terminal.db"
+                assert raw_p.exists(), "fresh DB did not create raw_facts.db"
+                c.execute("INSERT INTO companies (cik, ticker, name) VALUES (10, 'TST', 'Test Co')")
+                c.execute("INSERT INTO xbrl_facts (cik, taxonomy, tag, unit, value, start_date, end_date, accn) "
+                          "VALUES (10, 'us-gaap', 'Assets', 'USD', 100.0, '', '2025-12-31', '0001')")
+                c.commit()
+                assert c.execute("SELECT COUNT(*) FROM xbrl_facts").fetchone()[0] == 1
+            finally:
+                c.close()
+
+            # 2. Legacy single-file DB: keep working without creating raw_facts.db, then migrate with splitdb
+            d2 = Path(tmp) / "legacy"
+            d2.mkdir()
+            leg_main = d2 / "terminal.db"
+            leg_raw = d2 / "raw_facts.db"
+            db.DB_PATH, db.RAW_DB_PATH, db.DATA_DIR, server.DB_PATH = leg_main, leg_raw, d2, leg_main
+            db.close_read_conns()
+            server._meta_cache.clear()
+
+            lc = sqlite3.connect(leg_main)
+            lc.executescript(db.SCHEMA)
+            db._migrate(lc)
+            lc.execute("INSERT INTO companies (cik, ticker, name) VALUES (1, 'ASML', 'ASML Holding')")
+            lc.execute("INSERT INTO financials (cik, item, period_type, fiscal_year, end_date, value, unit) "
+                       "VALUES (1, 'revenue', 'FY', 2025, '2025-12-31', 30e9, 'USD')")
+            lc.execute("INSERT INTO xbrl_facts (cik, taxonomy, tag, unit, value, start_date, end_date, accn) "
+                       "VALUES (1, 'us-gaap', 'Assets', 'EUR', 50e9, '', '2025-12-31', 'a1')")
+            lc.execute("INSERT INTO segment_facts (cik, accn, concept, breakdown, member, value, start_date, end_date) "
+                       "VALUES (1, 'a1', 'Rev', 'geography', 'EU', 10e9, '2025-01-01', '2025-12-31')")
+            lc.execute("INSERT INTO parsed_filings (cik, accn, parser_version) VALUES (1, 'a1', 5)")
+            lc.execute("INSERT INTO pf_watchlists (id, name) VALUES (1, 'Core')")
+            lc.commit()
+            lc.close()
+
+            # Legacy DB stays single-file on db.connect() until explicitly split
+            c_leg = db.connect()
+            try:
+                assert db.has_raw_in_main(c_leg) and not leg_raw.exists()
+                assert c_leg.execute("SELECT COUNT(*) FROM xbrl_facts").fetchone()[0] == 1
+            finally:
+                c_leg.close()
+
+            # Run splitdb migration
+            res = splitdb.split_database(leg_main, leg_raw, say=lambda *_: None)
+            assert not res["already_split"] and leg_raw.exists()
+            res2 = splitdb.split_database(leg_main, leg_raw, say=lambda *_: None)
+            assert res2["already_split"]
+
+            # Web server read path never opens raw_facts.db and still knows converted_from == 'EUR'
+            with db.read_conn(leg_main) as ro:
+                assert not db.has_raw_in_main(ro), "split terminal.db still has xbrl_facts"
+            assert server.converted_from(1) == "EUR", f"expected EUR, got {server.converted_from(1)!r}"
+
+            # CLI/ingest connect() attaches raw_facts.db seamlessly
+            c_split = db.connect()
+            try:
+                assert c_split.execute("SELECT COUNT(*) FROM xbrl_facts").fetchone()[0] == 1
+                assert c_split.execute("SELECT COUNT(*) FROM segment_facts").fetchone()[0] == 1
+                assert c_split.execute("SELECT COUNT(*) FROM parsed_filings").fetchone()[0] == 1
+                assert c_split.execute("SELECT name FROM pf_watchlists").fetchall() == [("Core",)]
+            finally:
+                c_split.close()
+
+            # Backup script archives both files in full mode and only terminal.db in slim mode
+            backup_script = ROOT / "deploy" / "backup_to_gdrive.py"
+            spec = importlib.util.spec_from_file_location("_st_backup_split", backup_script)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            full_tar = mod.snapshot(d2, Path(tmp) / "split_full.tar.gz", mode="full")
+            slim_tar = mod.snapshot(d2, Path(tmp) / "split_slim.tar.gz", mode="slim")
+            with tarfile.open(full_tar, "r:gz") as tar:
+                assert {"terminal.db", "raw_facts.db"} <= set(tar.getnames())
+            with tarfile.open(slim_tar, "r:gz") as tar:
+                names = set(tar.getnames())
+                assert "terminal.db" in names and "raw_facts.db" not in names
+        finally:
+            db.close_read_conns()
+            db.DB_PATH, db.RAW_DB_PATH, db.DATA_DIR, server.DB_PATH = old_db, old_raw, old_data, old_srv
+            server._meta_cache.clear()
+    return "fresh two-file DB, legacy single-file fallback, splitdb migration, server isolation and backups ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -1229,6 +1337,7 @@ def main():
     check("update check and saved view choices (made-up answers)", update_check)
     check("cloud server mode and backup helper (offline)", cloud_mode)
     check("fast read layer and snapshots (made-up companies)", fast_read_snapshots)
+    check("split hot/cold database (offline)", split_raw_db)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

@@ -39,7 +39,9 @@ MOVED = 0.5        # % change that counts as "moved"
 
 
 def _ro():
-    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=60)
+    from . import db
+    conn = sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True, timeout=60)
+    db.attach_raw(conn, readonly=True)
     return conn
 
 

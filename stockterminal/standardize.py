@@ -2123,6 +2123,11 @@ def standardize_company(conn, cik, ticker, write=True):
         "INSERT INTO financials (cik, item, period_type, fiscal_year, fiscal_quarter, calendar_quarter, "
         "start_date, end_date, value, original_value, unit, source, method, is_derived, filed, "
         "original_filed, accn, prior_year_value) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    try:
+        conv_from = cur if (cur != "USD" and fx is not None) else None
+        conn.execute("UPDATE companies SET converted_from=? WHERE cik=?", (conv_from, cik))
+    except Exception:  # noqa: BLE001  minimal test schemas may omit migrated columns
+        pass
     conn.commit()
     standardize_company.notes = notes
     return len(rows)

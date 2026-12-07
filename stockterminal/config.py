@@ -36,6 +36,7 @@ def module_cmd(module, *args, unbuffered=False):
     return [sys.executable, *(["-u"] if unbuffered else []), "-m", module, *args]
 RAW_DIR = Path(os.environ["STOCKTERMINAL_RAW_DIR"]) if os.environ.get("STOCKTERMINAL_RAW_DIR") else DATA_DIR / "raw"
 DB_PATH = DATA_DIR / "terminal.db"
+RAW_DB_PATH = DATA_DIR / "raw_facts.db"
 
 # SEC requires automated tools to identify themselves WITH a contact email,
 # otherwise it may answer 403 Forbidden. Each user enters theirs in the app's Settings
