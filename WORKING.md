@@ -9,3 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels: Option B split hot terminal.db vs cold raw_facts.db (config.py, db.py, splitdb.py, server.py, standardize.py, backup/datasetup) - since 2026-12-07
