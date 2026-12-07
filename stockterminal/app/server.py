@@ -271,50 +271,96 @@ def period_label(ptype, fy, fq):
 
 
 # --------------------------------------------------------------------------- data-quality flags
-_flag_cache = {}
+_flag_cache: dict[int, tuple[int, dict]] = {}
 
 
-def flags_for(cik):
-    """{(item, ptype, fy, fq): message} from the validation checks. Kept until this company's own numbers change:
-    the checks take about 0.7 s per company, and the database file changes all day (quotes, news, the daily
-    update), which used to throw them away and made a Compare chart of 10 companies take 7 s more."""
+def _pack_flags(flags: dict) -> list:
+    return [[k[0], k[1], k[2], k[3], msg] for k, msg in flags.items()]
+
+
+def _unpack_flags(packed) -> dict:
+    return {(r[0], r[1], r[2], r[3]): r[4] for r in (packed or ())}
+
+
+def _compute_flags(cik) -> dict:
     from .. import validate
-    c = db.connect()
-    stamp = (tuple(c.execute("SELECT COUNT(*), TOTAL(value), MAX(filed) FROM financials WHERE cik=?", (cik,)).fetchone()),
-             tuple(c.execute("SELECT COUNT(*), TOTAL(value) FROM segment_financials WHERE cik=?", (cik,)).fetchone()))
+    with db.read_conn(DB_PATH) as c:
+        fin = pd.read_sql_query("SELECT * FROM financials WHERE cik=?", c, params=(cik,))
+        flags = {}
+        if not fin.empty:
+            ch = validate.checks(c, cik, fin)
+            for r in ch[~ch.ok].itertuples():
+                m = re.match(r"FY (\d{4}) (\w+)", r.period)
+                if r.check.startswith("Q1..Q4") and m:
+                    y, item = int(m.group(1)), m.group(2)
+                    msg = f"Quarters do not add up to the full year ({r.detail}), usually a restatement"
+                    flags[(item, "FY", y, None)] = msg
+                    for k in (1, 2, 3, 4):
+                        flags[(item, "Q", y, k)] = msg
+                m2 = re.match(r"(FY|Q) \(?(\d{4})(?:, (\d))?", r.period)
+                if m2 and not r.check.startswith("Q1..Q4"):
+                    ptype, y, fq = m2.group(1), int(m2.group(2)), m2.group(3)
+                    items = {"GP = Rev - COGS": ["gross_profit"], "NI = pretax - tax": ["net_income"],
+                             "NI (IS) = NI (cash flow)": ["net_income"], "no gaps": []}.get(
+                        r.check, ["total_assets", "total_liabilities", "total_equity"])
+                    for it in items:
+                        flags[(it, ptype, y, int(fq) if fq else None)] = f"Check '{r.check}' failed ({r.detail})"
+            _, m = validate.segment_check(c, cik)
+            if len(m):
+                for r in m[(m.item == "revenue") & (m["diff_%"].abs() > 0.5)].to_dict("records"):
+                    fq = None if pd.isna(r["fiscal_quarter"]) else int(r["fiscal_quarter"])
+                    flags[(f"seg:{r['breakdown']}", r["period_type"], int(r["fiscal_year"]), fq)] = (
+                        f"Segments add up to {r['sum'] / 1e9:,.1f}B vs total revenue {r['total'] / 1e9:,.1f}B "
+                        f"({r['diff_%']:+.1f}%), usually a reorganisation or unallocated corporate revenue")
+    return flags
+
+
+def _persist_flags(ticker: str, packed: list) -> None:
+    """Attach computed validation flags onto the ticker's persisted `company_snapshot` row (best-effort)."""
+    t = ticker.upper()
+    sver = db.screener_version(path=DB_PATH)
+    with _snap_lock:
+        hit = _snap_mem.get(t)
+        if hit is not None:
+            snap = dict(hit[1], flags=packed)
+            _snap_mem[t] = (hit[0], snap)
+    try:
+        rows = q("SELECT payload FROM company_snapshot WHERE ticker=?", (t,))
+        if not rows:
+            return
+        snap = json.loads(rows[0]["payload"])
+        snap["flags"] = packed
+        _save_company_snapshots({t: snap}, sver)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def flags_for(cik, ticker: str | None = None):
+    """{(item, ptype, fy, fq): message} from the validation checks. Cached in RAM (keyed by data_version)
+    and persisted inside `company_snapshot` so Compare, Financials, and Segments stay fast across restarts."""
+    dv = db.data_version(path=DB_PATH)
     hit = _flag_cache.get(cik)
-    if hit and hit[0] == stamp:
-        c.close()
+    if hit and hit[0] == dv:
         return hit[1]
-    fin = pd.read_sql_query("SELECT * FROM financials WHERE cik=?", c, params=(cik,))
-    flags = {}
-    if not fin.empty:
-        ch = validate.checks(c, cik, fin)
-        for r in ch[~ch.ok].itertuples():
-            m = re.match(r"FY (\d{4}) (\w+)", r.period)
-            if r.check.startswith("Q1..Q4") and m:
-                y, item = int(m.group(1)), m.group(2)
-                msg = f"Quarters do not add up to the full year ({r.detail}), usually a restatement"
-                flags[(item, "FY", y, None)] = msg
-                for k in (1, 2, 3, 4):
-                    flags[(item, "Q", y, k)] = msg
-            m2 = re.match(r"(FY|Q) \(?(\d{4})(?:, (\d))?", r.period)
-            if m2 and not r.check.startswith("Q1..Q4"):
-                ptype, y, fq = m2.group(1), int(m2.group(2)), m2.group(3)
-                items = {"GP = Rev - COGS": ["gross_profit"], "NI = pretax - tax": ["net_income"],
-                         "NI (IS) = NI (cash flow)": ["net_income"], "no gaps": []}.get(
-                    r.check, ["total_assets", "total_liabilities", "total_equity"])
-                for it in items:
-                    flags[(it, ptype, y, int(fq) if fq else None)] = f"Check '{r.check}' failed ({r.detail})"
-        _, m = validate.segment_check(c, cik)
-        if len(m):
-            for r in m[(m.item == "revenue") & (m["diff_%"].abs() > 0.5)].to_dict("records"):
-                fq = None if pd.isna(r["fiscal_quarter"]) else int(r["fiscal_quarter"])
-                flags[(f"seg:{r['breakdown']}", r["period_type"], int(r["fiscal_year"]), fq)] = (
-                    f"Segments add up to {r['sum'] / 1e9:,.1f}B vs total revenue {r['total'] / 1e9:,.1f}B "
-                    f"({r['diff_%']:+.1f}%), usually a reorganisation or unallocated corporate revenue")
-    c.close()
-    _flag_cache[cik] = (stamp, flags)
+    t = ticker.upper() if ticker else None
+    if t is None:
+        r = q("SELECT ticker FROM companies WHERE cik=? AND ticker IS NOT NULL LIMIT 1", (cik,))
+        t = r[0]["ticker"].upper() if r else None
+    if t:
+        snaps = _get_company_snapshots([t])
+        snap = snaps.get(t) or {}
+        if "flags" in snap:
+            flags = _unpack_flags(snap["flags"])
+            if len(_flag_cache) > 800:
+                _flag_cache.clear()
+            _flag_cache[cik] = (dv, flags)
+            return flags
+    flags = _compute_flags(cik)
+    if len(_flag_cache) > 800:
+        _flag_cache.clear()
+    _flag_cache[cik] = (dv, flags)
+    if t:
+        _persist_flags(t, _pack_flags(flags))
     return flags
 
 
@@ -1410,7 +1456,7 @@ def annual_only(cik):
 def statements(ticker: str, period: str = "FY"):
     cik = cik_of(ticker)
     rows = q("SELECT * FROM financials WHERE cik=? AND period_type=?", (cik, period))
-    periods, values = _table(rows, "item", period, flags_for(cik))
+    periods, values = _table(rows, "item", period, flags_for(cik, ticker))
     out = []
     for i in ITEMS:
         if i["key"] in values:
@@ -1442,7 +1488,7 @@ def segments(ticker: str, period: str = "FY", breakdown: str = "", item: str = "
     bd = breakdown if breakdown in bds else bds[0]
     rows = q("SELECT * FROM segment_financials WHERE cik=? AND breakdown=? AND item=? AND period_type=?",
              (cik, bd, item, period))
-    flags = flags_for(cik)
+    flags = flags_for(cik, ticker)
     periods = {}
     members = {}
     for r in rows:
@@ -1673,11 +1719,33 @@ def series(tickers: str, field: str, period: str = "TTM"):
                    (*ciks, name, period)):
             if r["value"] is not None:
                 by_cik.setdefault(r["cik"], []).append(r)
+        snaps = _get_company_snapshots(ts) if item else {}
+        dv = db.data_version(path=DB_PATH) if item else 0
+        sver = db.screener_version(path=DB_PATH) if item else 0
+        to_persist: dict[str, dict] = {}
         for t in ts:
             c = cos.get(t)
             if not c or not c.get("cik"):
                 continue
-            flags = flags_for(c["cik"]) if item else {}
+            if item:
+                cik_i = c["cik"]
+                snap_i = snaps.get(t) or {}
+                hit = _flag_cache.get(cik_i)
+                if hit and hit[0] == dv:
+                    flags = hit[1]
+                elif "flags" in snap_i:
+                    flags = _unpack_flags(snap_i["flags"])
+                    _flag_cache[cik_i] = (dv, flags)
+                else:
+                    flags = _compute_flags(cik_i)
+                    _flag_cache[cik_i] = (dv, flags)
+                    if snap_i:
+                        updated_snap = dict(snap_i, flags=_pack_flags(flags))
+                        to_persist[t] = updated_snap
+                        with _snap_lock:
+                            _snap_mem[t] = (sver, updated_snap)
+            else:
+                flags = {}
             out[t] = [
                 [cq_date(r["calendar_quarter"]), r["value"],
                  period_label(period, r["fiscal_year"], r["fiscal_quarter"]),
@@ -1685,6 +1753,8 @@ def series(tickers: str, field: str, period: str = "TTM"):
                  r["end_date"]]
                 for r in by_cik.get(c["cik"], ())
             ]
+        if to_persist:
+            _save_company_snapshots(to_persist, sver)
         return out
     if kind == "val" and name in VALUATION_KEYS:      # only known columns: the name goes into the query
         ph = ",".join("?" * len(ts))

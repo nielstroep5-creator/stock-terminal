@@ -1185,6 +1185,14 @@ def fast_read_snapshots():
             server._tickers.update(stamp=None, rows=[])
             hits = server.find("Alpha")
             assert any(h["ticker"] == "AAA" and h["loaded"] for h in hits), f"find missed AAA: {hits}"
+            # flags_for persists inside company_snapshot and survives RAM cache clear
+            server._flag_cache.clear()
+            f1 = server.flags_for(1, "AAA")
+            raw_snap = json.loads(conn.execute("SELECT payload FROM company_snapshot WHERE ticker='AAA'").fetchone()[0])
+            assert "flags" in raw_snap, "flags_for was not persisted into company_snapshot"
+            server._flag_cache.clear()
+            server._snap_mem.clear()
+            assert server.flags_for(1, "AAA") == f1, "persisted flags did not round-trip"
 
             # 6. Targeted version bump drops ONLY the updated ticker's company_snapshot
             #    and does NOT bump screener_version (so browsing never triggers a 556-company scan)
