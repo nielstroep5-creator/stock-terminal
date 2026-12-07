@@ -1,0 +1,12 @@
+[Unit]
+Description=Stock Terminal Earnings Watch & Live Price Alerts
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=stockterminal
+Group=stockterminal
+WorkingDirectory=/opt/stock-terminal
+EnvironmentFile=/etc/stockterminal.env
+ExecStart=/opt/stock-terminal/.venv/bin/python -m stockterminal.earnings_watch
+Nice=10

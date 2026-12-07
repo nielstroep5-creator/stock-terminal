@@ -1,0 +1,12 @@
+[Unit]
+Description=Stock Terminal Daily Update (prices, SEC filings, analyst snapshots, alerts)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=stockterminal
+Group=stockterminal
+WorkingDirectory=/opt/stock-terminal
+EnvironmentFile=/etc/stockterminal.env
+ExecStart=/opt/stock-terminal/.venv/bin/python -m stockterminal.daily
+Nice=10
