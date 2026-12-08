@@ -341,18 +341,20 @@ def _probe_gemini_studio(api_key: str, model: str) -> tuple[str, list[str]]:
     return chosen, models
 
 
-def _gemini_studio_chat(cfg: dict, messages: list[dict], model: str = "", temperature: float = 0.25, max_tokens: int = 1100, json_mode: bool = True) -> tuple[str, str]:
+def _gemini_studio_chat(cfg: dict, messages: list[dict], model: str = "", temperature: float = 0.25, max_tokens: int = 8192, json_mode: bool = True) -> tuple[str, str]:
     """Call Google AI Studio directly at https://generativelanguage.googleapis.com/v1beta/openai/chat/completions."""
     api_key = (cfg.get("api_key") or "").strip()
     if not api_key:
         raise AIError("No Google AI Studio API key is saved. Add your free key in Settings -> AI.")
     use_model = _clean_gemini_model_id(model or cfg.get("model") or GEMINI_STUDIO_DEFAULT_MODEL)
 
+    # Google's OpenAI-compatible endpoint counts internal thinking tokens + visible output together
+    # inside max_tokens, so reasoning models (gemini-4-hydrogen, gemini-3.8-flash) need generous headroom.
     payload = {
         "model": use_model,
         "messages": messages,
         "temperature": temperature,
-        "max_tokens": max_tokens,
+        "max_tokens": max(int(max_tokens or 0), 8192),
         "stream": False,
     }
     if json_mode:
@@ -1400,7 +1402,7 @@ def disconnect() -> dict:
     return status()
 
 
-def chat(messages: list[dict], model: str = "", temperature: float = 0.25, max_tokens: int = 1100, json_mode: bool = True) -> tuple[str, str]:
+def chat(messages: list[dict], model: str = "", temperature: float = 0.25, max_tokens: int = 4096, json_mode: bool = True) -> tuple[str, str]:
     """Generate a completion using the configured provider."""
     cfg = _read()
     if not _is_connected(cfg):
