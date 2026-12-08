@@ -64,9 +64,24 @@ TASK_ROUTES: dict[str, dict] = {
 }
 
 HEALTH_TIMEOUT = 20
-CHAT_TIMEOUT = 240
+CHAT_TIMEOUT = 45
+
+# Short in-memory per-model cooldowns (seconds) so consecutive clicks skip a temporarily
+# rate-limited, overloaded, or stalled model instead of waiting for it to fail again.
+_COOLDOWN_SECONDS: dict[int | str, float] = {
+    429: 300.0,
+    404: 900.0,
+    500: 60.0,
+    502: 60.0,
+    503: 60.0,
+    504: 60.0,
+    "timeout": 60.0,
+    "empty": 30.0,
+}
 
 _lock = threading.Lock()
+_cooldown_lock = threading.Lock()
+_cooldowns: dict[str, float] = {}
 _inflight: dict[str, threading.Lock] = {}
 _inflight_guard = threading.Lock()
 
@@ -76,12 +91,44 @@ class AIError(Exception):
 
 
 class _RetryableModelError(Exception):
-    """Internal signal for 429/404 responses that can fall back to the next routed model."""
+    """Internal signal for per-model failures (429/404/5xx/timeout/empty) that fall back to the next model."""
 
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, reason: int | str, message: str):
         super().__init__(message)
-        self.status_code = status_code
+        self.reason = reason
         self.message = message
+
+
+def _mark_cooldown(model: str, reason: int | str) -> None:
+    secs = _COOLDOWN_SECONDS.get(reason, 60.0)
+    if secs <= 0:
+        return
+    with _cooldown_lock:
+        _cooldowns[model] = time.monotonic() + secs
+
+
+def _clear_model_cooldown(model: str) -> None:
+    with _cooldown_lock:
+        _cooldowns.pop(model, None)
+
+
+def clear_cooldowns() -> None:
+    """Clear all temporary per-model cooldowns (called on reconnect/model switch)."""
+    with _cooldown_lock:
+        _cooldowns.clear()
+
+
+def _order_with_cooldowns(candidates: list[str]) -> list[str]:
+    """Prefer healthy models first; if every candidate is cooling down, try earliest-expiring first."""
+    now = time.monotonic()
+    with _cooldown_lock:
+        expired = [m for m, until in _cooldowns.items() if until <= now]
+        for m in expired:
+            _cooldowns.pop(m, None)
+        ready = [m for m in candidates if m not in _cooldowns]
+        if ready:
+            return ready
+        return sorted(candidates, key=lambda m: _cooldowns.get(m, 0.0))
 
 
 SYSTEM_PROMPT = """You are a concise, objective equity research analyst inside Stock Terminal.
@@ -276,6 +323,7 @@ def connect(api_key: str = "", model: str = "", keep_key: bool = False) -> dict:
             "models": models,
             "checked_at": time.time(),
         })
+    clear_cooldowns()
     return status()
 
 
@@ -294,6 +342,7 @@ def set_model(model: str) -> dict:
             models.append(clean)
         cfg["models"] = models
         _write(cfg)
+    clear_cooldowns()
     return status()
 
 
@@ -311,6 +360,7 @@ def refresh_models() -> dict:
         cur["models"] = models
         cur["checked_at"] = time.time()
         _write(cur)
+    clear_cooldowns()
     return status()
 
 
@@ -321,6 +371,7 @@ def disconnect() -> dict:
             PATH.unlink()
         except OSError:
             pass
+    clear_cooldowns()
     return status()
 
 
@@ -352,7 +403,7 @@ def _chat_once(
         try:
             return requests.post(GEMINI_STUDIO_CHAT_URL, headers=_headers(api_key), json=body, timeout=CHAT_TIMEOUT)
         except requests.Timeout:
-            raise AIError("Google AI Studio took too long to reply. Try again in a moment.")
+            raise _RetryableModelError("timeout", f"Model '{use_model}' timed out after {CHAT_TIMEOUT}s.")
         except requests.RequestException:
             raise AIError("Could not reach Google AI Studio. Check your internet connection.")
 
@@ -387,7 +438,10 @@ def _chat_once(
         except ValueError:
             detail = r.text.strip()
         detail = detail[:180]
-        raise AIError(f"Google AI Studio returned HTTP {r.status_code}" + (f": {detail}" if detail else "."))
+        msg = f"Google AI Studio returned HTTP {r.status_code}" + (f": {detail}" if detail else ".")
+        if 500 <= r.status_code < 600:
+            raise _RetryableModelError(r.status_code, msg)
+        raise AIError(msg)
 
     try:
         data = r.json()
@@ -395,10 +449,10 @@ def _chat_once(
         text = ((choices[0] or {}).get("message") or {}).get("content")
         model_used = _clean_model_id(str(data.get("model") or use_model))
     except (ValueError, IndexError, AttributeError, TypeError):
-        raise AIError("Google AI Studio returned an unexpected response format.")
+        raise _RetryableModelError("empty", f"Model '{use_model}' returned an unexpected response format.")
 
     if not isinstance(text, str) or not text.strip():
-        raise AIError("Gemini returned an empty reply. Try generating again.")
+        raise _RetryableModelError("empty", f"Model '{use_model}' returned an empty reply.")
     return text.strip(), model_used
 
 
@@ -410,9 +464,9 @@ def chat(
     max_tokens: int | None = None,
     json_mode: bool | None = None,
     reasoning_effort: str | None = None,
-    fallback_on_429: bool = True,
+    fallback: bool = True,
 ) -> tuple[str, str]:
-    """Call Google AI Studio using task-based routing and automatic 429/404 fallback."""
+    """Call Google AI Studio using task-based routing, automatic fallback, and short per-model cooldowns."""
     cfg = _read()
     api_key = (cfg.get("api_key") or "").strip()
     if not api_key:
@@ -425,13 +479,15 @@ def chat(
     reff = route.get("reasoning_effort", "low") if reasoning_effort is None else reasoning_effort
 
     candidates = resolve_models(task=task, model=model, cfg=cfg)
-    if not fallback_on_429:
+    if not fallback:
         candidates = candidates[:1]
+    else:
+        candidates = _order_with_cooldowns(candidates)
 
-    last_retryable: _RetryableModelError | None = None
+    failures: list[_RetryableModelError] = []
     for candidate in candidates:
         try:
-            return _chat_once(
+            text, model_used = _chat_once(
                 api_key=api_key,
                 use_model=candidate,
                 messages=messages,
@@ -440,13 +496,18 @@ def chat(
                 json_mode=jmode,
                 reasoning_effort=reff,
             )
+            _clear_model_cooldown(candidate)
+            return text, model_used
         except _RetryableModelError as exc:
-            last_retryable = exc
+            _mark_cooldown(candidate, exc.reason)
+            failures.append(exc)
             continue
 
-    if last_retryable and last_retryable.status_code == 429 and len(candidates) > 1:
+    if failures and len(candidates) > 1 and all(f.reason == 429 for f in failures):
         raise AIError("Google AI Studio Free Tier is rate-limited across available models right now. Wait a moment and try again.")
-    raise AIError(last_retryable.message if last_retryable else "Could not reach a Gemini model on Google AI Studio.")
+    if failures and len(candidates) > 1:
+        raise AIError(f"Could not get a reply after trying {len(failures)} models ({failures[-1].message}). Try again in a moment.")
+    raise AIError(failures[-1].message if failures else "Could not reach a Gemini model on Google AI Studio.")
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)

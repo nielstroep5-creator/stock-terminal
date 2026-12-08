@@ -57,7 +57,9 @@ Every AI feature in Stock Terminal maps to a task ID in `stockterminal/ai.py` (`
 
 ## How Routing, Fallback & User Overrides Work
 
-- **Default (`Auto` / `"auto"`):** Each feature uses its assigned `TASK_ROUTES[task]["model"]`. If Google AI Studio returns `HTTP 429` (rate limit) or `HTTP 404` (model unavailable on the account), `ai.chat()` automatically tries the next available model in that task's `fallbacks` list.
-- **Manual override (`Settings > AI > AI model`):** If a user explicitly selects a specific model (for example `gemini-4-hydrogen`), that model is tried first for all tasks, with the task's fallback chain still available if `HTTP 429` is hit.
+- **Default (`Auto` / `"auto"`):** Each feature uses its assigned `TASK_ROUTES[task]["model"]`. If a model fails with `HTTP 429` (rate limit), `HTTP 404` (unavailable/retired), `HTTP 5xx` (overloaded/server error), a per-model timeout (`45s`), or an empty/malformed reply, `ai.chat()` automatically steps down the task's `fallbacks` list until one succeeds.
+- **Short in-memory cooldowns:** A failed model gets a brief cooldown (`5m` for `429`, `15m` for `404`, `60s` for `5xx`/timeout, `30s` for empty reply) so consecutive stock clicks go straight to the healthy fallback instead of re-waiting on the same failing model. If every model in the chain is cooling down, the earliest-expiring models are still retried so recovery is never blocked.
+- **Fail-fast errors:** Bad API keys (`401`/`403`) and offline/DNS connection errors fail immediately without walking the fallback chain.
+- **Manual override (`Settings > AI > AI model`):** If a user explicitly selects a specific model (for example `gemini-4-hydrogen`), that model is tried first for all tasks, with the task's fallback chain still available if it fails.
 - **Transparency:** Every cached/rendered AI output records the exact `model` string returned by Google AI Studio and displays it in the UI badge so the user always knows which model generated the result.
 - **Caching:** Results are cached locally in `ai_cache` (`data/terminal.db`) keyed by `(ticker, kind)` with a `data_hash` so revisiting a stock uses zero API requests.

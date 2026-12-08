@@ -1392,7 +1392,7 @@ def ai_overview_checks():
             ai.PATH = Path(tmp) / "ai.json"
             assert not ai.status()["connected"]
 
-            calls = {"models": [], "mode": "fallback_429"}
+            calls = {"models": [], "mode": "cascade"}
             def _fake_get(url, headers=None, timeout=None):
                 assert url == ai.GEMINI_STUDIO_MODELS_URL
                 assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
@@ -1418,8 +1418,17 @@ def ai_overview_checks():
                 assert "/v1/chat/completions" not in url
                 assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
                 assert body.get("max_tokens", 0) >= 8192
-                if calls["mode"] == "fallback_429" and m == "gemini-3.5-flash-lite":
-                    return _Resp(429, {"error": {"message": "Quota exceeded"}})
+                if calls["mode"] == "cascade":
+                    if m == "gemini-3.5-flash-lite":
+                        return _Resp(429, {"error": {"message": "Quota exceeded"}})
+                    if m == "gemma-4-31b-it":
+                        return _Resp(503, {"error": {"message": "Model overloaded"}})
+                    if m == "gemma-4-26b-a4b-it":
+                        raise ai.requests.Timeout("stalled")
+                    if m == "gemini-3.5-flash":
+                        return _Resp(200, {"model": m, "choices": [{"message": {"content": ""}}]})
+                if calls["mode"] == "auth_fail":
+                    return _Resp(401, {"error": {"message": "Invalid key"}})
                 if calls["mode"] == "hydrogen_retry" and m == "gemini-4-hydrogen" and "reasoning_effort" in body:
                     assert body["reasoning_effort"] == "low"
                     return _Resp(400, {"error": {"message": "reasoning_effort unsupported"}})
@@ -1443,11 +1452,32 @@ def ai_overview_checks():
                 before = ai.get_overview("ACME", conn=conn)
                 assert before["connected"] and not before["cached"] and before["model"] == "gemini-3.5-flash-lite"
 
-                # 429 on gemini-3.5-flash-lite automatically falls back to gemma-4-31b-it
+                # Full cascade: 429 -> 503 -> timeout -> empty reply -> succeeds on gemini-3.6-flash
                 gen = ai.generate_overview("ACME", conn=conn)
-                assert gen["cached"] and gen["model"] == "gemma-4-31b-it"
-                assert calls["models"] == ["gemini-3.5-flash-lite", "gemma-4-31b-it"]
+                assert gen["cached"] and gen["model"] == "gemini-3.6-flash"
+                assert calls["models"] == [
+                    "gemini-3.5-flash-lite",
+                    "gemma-4-31b-it",
+                    "gemma-4-26b-a4b-it",
+                    "gemini-3.5-flash",
+                    "gemini-3.6-flash",
+                ]
                 assert gen["overview"]["headline"] == "Strong cloud growth at 24x P/E."
+
+                # Cooldown skips the 4 failed models immediately on the next call (hits gemini-3.6-flash directly)
+                calls["models"].clear()
+                gen_cool = ai.generate_overview("ACME", conn=conn)
+                assert gen_cool["model"] == "gemini-3.6-flash" and calls["models"] == ["gemini-3.6-flash"]
+
+                # 401 auth error fails fast without walking the fallback chain
+                ai.clear_cooldowns()
+                calls["models"].clear()
+                calls["mode"] = "auth_fail"
+                try:
+                    ai.generate_overview("ACME", conn=conn)
+                    raise AssertionError("expected AIError on 401")
+                except ai.AIError:
+                    assert calls["models"] == ["gemini-3.5-flash-lite"]
 
                 # Manual override to gemini-4-hydrogen + reasoning_effort retry + refresh keeps override
                 st_sw = ai.set_model("gemini-4-hydrogen")
@@ -1475,6 +1505,7 @@ def ai_overview_checks():
                 disc = ai.disconnect()
                 assert not disc["connected"]
     finally:
+        ai.clear_cooldowns()
         ai.PATH = old_path
         conn.close()
 
@@ -1483,7 +1514,7 @@ def ai_overview_checks():
     for leak in ("secret12345678", "ya29.a0AfH6SM", "1//0gRefreshToken", "AIzaSyTopSecret9999"):
         assert leak not in scrubbed, f"report.scrub leaked {leak!r}: {scrubbed}"
 
-    return "context packet, task-based routing, 429 fallback, reasoning_effort retry, ai_cache staleness and secret scrubbing ok"
+    return "context packet, task routing, 429/503/timeout/empty fallback + cooldowns, auth fail-fast, ai_cache staleness and scrubbing ok"
 
 
 def main():
