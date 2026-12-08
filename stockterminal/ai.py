@@ -915,17 +915,17 @@ def _build_ollama_exec_code(messages: list[dict], model: str, temperature: float
         "_m = _req['model']\n"
         "if _m not in _have and (_m + ':latest') not in _have:\n"
         "    _run(['ollama', 'pull', _m])\n"
-        "_body = {'model': _m, 'messages': _req['messages'], 'stream': False, 'temperature': _req['temperature'], 'max_tokens': _req['max_tokens']}\n"
+        "_body = {'model': _m, 'messages': _req['messages'], 'stream': False, 'think': False, 'options': {'temperature': _req['temperature'], 'num_predict': _req['max_tokens'], 'num_ctx': 8192}}\n"
         "if _req.get('json_mode'):\n"
-        "    _body['response_format'] = {'type': 'json_object'}\n"
-        "_r = requests.post('http://127.0.0.1:11434/v1/chat/completions', json=_body, timeout=240)\n"
-        "if _r.status_code in (400, 422) and 'response_format' in _body:\n"
-        "    _body.pop('response_format', None)\n"
-        "    _r = requests.post('http://127.0.0.1:11434/v1/chat/completions', json=_body, timeout=240)\n"
+        "    _body['format'] = 'json'\n"
+        "_r = requests.post('http://127.0.0.1:11434/api/chat', json=_body, timeout=180)\n"
+        "if _r.status_code in (400, 422) and ('think' in _body or 'format' in _body):\n"
+        "    _body.pop('think', None)\n"
+        "    _r = requests.post('http://127.0.0.1:11434/api/chat', json=_body, timeout=180)\n"
         "if _r.status_code != 200:\n"
         "    raise RuntimeError(f'Ollama HTTP {_r.status_code}: {_r.text[:300]}')\n"
         "_j = _r.json()\n"
-        "_txt = (((_j.get('choices') or [{}])[0] or {}).get('message') or {}).get('content') or ''\n"
+        "_txt = ((_j.get('message') or {}).get('content')) or ''\n"
         f"print({_RESULT_MARKER!r} + json.dumps({{'model': _j.get('model') or _m, 'text': str(_txt)}}, ensure_ascii=False))\n"
     )
 
@@ -1075,10 +1075,11 @@ def _colab_mcp_chat(cfg: dict, messages: list[dict], model: str = "", temperatur
     runtime_name = _ensure_warm_mcp_runtime(cfg, mcp)
     try:
         stdout, result = _exec_mcp_code(mcp, runtime_name, code, timeout=MCP_EXEC_TIMEOUT)
-    except AIError:
-        if not reused:
+    except AIError as e:
+        stale_rt = reused or ("not found" in str(e).lower())
+        if not stale_rt:
             raise
-        # A previously warm runtime may have been reclaimed by Colab; tear down state and retry once cleanly.
+        # A previously warm or listed runtime was reclaimed by Colab; tear down state and retry once cleanly.
         with _mcp_lock:
             _cancel_idle_timer_locked()
             _mcp_state.update({"state": "stopped", "runtime_name": "", "ollama_ready": False, "model_loaded": ""})
