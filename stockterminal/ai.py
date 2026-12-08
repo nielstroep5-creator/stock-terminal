@@ -1,9 +1,14 @@
-"""AI Overview backend for Stock Terminal (Google AI Studio / Gemini API).
+"""AI backend for Stock Terminal (Google AI Studio / Gemini API, task-based routing).
 
 Uses Google AI Studio's OpenAI-compatible endpoint directly:
   https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
 with `Authorization: Bearer <API_KEY>`. Works with a free, unbilled Google AI Studio key
 (aistudio.google.com) without touching any Google Cloud billing account.
+
+Each AI feature registers a task in `TASK_ROUTES` (documented in `AI_ROUTING.md`) with a
+primary Free Tier model matched to its quality/quota trade-off plus an ordered `429`
+fallback chain. Users default to `auto` (task-based routing) and may optionally override
+the model in Settings -> AI.
 
 Your API key stays strictly in `data/ai.json` on this machine (`0600` on Linux/macOS,
 git-ignored, never sent back to the browser). Generated overviews are cached locally in
@@ -25,8 +30,10 @@ PATH = DATA_DIR / "ai.json"
 GEMINI_STUDIO_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GEMINI_STUDIO_CHAT_URL = f"{GEMINI_STUDIO_BASE_URL}/chat/completions"
 GEMINI_STUDIO_MODELS_URL = f"{GEMINI_STUDIO_BASE_URL}/models"
-GEMINI_STUDIO_DEFAULT_MODEL = "gemini-4-hydrogen"
-# Ranked clean text/reasoning models verified on Google AI Studio Free Tier (best first).
+AUTO_MODEL = "auto"
+GEMINI_STUDIO_DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+# Ranked clean text/reasoning models verified on Google AI Studio Free Tier (best reasoning first).
 GEMINI_STUDIO_MODELS = [
     "gemini-4-hydrogen",
     "gemini-3.6-flash",
@@ -35,7 +42,26 @@ GEMINI_STUDIO_MODELS = [
     "gemma-4-31b-it",
     "gemma-4-26b-a4b-it",
 ]
-_CURATED_SET = set(GEMINI_STUDIO_MODELS)
+
+# Task-based routing registry. See AI_ROUTING.md before adding a new task or changing models.
+TASK_ROUTES: dict[str, dict] = {
+    "overview": {
+        "label": "Stock overview",
+        "model": "gemini-3.5-flash-lite",
+        "fallbacks": [
+            "gemma-4-31b-it",
+            "gemma-4-26b-a4b-it",
+            "gemini-3.5-flash",
+            "gemini-3.6-flash",
+            "gemini-4-hydrogen",
+        ],
+        "temperature": 0.25,
+        "max_tokens": 8192,
+        "json_mode": True,
+        "reasoning_effort": "low",
+        "reason": "High-volume daily stock briefs (~500 RPD on 3.5 Flash-Lite, Gemma 4 high-quota fallback).",
+    },
+}
 
 HEALTH_TIMEOUT = 20
 CHAT_TIMEOUT = 240
@@ -47,6 +73,15 @@ _inflight_guard = threading.Lock()
 
 class AIError(Exception):
     """A plain-English error message safe to display directly in the UI."""
+
+
+class _RetryableModelError(Exception):
+    """Internal signal for 429/404 responses that can fall back to the next routed model."""
+
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
 
 
 SYSTEM_PROMPT = """You are a concise, objective equity research analyst inside Stock Terminal.
@@ -111,7 +146,61 @@ def _clean_model_id(raw: str) -> str:
     s = (raw or "").strip()
     if s.startswith("models/"):
         s = s[7:]
+    if s.lower() == AUTO_MODEL:
+        return AUTO_MODEL
     return s
+
+
+def _available_models(cfg: dict) -> list[str]:
+    """Curated ranked models present on this account."""
+    raw_models = cfg.get("models") if isinstance(cfg.get("models"), list) else []
+    available = {_clean_model_id(str(m or "")) for m in raw_models if m}
+    available.discard(AUTO_MODEL)
+    models = [m for m in GEMINI_STUDIO_MODELS if not available or m in available] or list(GEMINI_STUDIO_MODELS)
+    saved = _clean_model_id(cfg.get("model") or "")
+    if saved and saved != AUTO_MODEL and saved not in models:
+        models.insert(0, saved)
+    return models
+
+
+def resolve_models(task: str = "overview", model: str = "", cfg: dict | None = None) -> list[str]:
+    """Return the ordered [primary, *fallbacks] model chain for a task, honoring any manual override."""
+    route = TASK_ROUTES.get(task) or TASK_ROUTES["overview"]
+    cfg = cfg if cfg is not None else _read()
+
+    explicit = _clean_model_id(model)
+    saved = _clean_model_id(cfg.get("model") or "")
+    override = explicit if explicit and explicit != AUTO_MODEL else (saved if saved and saved != AUTO_MODEL else "")
+
+    raw_chain = ([override] if override else []) + [route["model"], *route.get("fallbacks", [])]
+    deduped: list[str] = []
+    for m in raw_chain:
+        cm = _clean_model_id(m)
+        if cm and cm != AUTO_MODEL and cm not in deduped:
+            deduped.append(cm)
+
+    raw_models = cfg.get("models") if isinstance(cfg.get("models"), list) else []
+    available = {_clean_model_id(str(m or "")) for m in raw_models if m}
+    available.discard(AUTO_MODEL)
+    if available:
+        filtered = [m for m in deduped if m in available or (override and m == override)]
+        if filtered:
+            return filtered
+    return deduped or [GEMINI_STUDIO_DEFAULT_MODEL]
+
+
+def _routes_summary(cfg: dict) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for task_id, r in TASK_ROUTES.items():
+        chain = resolve_models(task_id, cfg=cfg)
+        out[task_id] = {
+            "label": r["label"],
+            "model": chain[0],
+            "default_model": r["model"],
+            "fallbacks": chain[1:],
+            "reason": r["reason"],
+        }
+    return out
 
 
 def status() -> dict:
@@ -119,27 +208,22 @@ def status() -> dict:
     cfg = _read()
     api_key = (cfg.get("api_key") or "").strip()
     connected = bool(api_key)
-    model = _clean_model_id(cfg.get("model") or "") or (GEMINI_STUDIO_DEFAULT_MODEL if connected else "")
-    raw_models = cfg.get("models") if isinstance(cfg.get("models"), list) else []
-    available = {_clean_model_id(str(m or "")) for m in raw_models if m}
-    models = []
-    if connected:
-        # Keep only the clean ranked models (strips legacy, audio/TTS, image, robotics, and preview clutter).
-        models = [m for m in GEMINI_STUDIO_MODELS if not available or m in available] or list(GEMINI_STUDIO_MODELS)
-        if model and model not in models:
-            models.insert(0, model)
+    model = _clean_model_id(cfg.get("model") or "") or (AUTO_MODEL if connected else "")
+    models = _available_models(cfg) if connected else []
+    routes = _routes_summary(cfg) if connected else {}
 
     return {
         "connected": connected,
         "model": model if connected else "",
-        "models": models if connected else [],
+        "models": models,
+        "routes": routes,
         "key_last4": api_key[-4:] if len(api_key) >= 4 else ("****" if api_key else ""),
         "checked_at": cfg.get("checked_at") if connected else None,
     }
 
 
 def _probe(api_key: str, model: str = "") -> tuple[str, list[str]]:
-    """Verify a Google AI Studio key against /v1beta/openai/models and return (model, ranked_models)."""
+    """Verify a Google AI Studio key against /v1beta/openai/models and return (mode_or_model, ranked_models)."""
     key = (api_key or "").strip()
     if not key or len(key) < 12 or any(ch.isspace() for ch in key):
         raise AIError("Paste your Google AI Studio API key (free at aistudio.google.com).")
@@ -164,7 +248,7 @@ def _probe(api_key: str, model: str = "") -> tuple[str, list[str]]:
         for item in data if isinstance(data, list) else []:
             if isinstance(item, dict):
                 mid = _clean_model_id(str(item.get("id") or ""))
-                if mid:
+                if mid and mid != AUTO_MODEL:
                     discovered.add(mid)
     except (ValueError, AttributeError):
         pass
@@ -172,8 +256,8 @@ def _probe(api_key: str, model: str = "") -> tuple[str, list[str]]:
     # Strictly filter to our curated ranked list of verified text/reasoning models present on this account.
     models = [m for m in GEMINI_STUDIO_MODELS if not discovered or m in discovered] or list(GEMINI_STUDIO_MODELS)
 
-    chosen = _clean_model_id(model) or models[0]
-    if chosen not in models:
+    chosen = _clean_model_id(model) or AUTO_MODEL
+    if chosen != AUTO_MODEL and chosen not in models:
         models.insert(0, chosen)
     return chosen, models
 
@@ -196,17 +280,17 @@ def connect(api_key: str = "", model: str = "", keep_key: bool = False) -> dict:
 
 
 def set_model(model: str) -> dict:
-    """Switch the active Gemini model."""
+    """Switch between task-based routing ('auto') or a specific manual model override."""
     clean = _clean_model_id(model)
     if not clean or len(clean) > 120:
-        raise AIError("Choose or enter a valid Gemini model name.")
+        raise AIError("Choose Auto (task-based) or a valid Gemini model name.")
     with _lock:
         cfg = _read()
         if not (cfg.get("api_key") or "").strip():
             raise AIError("Connect Google AI Studio first.")
         cfg["model"] = clean
-        models = list(cfg.get("models") or [])
-        if clean not in models:
+        models = [m for m in (cfg.get("models") or []) if _clean_model_id(str(m or "")) != AUTO_MODEL]
+        if clean != AUTO_MODEL and clean not in models:
             models.append(clean)
         cfg["models"] = models
         _write(cfg)
@@ -240,21 +324,15 @@ def disconnect() -> dict:
     return status()
 
 
-def chat(
+def _chat_once(
+    api_key: str,
+    use_model: str,
     messages: list[dict],
-    model: str = "",
-    temperature: float = 0.25,
-    max_tokens: int = 8192,
-    json_mode: bool = True,
-    reasoning_effort: str = "low",
+    temperature: float,
+    max_tokens: int,
+    json_mode: bool,
+    reasoning_effort: str,
 ) -> tuple[str, str]:
-    """Call Google AI Studio directly at https://generativelanguage.googleapis.com/v1beta/openai/chat/completions."""
-    cfg = _read()
-    api_key = (cfg.get("api_key") or "").strip()
-    if not api_key:
-        raise AIError("No Google AI Studio API key is saved yet. Add your free key in Settings -> AI.")
-    use_model = _clean_model_id(model or cfg.get("model") or GEMINI_STUDIO_DEFAULT_MODEL)
-
     # Google's OpenAI-compatible endpoint counts internal thinking tokens + visible output together
     # inside max_tokens, so reasoning models (gemini-4-hydrogen) need generous headroom.
     # reasoning_effort="low" cuts gemini-4-hydrogen overview latency from ~39s down to ~7s.
@@ -289,9 +367,15 @@ def chat(
     if r.status_code in (401, 403):
         raise AIError("Google AI Studio rejected the saved API key. Update it in Settings -> AI.")
     if r.status_code == 404:
-        raise AIError(f"Model '{use_model}' was not found on Google AI Studio. Pick another model in Settings -> AI.")
+        raise _RetryableModelError(
+            404,
+            f"Model '{use_model}' was not found on Google AI Studio. Pick another model in Settings -> AI.",
+        )
     if r.status_code == 429:
-        raise AIError("Google AI Studio Free Tier is rate-limited right now. Wait a moment and try again.")
+        raise _RetryableModelError(
+            429,
+            "Google AI Studio Free Tier is rate-limited right now. Wait a moment and try again.",
+        )
     if r.status_code != 200:
         detail = ""
         try:
@@ -316,6 +400,53 @@ def chat(
     if not isinstance(text, str) or not text.strip():
         raise AIError("Gemini returned an empty reply. Try generating again.")
     return text.strip(), model_used
+
+
+def chat(
+    messages: list[dict],
+    task: str = "overview",
+    model: str = "",
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    json_mode: bool | None = None,
+    reasoning_effort: str | None = None,
+    fallback_on_429: bool = True,
+) -> tuple[str, str]:
+    """Call Google AI Studio using task-based routing and automatic 429/404 fallback."""
+    cfg = _read()
+    api_key = (cfg.get("api_key") or "").strip()
+    if not api_key:
+        raise AIError("No Google AI Studio API key is saved yet. Add your free key in Settings -> AI.")
+
+    route = TASK_ROUTES.get(task) or TASK_ROUTES["overview"]
+    temp = route["temperature"] if temperature is None else temperature
+    mtok = route["max_tokens"] if max_tokens is None else max_tokens
+    jmode = route["json_mode"] if json_mode is None else json_mode
+    reff = route.get("reasoning_effort", "low") if reasoning_effort is None else reasoning_effort
+
+    candidates = resolve_models(task=task, model=model, cfg=cfg)
+    if not fallback_on_429:
+        candidates = candidates[:1]
+
+    last_retryable: _RetryableModelError | None = None
+    for candidate in candidates:
+        try:
+            return _chat_once(
+                api_key=api_key,
+                use_model=candidate,
+                messages=messages,
+                temperature=temp,
+                max_tokens=mtok,
+                json_mode=jmode,
+                reasoning_effort=reff,
+            )
+        except _RetryableModelError as exc:
+            last_retryable = exc
+            continue
+
+    if last_retryable and last_retryable.status_code == 429 and len(candidates) > 1:
+        raise AIError("Google AI Studio Free Tier is rate-limited across available models right now. Wait a moment and try again.")
+    raise AIError(last_retryable.message if last_retryable else "Could not reach a Gemini model on Google AI Studio.")
 
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -389,7 +520,9 @@ def _ticker_lock(ticker: str) -> threading.Lock:
 def get_overview(ticker: str, conn=None) -> dict:
     """Return cached overview from ai_cache (offline, never contacts Google AI Studio)."""
     t = (ticker or "").strip().upper()
+    cfg = _read()
     st = status()
+    planned_model = resolve_models("overview", cfg=cfg)[0] if st["connected"] else ""
     if not t:
         return {"ticker": t, "connected": st["connected"], "cached": False, "overview": None}
 
@@ -405,7 +538,7 @@ def get_overview(ticker: str, conn=None) -> dict:
                 "ticker": t,
                 "connected": st["connected"],
                 "cached": False,
-                "model": st["model"],
+                "model": planned_model,
                 "overview": None,
                 "created_at": None,
                 "data_changed": False,
@@ -431,7 +564,7 @@ def get_overview(ticker: str, conn=None) -> dict:
 
 
 def generate_overview(ticker: str, conn=None) -> dict:
-    """Build verified local context, call Google AI Studio, and store in ai_cache."""
+    """Build verified local context, call Google AI Studio via the 'overview' route, and store in ai_cache."""
     t = (ticker or "").strip().upper()
     if not t:
         raise AIError("Give a valid stock ticker.")
@@ -454,7 +587,7 @@ def generate_overview(ticker: str, conn=None) -> dict:
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": user_prompt},
                 ],
-                json_mode=True,
+                task="overview",
             )
             overview = parse_overview(text)
             now = time.time()

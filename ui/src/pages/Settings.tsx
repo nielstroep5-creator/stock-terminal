@@ -52,8 +52,8 @@ const ROWS: Row[] = [
   { id: 'sec_email', section: 'data', name: 'Contact email for the SEC', desc: 'The SEC asks for one on every download. It stays on this computer.' },
   { id: 't212', section: 'data', name: 'Trading 212', desc: 'Connect your account to see your portfolio.' },
   { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.' },
-  { id: 'ai_server', section: 'ai', name: 'Google AI Studio', desc: 'Connect a free, unbilled Google AI Studio API key (aistudio.google.com) to generate AI stock overviews.' },
-  { id: 'ai_model', section: 'ai', name: 'AI model', desc: 'Choose which Gemini model generates AI overviews.' },
+  { id: 'ai_server', section: 'ai', name: 'Google AI Studio', desc: 'Connect a free, unbilled Google AI Studio API key (aistudio.google.com) to power AI features.' },
+  { id: 'ai_model', section: 'ai', name: 'AI model', desc: 'Auto picks the best free model per task (for example, gemini-3.5-flash-lite for stock overviews) and falls back automatically if rate-limited. Or choose one model to override.' },
   { id: 'ai_auto_overview', section: 'ai', name: 'Auto-generate AI overview', desc: 'Generate an AI overview automatically when you open a stock that does not have one cached yet. Off: click Generate on each stock.' },
   { id: 'alerts_rules', section: 'alerts', name: 'Alert rules', desc: 'What you hear about: price limits, big daily moves, results, dividend cuts, analysts. Price limits and moves are checked every 5 minutes while markets are open.' },
   { id: 'alerts_limits', section: 'alerts', name: 'Price limits per stock', desc: 'Every price limit, own daily-move % and muted stock in one table. Or use the bell on a stock page.' },
@@ -290,12 +290,25 @@ function HiddenField() {
   )
 }
 
+type AiRoute = {
+  label: string
+  model: string
+  default_model: string
+  fallbacks: string[]
+  reason: string
+}
+
 type AiStatus = {
   connected: boolean
   model: string
   models?: string[]
+  routes?: Record<string, AiRoute>
   key_last4: string
   checked_at?: number | null
+}
+
+function aiModelLabel(model?: string) {
+  return !model || model === 'auto' ? 'Auto (task-based)' : model
 }
 
 /** Google AI Studio API key setup (data/ai.json; key stays strictly on the server). */
@@ -326,7 +339,7 @@ function AiField() {
       setApiKey('')
       setModel('')
       setEditing(false)
-      setMsg({ ok: true, text: `Connected (${r.model}). Ready to generate AI overviews.` })
+      setMsg({ ok: true, text: `Connected (${aiModelLabel(r.model)}). Ready to generate AI overviews.` })
       after()
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
@@ -341,7 +354,7 @@ function AiField() {
     setMsg(null)
     try {
       const r = await api.put<AiStatus>('/api/ai/connect', { keep_key: true })
-      setMsg({ ok: true, text: `Connection verified (${r.model}).` })
+      setMsg({ ok: true, text: `Connection verified (${aiModelLabel(r.model)}).` })
       after()
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
@@ -382,7 +395,7 @@ function AiField() {
         <Input
           value={model}
           onChange={(e) => setModel(e.target.value)}
-          placeholder="Model (blank = gemini-4-hydrogen)"
+          placeholder="Model (blank = Auto, task-based)"
           spellCheck={false}
           autoComplete="off"
           aria-label="AI model name"
@@ -409,7 +422,7 @@ function AiField() {
     <div className="flex w-[340px] max-w-full flex-col gap-2 text-[13px]">
       <div>
         <span className="font-semibold text-up">Connected</span>
-        {s.model && <> · <span className="font-medium">{s.model}</span></>}
+        <> · <span className="font-medium">{aiModelLabel(s.model)}</span></>
         <div className="text-xs text-muted-foreground">API key …{s.key_last4}</div>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -439,17 +452,18 @@ function AiModelField() {
   if (!s) return null
   if (!s.connected) return <span className="text-xs text-muted-foreground">Connect Google AI Studio first.</span>
 
-  const models = s.models?.length ? s.models : s.model ? [s.model] : []
+  const models = s.models?.length ? s.models : s.model && s.model !== 'auto' ? [s.model] : []
+  const routes = Object.entries(s.routes ?? {})
 
   const selectModel = async (next: string) => {
-    if (!next || next === s.model) return
+    if (!next || next === (s.model || 'auto')) return
     setBusy(true)
     setMsg(null)
     try {
       const r = await api.put<AiStatus>('/api/ai/model', { model: next })
       qc.setQueryData(['ai', 'status'], r)
       void qc.invalidateQueries({ queryKey: ['ai', 'overview'] })
-      setMsg({ ok: true, text: `Switched to ${r.model}.` })
+      setMsg({ ok: true, text: `Switched to ${aiModelLabel(r.model)}.` })
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
     } finally {
@@ -477,24 +491,34 @@ function AiModelField() {
         <select
           id="set-ai_model"
           aria-label="AI model"
-          disabled={busy || models.length === 0}
-          value={s.model || models[0] || ''}
+          disabled={busy}
+          value={s.model || 'auto'}
           onChange={(e) => void selectModel(e.target.value)}
           className="h-8.5 w-full min-w-0 flex-1 rounded-md border bg-card px-2.5 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50"
         >
-          {models.length === 0 && <option value="">No models reported</option>}
+          <option value="auto">Auto (task-based routing)</option>
           {models.map((m) => (
             <option key={m} value={m}>
               {m}
             </option>
           ))}
         </select>
-        <Hint label="Refresh available models from your AI server">
+        <Hint label="Refresh available models from Google AI Studio">
           <Button type="button" size="icon" disabled={busy} aria-label="Refresh available models" onClick={() => void refresh()}>
             <RefreshCw className={cn(busy && 'animate-spin')} />
           </Button>
         </Hint>
       </div>
+      {routes.length > 0 && (
+        <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+          {routes.map(([id, route]) => (
+            <div key={id}>
+              <span>{route.label}: </span>
+              <span className="font-mono text-foreground">{route.model}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
     </div>
   )

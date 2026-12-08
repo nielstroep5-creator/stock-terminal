@@ -1392,7 +1392,7 @@ def ai_overview_checks():
             ai.PATH = Path(tmp) / "ai.json"
             assert not ai.status()["connected"]
 
-            calls = {"n": 0}
+            calls = {"models": [], "mode": "fallback_429"}
             def _fake_get(url, headers=None, timeout=None):
                 assert url == ai.GEMINI_STUDIO_MODELS_URL
                 assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
@@ -1411,16 +1411,20 @@ def ai_overview_checks():
                 ]})
 
             def _fake_post(url, headers=None, json=None, timeout=None):
-                calls["n"] += 1
+                body = json or {}
+                m = body.get("model") or ""
+                calls["models"].append(m)
                 assert url == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
                 assert "/v1/chat/completions" not in url
                 assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
-                assert (json or {}).get("max_tokens", 0) >= 8192
-                if calls["n"] == 1:
-                    assert (json or {}).get("reasoning_effort") == "low"
+                assert body.get("max_tokens", 0) >= 8192
+                if calls["mode"] == "fallback_429" and m == "gemini-3.5-flash-lite":
+                    return _Resp(429, {"error": {"message": "Quota exceeded"}})
+                if calls["mode"] == "hydrogen_retry" and m == "gemini-4-hydrogen" and "reasoning_effort" in body:
+                    assert body["reasoning_effort"] == "low"
                     return _Resp(400, {"error": {"message": "reasoning_effort unsupported"}})
                 return _Resp(200, {
-                    "model": (json or {}).get("model") or "gemini-4-hydrogen",
+                    "model": m,
                     "choices": [{
                         "message": {
                             "content": '{"headline":"Strong cloud growth at 24x P/E.","snapshot":"Revenue reached $5.00B (+16.0% YoY).","valuation":"Trades at 24.0x P/E and 18.5x EV/EBITDA.","strengths":["$2.00B net cash balance sheet"],"risks":["Single-product concentration"],"catalysts":["Acme launches AI suite"]}'
@@ -1430,22 +1434,34 @@ def ai_overview_checks():
 
             with patch.object(ai.requests, "get", side_effect=_fake_get), patch.object(ai.requests, "post", side_effect=_fake_post):
                 st = ai.connect(api_key="AIzaSyFakeFreeKey9999")
-                assert st["connected"] and st["model"] == "gemini-4-hydrogen"
+                assert st["connected"] and st["model"] == "auto"
                 assert st["models"] == ai.GEMINI_STUDIO_MODELS  # exact ranked list, zero audio/image/robotics junk
+                assert st["routes"]["overview"]["model"] == "gemini-3.5-flash-lite"
                 assert st["key_last4"] == "9999" and "AIzaSyFakeFreeKey9999" not in json.dumps(st)
 
-                st_sw = ai.set_model("gemini-3.6-flash")
-                assert st_sw["model"] == "gemini-3.6-flash"
-                st_ref = ai.refresh_models()
-                assert st_ref["model"] == "gemini-3.6-flash" and st_ref["models"] == ai.GEMINI_STUDIO_MODELS
-                ai.set_model("gemini-4-hydrogen")
-
+                # Uncached overview reports the routed primary model (not 'auto')
                 before = ai.get_overview("ACME", conn=conn)
-                assert before["connected"] and not before["cached"]
+                assert before["connected"] and not before["cached"] and before["model"] == "gemini-3.5-flash-lite"
 
+                # 429 on gemini-3.5-flash-lite automatically falls back to gemma-4-31b-it
                 gen = ai.generate_overview("ACME", conn=conn)
-                assert gen["cached"] and calls["n"] == 2 and gen["model"] == "gemini-4-hydrogen"
+                assert gen["cached"] and gen["model"] == "gemma-4-31b-it"
+                assert calls["models"] == ["gemini-3.5-flash-lite", "gemma-4-31b-it"]
                 assert gen["overview"]["headline"] == "Strong cloud growth at 24x P/E."
+
+                # Manual override to gemini-4-hydrogen + reasoning_effort retry + refresh keeps override
+                st_sw = ai.set_model("gemini-4-hydrogen")
+                assert st_sw["model"] == "gemini-4-hydrogen" and st_sw["routes"]["overview"]["model"] == "gemini-4-hydrogen"
+                st_ref = ai.refresh_models()
+                assert st_ref["model"] == "gemini-4-hydrogen" and st_ref["models"] == ai.GEMINI_STUDIO_MODELS
+                calls["models"].clear()
+                calls["mode"] = "hydrogen_retry"
+                gen2 = ai.generate_overview("ACME", conn=conn)
+                assert gen2["model"] == "gemini-4-hydrogen" and calls["models"] == ["gemini-4-hydrogen", "gemini-4-hydrogen"]
+
+                # Switching back to auto restores task-based routing
+                st_auto = ai.set_model("auto")
+                assert st_auto["model"] == "auto" and st_auto["routes"]["overview"]["model"] == "gemini-3.5-flash-lite"
 
                 cached = ai.get_overview("ACME", conn=conn)
                 assert cached["cached"] and not cached["data_changed"]
@@ -1467,7 +1483,7 @@ def ai_overview_checks():
     for leak in ("secret12345678", "ya29.a0AfH6SM", "1//0gRefreshToken", "AIzaSyTopSecret9999"):
         assert leak not in scrubbed, f"report.scrub leaked {leak!r}: {scrubbed}"
 
-    return "context packet, Google AI Studio routing/models, response_format fallback, ai_cache staleness and secret masking/scrubbing ok"
+    return "context packet, task-based routing, 429 fallback, reasoning_effort retry, ai_cache staleness and secret scrubbing ok"
 
 
 def main():

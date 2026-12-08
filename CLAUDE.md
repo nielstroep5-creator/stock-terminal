@@ -74,6 +74,7 @@ pull requests. Follow these rules so the app keeps working for everyone who down
     app (`pf_alerts`) and on the phone (ntfy); run by `daily.py` and "Check now"; rules in prefs `alerts` / `alerts_stock`
   - `intraday.py`: the 1D / 5D price charts (Yahoo minute prices incl. pre-market and after hours, in memory only), `/api/intraday/{symbol}`
   - `news.py`: news per stock from Yahoo (stock page Overview, holding page), cached half an hour in `news_cache`
+  - `ai.py` + `ai_context.py`: Google AI Studio (Free Tier) client, task-based model routing (`TASK_ROUTES`), `429` fallback chain, and grounded local fact-packet builder (`ai_cache` in `data/terminal.db`, key in `data/ai.json`). **Before adding any new AI feature, read `AI_ROUTING.md` and research the best Free Tier model and rate limits for that task.**
   - `summary.py`: the morning / weekly summary to the phone (holdings, movers, the week ahead), sent after the alerts check
   - `logos.py`: company logos (GitHub logo set by ticker, else the website icon), cached in `data/logos/`, served at `/api/logo/{t}`
   - `screener.py`: the Screener page (one row per company with ~75 numbers, kept in memory; filtering happens in the screen)
