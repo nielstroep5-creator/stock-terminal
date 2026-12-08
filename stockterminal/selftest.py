@@ -1387,9 +1387,10 @@ def ai_overview_checks():
     assert any("Acme launches AI suite" in h for h in ctx1["packet"]["recent_news"])
 
     class _Resp:
-        def __init__(self, status_code, data):
+        def __init__(self, status_code, data, headers=None):
             self.status_code = status_code
             self._data = data
+            self.headers = headers or {"content-type": "application/json"}
             self.text = json.dumps(data) if isinstance(data, dict) else str(data)
         def json(self):
             if not isinstance(self._data, dict):
@@ -1454,14 +1455,89 @@ def ai_overview_checks():
 
                 disc = ai.disconnect()
                 assert not disc["connected"]
+
+            # 4. Colab Headless API (MCP) provider: OAuth refresh -> create_runtime -> execute_code -> delete_runtime
+            mcp_trace = []
+            fail_exec = {"on": False}
+
+            def _fake_mcp_post(url, headers=None, data=None, json=None, timeout=None):
+                if url == ai.GOOGLE_OAUTH_TOKEN_URL:
+                    assert data["grant_type"] == "refresh_token"
+                    assert data["client_id"] == "cid-1234567890" and data["refresh_token"] == "1//refresh-secret-5555"
+                    mcp_trace.append("oauth_refresh")
+                    return _Resp(200, {"access_token": "ya29.fake-access-token", "expires_in": 3600})
+                assert url == ai.COLAB_MCP_URL
+                assert headers.get("Authorization") == "Bearer ya29.fake-access-token"
+                method = (json or {}).get("method")
+                if method == "initialize":
+                    mcp_trace.append("initialize")
+                    return _Resp(
+                        200,
+                        {"jsonrpc": "2.0", "id": json["id"], "result": {"protocolVersion": ai.MCP_PROTOCOL_VERSION}},
+                        headers={"content-type": "application/json", "Mcp-Session-Id": "sess-xyz"},
+                    )
+                if method == "notifications/initialized":
+                    return _Resp(202, "")
+                assert headers.get("Mcp-Session-Id") == "sess-xyz"
+                tool = json["params"]["name"]
+                args = json["params"]["arguments"]
+                mcp_trace.append(tool)
+                if tool == "list_runtime_specs":
+                    # Test SSE response parsing
+                    sse_payload = {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"runtimeSpecs":[{"runtimeSpec":{"variant":"VARIANT_CPU","accelerator":"NONE","shape":"SHAPE_STANDARD"},"eligible":true}]}'}]}}
+                    return _Resp(200, "event: message\ndata: " + __import__("json").dumps(sse_payload) + "\n\n", headers={"content-type": "text/event-stream"})
+                if tool == "create_runtime":
+                    assert args["runtime"]["runtimeSpec"]["variant"] == "VARIANT_CPU"
+                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"name":"runtimes/rt-headless-1"}'}]}})
+                if tool == "execute_code":
+                    assert args["runtime"] == "runtimes/rt-headless-1"
+                    if fail_exec["on"]:
+                        return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"stdout":"","executionError":{"ename":"RuntimeError","evalue":"simulated boom"}}'}]}})
+                    inner = __import__("json").dumps({
+                        "model": "google/gemini-3.8-flash",
+                        "models": ["google/gemini-3.5-flash-lite", "google/gemini-3.8-flash"],
+                        "text": '{"headline":"Headless Colab MCP overview.","snapshot":"Revenue $6.00B.","valuation":"24x P/E.","strengths":["Net cash"],"risks":["Competition"],"catalysts":["AI launch"]}',
+                    })
+                    exec_out = __import__("json").dumps({"stdout": ai._RESULT_MARKER + inner + "\n", "stderr": "", "executionError": None})
+                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": exec_out}]}})
+                if tool == "delete_runtime":
+                    assert args["name"] == "runtimes/rt-headless-1"
+                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": "{}"}]}})
+                raise AssertionError(f"unexpected MCP tool: {tool}")
+
+            cred_blob = json.dumps({"client_id": "cid-1234567890", "client_secret": "csec-super-secret", "refresh_token": "1//refresh-secret-5555"})
+            with patch.object(ai.requests, "post", side_effect=_fake_mcp_post):
+                st_mcp = ai.connect(provider="colab_mcp", credentials_json=cred_blob)
+                assert st_mcp["connected"] and st_mcp["provider"] == "colab_mcp"
+                assert st_mcp["token_last4"] == "5555"
+                st_dump = json.dumps(st_mcp)
+                assert "csec-super-secret" not in st_dump and "1//refresh-secret-5555" not in st_dump
+
+                mcp_trace.clear()
+                gen_mcp = ai.generate_overview("ACME", conn=conn)
+                assert gen_mcp["cached"] and gen_mcp["model"] == "google/gemini-3.8-flash"
+                assert gen_mcp["overview"]["headline"] == "Headless Colab MCP overview."
+                assert mcp_trace == ["initialize", "create_runtime", "execute_code", "delete_runtime"]
+                assert ai.status()["models"] == ["google/gemini-3.5-flash-lite", "google/gemini-3.8-flash"]
+
+                # Ensure delete_runtime still runs in finally: when execute_code errors
+                mcp_trace.clear()
+                fail_exec["on"] = True
+                try:
+                    ai.generate_overview("ACME", conn=conn)
+                    raise AssertionError("expected AIError on executionError")
+                except ai.AIError as e:
+                    assert "simulated boom" in str(e)
+                assert mcp_trace == ["initialize", "create_runtime", "execute_code", "delete_runtime"]
+                ai.disconnect()
     finally:
         ai.PATH = old_path
         conn.close()
 
-    # 4. Companion Colab notebook is valid nbformat JSON
+    # 5. Companion Colab notebook is valid nbformat JSON
     nb = json.loads((ROOT / "colab" / "stock_terminal_ai.ipynb").read_text(encoding="utf-8"))
     assert nb.get("nbformat") == 4 and len(nb.get("cells") or []) >= 4
-    return "context packet, Colab bridge auth/masking, response_format fallback, ai_cache staleness and notebook ok"
+    return "context packet, Colab tunnel + headless MCP lifecycle (OAuth/SSE/cleanup), secret masking, ai_cache staleness and notebook ok"
 
 
 def main():

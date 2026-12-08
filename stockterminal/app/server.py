@@ -2312,10 +2312,16 @@ def ai_status():
 def ai_connect(body: dict):
     try:
         return ai.connect(
-            body.get("url", ""),
-            body.get("token", ""),
-            body.get("model", ""),
+            url=body.get("url", ""),
+            token=body.get("token", ""),
+            model=body.get("model", ""),
             keep_token=bool(body.get("keep_token")),
+            provider=body.get("provider", "openai"),
+            client_id=body.get("client_id", ""),
+            client_secret=body.get("client_secret", ""),
+            refresh_token=body.get("refresh_token", ""),
+            credentials_json=body.get("credentials_json", ""),
+            quota_project=body.get("quota_project", ""),
         )
     except ai.AIError as e:
         raise HTTPException(400, str(e))

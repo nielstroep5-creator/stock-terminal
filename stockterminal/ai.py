@@ -1,20 +1,30 @@
-"""AI Overview backend for Stock Terminal (Google Colab / OpenAI-compatible server).
+"""AI Overview backend for Stock Terminal (Google Colab Headless MCP + OpenAI-compatible server).
 
-Designed first and foremost for the companion Google Colab notebook (`colab/stock_terminal_ai.ipynb`),
-which exposes an authenticated OpenAI-compatible `/v1/chat/completions` endpoint over a Cloudflare
-Tunnel using your Google Colab CCUs (Ollama on GPU) or `google.colab.ai` — with zero Google Cloud
-billing or Gemini API keys required. Also works with local Ollama or LM Studio.
+Supports two connection modes behind one uniform interface — zero Google Cloud billing or paid
+Gemini API keys required:
 
-Connection details (URL, model, and optional access token) stay in `data/ai.json` on this PC only
-(`data/` is never committed to git) and the access token is never sent back to the browser.
-Generated overviews are cached in `ai_cache` (in `data/terminal.db`) so previously generated
-stocks load instantly even when Colab is turned off.
+1. **Google Colab Headless API (`provider = "colab_mcp"`)**:
+   Uses Google's official hosted Colab MCP endpoint (`https://colaboratory.googleapis.com/mcp`)
+   with a personal OAuth refresh token (`https://www.googleapis.com/auth/colaboratory` scope).
+   On click, automatically refreshes the OAuth access token and runs
+   `create_runtime` -> `execute_code` (`google.colab.ai.generate_text()`) -> `delete_runtime`
+   with no open browser tab and no tunnel needed. Works on both a local PC and a 24/7 cloud server.
+
+2. **Colab Tunnel / Local OpenAI-compatible server (`provider = "openai"`)**:
+   Talks to the companion Google Colab notebook (`colab/stock_terminal_ai.ipynb`, via Cloudflare
+   Tunnel using Ollama on GPU or `google.colab.ai`) or any local Ollama / LM Studio server.
+
+Credentials stay strictly in `data/ai.json` on this machine (`data/` is never committed to git)
+and secrets are never sent back to the browser. Generated overviews are cached in `ai_cache`
+(`data/terminal.db`) so previously generated stocks load instantaneously.
 """
+import base64
 import json
 import os
 import re
 import threading
 import time
+import uuid
 from urllib.parse import urlsplit
 
 import requests
@@ -23,11 +33,22 @@ from . import ai_context, db
 from .config import DATA_DIR
 
 PATH = DATA_DIR / "ai.json"
-HEALTH_TIMEOUT = 15
+COLAB_MCP_URL = "https://colaboratory.googleapis.com/mcp"
+GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
+COLAB_OAUTH_SCOPE = "https://www.googleapis.com/auth/colaboratory"
+DEFAULT_CPU_SPEC = {"variant": "VARIANT_CPU", "accelerator": "NONE", "shape": "SHAPE_STANDARD"}
+MCP_PROTOCOL_VERSION = "2025-03-26"
+
+HEALTH_TIMEOUT = 20
+MCP_RUNTIME_TIMEOUT = 120
 CHAT_TIMEOUT = 240
+_RESULT_MARKER = "__ST_AI_RESULT__"
+
 _lock = threading.Lock()
 _inflight: dict[str, threading.Lock] = {}
 _inflight_guard = threading.Lock()
+_oauth_cache: dict[tuple[str, str], tuple[str, float]] = {}
+_oauth_guard = threading.Lock()
 
 
 class AIError(Exception):
@@ -96,11 +117,24 @@ def _headers(token: str) -> dict:
     return h
 
 
+def _provider_of(cfg: dict) -> str:
+    p = (cfg.get("provider") or "").strip().lower()
+    if p == "colab_mcp":
+        return "colab_mcp"
+    return "openai"
+
+
+def _is_connected(cfg: dict) -> bool:
+    if _provider_of(cfg) == "colab_mcp":
+        return bool((cfg.get("client_id") or "").strip() and (cfg.get("refresh_token") or "").strip())
+    return bool((cfg.get("url") or "").strip())
+
+
 def status() -> dict:
-    """Safe connection summary for the UI (never exposes the access token)."""
+    """Safe connection summary for the UI (never exposes secrets or refresh/access tokens)."""
     cfg = _read()
-    url = (cfg.get("url") or "").strip()
-    token = (cfg.get("token") or "").strip()
+    provider = _provider_of(cfg)
+    connected = _is_connected(cfg)
     model = (cfg.get("model") or "").strip()
     raw_models = cfg.get("models") if isinstance(cfg.get("models"), list) else []
     models = []
@@ -110,18 +144,404 @@ def status() -> dict:
             models.append(s)
     if model and model not in models:
         models.insert(0, model)
+
+    if provider == "colab_mcp":
+        secret_tok = (cfg.get("refresh_token") or "").strip()
+        url = (cfg.get("url") or COLAB_MCP_URL).strip()
+        client_id = (cfg.get("client_id") or "").strip()
+        client_hint = f"{client_id[:12]}…{client_id[-8:]}" if len(client_id) > 24 else client_id
+    else:
+        secret_tok = (cfg.get("token") or "").strip()
+        url = (cfg.get("url") or "").strip()
+        client_hint = ""
+
     return {
-        "connected": bool(url),
-        "url": url,
+        "connected": connected,
+        "provider": provider if connected else "",
+        "url": url if connected else "",
         "model": model,
         "models": models,
-        "backend": (cfg.get("backend") or "").strip(),
-        "has_token": bool(token),
-        "token_last4": token[-4:] if len(token) >= 4 else ("****" if token else ""),
-        "checked_at": cfg.get("checked_at"),
+        "backend": (cfg.get("backend") or ("colab_mcp" if provider == "colab_mcp" else "")).strip() if connected else "",
+        "has_token": bool(secret_tok),
+        "token_last4": secret_tok[-4:] if len(secret_tok) >= 4 else ("****" if secret_tok else ""),
+        "client_id_hint": client_hint if connected else "",
+        "quota_project": (cfg.get("quota_project") or "").strip() if connected else "",
+        "checked_at": cfg.get("checked_at") if connected else None,
     }
 
 
+# ------------------------------------------------------------------ Google Colab Headless API (MCP)
+def parse_oauth_json(raw: str) -> dict:
+    """Extract OAuth refresh credentials from a pasted JSON blob (google-colab-cli token.json or gcloud ADC)."""
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        raise AIError("The pasted OAuth credentials are not valid JSON.")
+    if not isinstance(obj, dict):
+        raise AIError("The pasted OAuth credentials must be a JSON object.")
+    # Support nested {"installed": {...}} desktop client wrappers if present alongside refresh_token
+    nested = obj.get("installed") if isinstance(obj.get("installed"), dict) else (obj.get("web") if isinstance(obj.get("web"), dict) else {})
+    return {
+        "client_id": str(obj.get("client_id") or nested.get("client_id") or "").strip(),
+        "client_secret": str(obj.get("client_secret") or nested.get("client_secret") or "").strip(),
+        "refresh_token": str(obj.get("refresh_token") or "").strip(),
+        "quota_project": str(obj.get("quota_project_id") or obj.get("quota_project") or "").strip(),
+    }
+
+
+def _refresh_oauth_token(client_id: str, client_secret: str, refresh_token: str, force: bool = False) -> str:
+    """Exchange a Google OAuth refresh token for a short-lived Bearer access token (cached in memory)."""
+    if not client_id or not refresh_token:
+        raise AIError("Enter your OAuth Client ID and Refresh Token (scope: https://www.googleapis.com/auth/colaboratory).")
+
+    cache_key = (client_id, refresh_token)
+    now = time.time()
+    if not force:
+        with _oauth_guard:
+            cached = _oauth_cache.get(cache_key)
+            if cached and cached[1] - 60 > now:
+                return cached[0]
+
+    form = {
+        "client_id": client_id,
+        "refresh_token": refresh_token,
+        "grant_type": "refresh_token",
+    }
+    if client_secret:
+        form["client_secret"] = client_secret
+
+    try:
+        r = requests.post(GOOGLE_OAUTH_TOKEN_URL, data=form, timeout=HEALTH_TIMEOUT)
+    except requests.Timeout:
+        raise AIError("Timed out refreshing your Google OAuth token. Check your internet connection.")
+    except requests.RequestException:
+        raise AIError("Could not reach Google's OAuth server (oauth2.googleapis.com). Check your internet connection.")
+
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+
+    if r.status_code != 200 or not data.get("access_token"):
+        err = str(data.get("error") or "").strip()
+        desc = str(data.get("error_description") or "").strip()
+        if err == "invalid_grant":
+            raise AIError(
+                "Google rejected the OAuth refresh token (expired or revoked). "
+                f"Generate a fresh token with scope {COLAB_OAUTH_SCOPE}."
+            )
+        if err == "invalid_client":
+            raise AIError("Google rejected this OAuth Client ID or Client Secret. Check both values and try again.")
+        detail = ": ".join(x for x in (err, desc) if x)
+        raise AIError(f"Google OAuth token refresh failed (HTTP {r.status_code})" + (f": {detail}" if detail else "."))
+
+    access_token = str(data["access_token"]).strip()
+    expires_in = int(data.get("expires_in") or 3500)
+    with _oauth_guard:
+        _oauth_cache[cache_key] = (access_token, now + max(120, expires_in))
+    return access_token
+
+
+def _parse_mcp_body(r: requests.Response) -> dict:
+    """Parse an MCP Streamable HTTP response (either application/json or text/event-stream SSE)."""
+    ctype = (r.headers.get("content-type") or "").lower()
+    if "text/event-stream" in ctype or r.text.lstrip().startswith("event:") or r.text.lstrip().startswith("data:"):
+        last_msg = None
+        for line in r.text.splitlines():
+            s = line.strip()
+            if not s.startswith("data:"):
+                continue
+            payload = s[5:].strip()
+            if not payload or payload == "[DONE]":
+                continue
+            try:
+                obj = json.loads(payload)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                last_msg = obj
+                if "result" in obj or "error" in obj:
+                    return obj
+        if isinstance(last_msg, dict):
+            return last_msg
+        raise AIError("Google Colab MCP returned an empty event stream.")
+    try:
+        obj = r.json()
+    except ValueError:
+        raise AIError(f"Google Colab MCP returned a non-JSON reply (HTTP {r.status_code}): {r.text.strip()[:160]}")
+    if not isinstance(obj, dict):
+        raise AIError("Google Colab MCP returned an unexpected response shape.")
+    return obj
+
+
+class _ColabMcpClient:
+    """Minimal JSON-RPC 2.0 client for Google's hosted Colab MCP endpoint."""
+
+    def __init__(self, access_token: str, endpoint: str = COLAB_MCP_URL, quota_project: str = ""):
+        self.endpoint = endpoint
+        self.access_token = access_token
+        self.quota_project = (quota_project or "").strip()
+        self.session_id = ""
+        self._id = 0
+
+    def _next_id(self) -> int:
+        self._id += 1
+        return self._id
+
+    def _req_headers(self) -> dict:
+        h = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {self.access_token}",
+        }
+        if self.session_id:
+            h["Mcp-Session-Id"] = self.session_id
+        if self.quota_project:
+            h["x-goog-user-project"] = self.quota_project
+        return h
+
+    def _rpc(self, method: str, params: dict | None = None, timeout: int = HEALTH_TIMEOUT, notify: bool = False) -> dict:
+        body: dict = {"jsonrpc": "2.0", "method": method}
+        if not notify:
+            body["id"] = self._next_id()
+        if params is not None:
+            body["params"] = params
+
+        try:
+            r = requests.post(self.endpoint, headers=self._req_headers(), json=body, timeout=timeout)
+        except requests.Timeout:
+            raise AIError(f"Google Colab MCP timed out during {method}. Try again in a moment.")
+        except requests.RequestException:
+            raise AIError("Could not reach Google Colab MCP (colaboratory.googleapis.com). Check your internet connection.")
+
+        sid = (r.headers.get("Mcp-Session-Id") or r.headers.get("mcp-session-id") or "").strip()
+        if sid:
+            self.session_id = sid
+
+        if notify and r.status_code in (200, 202, 204):
+            return {}
+
+        if r.status_code in (401, 403):
+            raise AIError(
+                f"Google Colab MCP rejected the OAuth token (HTTP {r.status_code}). "
+                f"Make sure your token includes the {COLAB_OAUTH_SCOPE} scope."
+            )
+        if r.status_code == 429:
+            raise AIError("Google Colab MCP is rate-limited right now. Wait a moment and try again.")
+        if r.status_code >= 400:
+            detail = r.text.strip()[:200]
+            try:
+                j = r.json()
+                err = j.get("error") if isinstance(j, dict) else None
+                if isinstance(err, dict):
+                    detail = str(err.get("message") or detail).strip()[:200]
+            except ValueError:
+                pass
+            raise AIError(f"Google Colab MCP returned HTTP {r.status_code}" + (f": {detail}" if detail else "."))
+
+        if not r.text.strip():
+            return {}
+        msg = _parse_mcp_body(r)
+        if "error" in msg and msg["error"]:
+            err = msg["error"]
+            emsg = err.get("message") if isinstance(err, dict) else str(err)
+            raise AIError(f"Google Colab MCP error ({method}): {str(emsg)[:200]}")
+        return msg.get("result") if isinstance(msg.get("result"), dict) else {}
+
+    def initialize(self) -> None:
+        self._rpc(
+            "initialize",
+            {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "stock-terminal", "version": "1.7.0"},
+            },
+            timeout=HEALTH_TIMEOUT,
+        )
+        try:
+            self._rpc("notifications/initialized", None, timeout=10, notify=True)
+        except AIError:
+            pass
+
+    def call_tool(self, name: str, arguments: dict, timeout: int = MCP_RUNTIME_TIMEOUT):
+        res = self._rpc("tools/call", {"name": name, "arguments": arguments}, timeout=timeout)
+        content = res.get("content") if isinstance(res, dict) else None
+        text_parts = []
+        for item in content if isinstance(content, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                text_parts.append(item["text"])
+        raw_text = "\n".join(text_parts).strip()
+
+        if isinstance(res, dict) and res.get("isError"):
+            raise AIError(f"Colab {name} failed: {raw_text[:220] or 'unknown error'}")
+
+        if not raw_text:
+            return res.get("structuredContent") if isinstance(res, dict) and "structuredContent" in res else {}
+        try:
+            return json.loads(raw_text)
+        except ValueError:
+            return raw_text
+
+
+def _pick_cpu_spec(mcp: _ColabMcpClient) -> dict:
+    """Query list_runtime_specs and pick an eligible CPU runtimeSpec (zero GPU CCU burn)."""
+    data = mcp.call_tool("list_runtime_specs", {}, timeout=HEALTH_TIMEOUT)
+    specs = []
+    if isinstance(data, dict):
+        specs = data.get("runtimeSpecs") or data.get("specs") or data.get("items") or []
+    elif isinstance(data, list):
+        specs = data
+
+    candidates = []
+    for item in specs if isinstance(specs, list) else []:
+        if not isinstance(item, dict):
+            continue
+        spec = item.get("runtimeSpec") if isinstance(item.get("runtimeSpec"), dict) else item
+        eligible = item.get("eligible", True)
+        if eligible is False:
+            continue
+        variant = str(spec.get("variant") or "").upper()
+        accel = str(spec.get("accelerator") or "").upper()
+        shape = str(spec.get("shape") or "").upper()
+        if "CPU" in variant or accel in ("", "NONE", "ACCELERATOR_NONE"):
+            clean = {k: v for k, v in spec.items() if k in ("variant", "accelerator", "shape") and v}
+            if clean:
+                score = 0 if "STANDARD" in shape else 1
+                candidates.append((score, clean))
+    if candidates:
+        candidates.sort(key=lambda x: x[0])
+        return candidates[0][1]
+    return dict(DEFAULT_CPU_SPEC)
+
+
+def _colab_mcp_run_code(cfg: dict, code: str) -> tuple[str, str]:
+    """Full headless Colab lifecycle: refresh OAuth -> create_runtime -> execute_code -> delete_runtime."""
+    access_token = _refresh_oauth_token(
+        (cfg.get("client_id") or "").strip(),
+        (cfg.get("client_secret") or "").strip(),
+        (cfg.get("refresh_token") or "").strip(),
+    )
+    mcp = _ColabMcpClient(
+        access_token,
+        endpoint=(cfg.get("url") or COLAB_MCP_URL).strip() or COLAB_MCP_URL,
+        quota_project=(cfg.get("quota_project") or "").strip(),
+    )
+    mcp.initialize()
+
+    spec = cfg.get("runtime_spec") if isinstance(cfg.get("runtime_spec"), dict) and cfg.get("runtime_spec") else dict(DEFAULT_CPU_SPEC)
+    req_id = str(uuid.uuid4())
+    rt = None
+    for attempt in range(2):
+        try:
+            rt = mcp.call_tool("create_runtime", {"runtime": {"runtimeSpec": spec}, "requestId": req_id}, timeout=MCP_RUNTIME_TIMEOUT)
+            break
+        except AIError as e:
+            if attempt == 0 and ("timed out" in str(e).lower() or "deadline_exceeded" in str(e).lower()):
+                continue
+            raise
+
+    runtime_name = str(rt.get("name") if isinstance(rt, dict) else "").strip()
+    if not runtime_name:
+        raise AIError("Google Colab MCP created a runtime without returning its name.")
+
+    try:
+        exec_res = mcp.call_tool(
+            "execute_code",
+            {"runtime": runtime_name, "code": code, "executionId": str(uuid.uuid4())},
+            timeout=CHAT_TIMEOUT,
+        )
+        if isinstance(exec_res, dict):
+            err = exec_res.get("executionError")
+            if err:
+                if isinstance(err, dict):
+                    emsg = err.get("evalue") or err.get("message") or err.get("ename") or str(err)
+                else:
+                    emsg = str(err)
+                raise AIError(f"Colab execution error: {str(emsg).strip()[:240]}")
+            stdout = str(exec_res.get("stdout") or "")
+            result = str(exec_res.get("result") or "")
+            return stdout, result
+        return str(exec_res or ""), ""
+    finally:
+        try:
+            mcp.call_tool("delete_runtime", {"name": runtime_name, "allowMissing": True}, timeout=30)
+        except Exception:
+            pass
+
+
+def _build_colab_ai_code(prompt: str, model: str) -> str:
+    """Build a self-contained Python snippet for execute_code that calls google.colab.ai.generate_text()."""
+    payload = base64.b64encode(
+        json.dumps({"prompt": prompt, "model": model}, ensure_ascii=False).encode("utf-8")
+    ).decode("ascii")
+    return (
+        "import base64, json\n"
+        "from google.colab import ai as _ai\n"
+        f"_req = json.loads(base64.b64decode({payload!r}).decode('utf-8'))\n"
+        "_avail = []\n"
+        "try:\n"
+        "    _avail = list(_ai.list_models())\n"
+        "except Exception:\n"
+        "    pass\n"
+        "_m = (_req.get('model') or '').strip()\n"
+        "if _avail and (not _m or _m == 'auto' or _m not in _avail):\n"
+        "    _flash = [x for x in _avail if 'gemini' in x.lower() and 'flash' in x.lower() and 'lite' not in x.lower()]\n"
+        "    _any_f = [x for x in _avail if 'flash' in x.lower()]\n"
+        "    _m = _flash[-1] if _flash else (_any_f[-1] if _any_f else _avail[0])\n"
+        "try:\n"
+        "    _text = _ai.generate_text(_req['prompt'], model_name=_m) if _m else _ai.generate_text(_req['prompt'])\n"
+        "except TypeError:\n"
+        "    _text = _ai.generate_text(_req['prompt'])\n"
+        f"print({_RESULT_MARKER!r} + json.dumps({{'model': _m, 'models': _avail, 'text': str(_text)}}, ensure_ascii=False))\n"
+    )
+
+
+def _extract_marker_json(stdout: str, result: str = "") -> dict:
+    for blob in (stdout, result):
+        for line in reversed((blob or "").splitlines()):
+            idx = line.find(_RESULT_MARKER)
+            if idx != -1:
+                raw = line[idx + len(_RESULT_MARKER) :].strip()
+                try:
+                    obj = json.loads(raw)
+                    if isinstance(obj, dict):
+                        return obj
+                except ValueError:
+                    pass
+    raise AIError("Colab finished running but did not return an AI overview payload.")
+
+
+def _colab_mcp_chat(cfg: dict, messages: list[dict], model: str = "") -> tuple[str, str]:
+    use_model = (model or cfg.get("model") or "").strip()
+    parts = []
+    for m in messages:
+        role = str(m.get("role") or "user").upper()
+        content = str(m.get("content") or "")
+        parts.append(f"{role}:\n{content}")
+    prompt = "\n\n".join(parts)
+
+    stdout, result = _colab_mcp_run_code(cfg, _build_colab_ai_code(prompt, use_model))
+    out = _extract_marker_json(stdout, result)
+    text = str(out.get("text") or "").strip()
+    if not text:
+        raise AIError("google.colab.ai returned an empty reply. Try generating again.")
+
+    model_used = str(out.get("model") or use_model or "google.colab.ai").strip()
+    avail = [str(x).strip() for x in (out.get("models") or []) if str(x).strip()]
+    if avail:
+        with _lock:
+            cur = _read()
+            if _provider_of(cur) == "colab_mcp":
+                cur["models"] = avail
+                if not (cur.get("model") or "").strip() or cur.get("model") == "auto":
+                    cur["model"] = model_used
+                _write(cur)
+    return text, model_used
+
+
+# ------------------------------------------------------------------ OpenAI-compatible (Colab Tunnel / Ollama)
 def _fetch_models(url: str, token: str) -> list[str]:
     """Query GET {url}/v1/models (OpenAI standard). Returns [] if unsupported or unreachable."""
     try:
@@ -204,8 +624,56 @@ def _probe(url: str, token: str, model: str) -> tuple[str, str, list[str]]:
     return (chosen, backend or "openai-compatible", models)
 
 
-def connect(url: str, token: str = "", model: str = "", keep_token: bool = False) -> dict:
-    """Validate, test live reachability, fetch available models, and save connection config to data/ai.json."""
+# ------------------------------------------------------------------ Public connect / model / chat API
+def connect(
+    url: str = "",
+    token: str = "",
+    model: str = "",
+    keep_token: bool = False,
+    provider: str = "openai",
+    client_id: str = "",
+    client_secret: str = "",
+    refresh_token: str = "",
+    credentials_json: str = "",
+    quota_project: str = "",
+) -> dict:
+    """Validate, test live reachability, and save AI connection config to data/ai.json."""
+    prov = (provider or "openai").strip().lower()
+    if prov == "colab_mcp":
+        parsed = parse_oauth_json(credentials_json) if credentials_json else {}
+        prev = _read() if keep_token and _provider_of(_read()) == "colab_mcp" else {}
+        cid = (client_id or parsed.get("client_id") or prev.get("client_id") or "").strip()
+        csec = (client_secret or parsed.get("client_secret") or prev.get("client_secret") or "").strip()
+        rtok = (refresh_token or parsed.get("refresh_token") or prev.get("refresh_token") or "").strip()
+        qproj = (quota_project or parsed.get("quota_project") or prev.get("quota_project") or "").strip()
+        clean_model = (model or "").strip() or (prev.get("model") or "auto").strip()
+        endpoint = COLAB_MCP_URL
+
+        access_token = _refresh_oauth_token(cid, csec, rtok, force=True)
+        mcp = _ColabMcpClient(access_token, endpoint=endpoint, quota_project=qproj)
+        mcp.initialize()
+        cpu_spec = _pick_cpu_spec(mcp)
+
+        models = list(prev.get("models") or [])
+        if clean_model and clean_model != "auto" and clean_model not in models:
+            models.insert(0, clean_model)
+
+        with _lock:
+            _write({
+                "provider": "colab_mcp",
+                "url": endpoint,
+                "client_id": cid,
+                "client_secret": csec,
+                "refresh_token": rtok,
+                "quota_project": qproj,
+                "runtime_spec": cpu_spec,
+                "model": clean_model,
+                "models": models,
+                "backend": "colab_mcp",
+                "checked_at": time.time(),
+            })
+        return status()
+
     clean_url = normalize_url(url)
     clean_model = (model or "").strip()
     clean_token = (token or "").strip()
@@ -215,6 +683,7 @@ def connect(url: str, token: str = "", model: str = "", keep_token: bool = False
     resolved_model, backend, models = _probe(clean_url, clean_token, clean_model)
     with _lock:
         _write({
+            "provider": "openai",
             "url": clean_url,
             "token": clean_token,
             "model": resolved_model,
@@ -232,11 +701,11 @@ def set_model(model: str) -> dict:
         raise AIError("Choose or enter a valid model name.")
     with _lock:
         cfg = _read()
-        if not (cfg.get("url") or "").strip():
+        if not _is_connected(cfg):
             raise AIError("Connect an AI server first.")
         cfg["model"] = clean
         models = list(cfg.get("models") or [])
-        if clean not in models:
+        if clean != "auto" and clean not in models:
             models.append(clean)
         cfg["models"] = models
         _write(cfg)
@@ -244,16 +713,40 @@ def set_model(model: str) -> dict:
 
 
 def refresh_models() -> dict:
-    """Re-query GET /v1/models on the connected AI server and update the available model list."""
+    """Re-query available models on the connected AI server (or Colab Headless MCP runtime)."""
     cfg = _read()
-    url = (cfg.get("url") or "").strip()
-    if not url:
+    if not _is_connected(cfg):
         raise AIError("Connect an AI server first.")
+
+    if _provider_of(cfg) == "colab_mcp":
+        code = (
+            "import json\n"
+            "from google.colab import ai as _ai\n"
+            "_avail = list(_ai.list_models())\n"
+            f"print({_RESULT_MARKER!r} + json.dumps({{'models': _avail}}, ensure_ascii=False))\n"
+        )
+        stdout, result = _colab_mcp_run_code(cfg, code)
+        out = _extract_marker_json(stdout, result)
+        models = [str(x).strip() for x in (out.get("models") or []) if str(x).strip()]
+        with _lock:
+            cur = _read()
+            if _provider_of(cur) != "colab_mcp":
+                return status()
+            cur["models"] = models
+            active = (cur.get("model") or "").strip()
+            if models and (not active or active == "auto" or active not in models):
+                flash = [x for x in models if "gemini" in x.lower() and "flash" in x.lower() and "lite" not in x.lower()]
+                cur["model"] = flash[-1] if flash else models[0]
+            cur["checked_at"] = time.time()
+            _write(cur)
+        return status()
+
+    url = (cfg.get("url") or "").strip()
     token = (cfg.get("token") or "").strip()
     detected_model, backend, models = _probe(url, token, "")
     with _lock:
         cfg = _read()
-        if not (cfg.get("url") or "").strip():
+        if not _is_connected(cfg):
             raise AIError("Connect an AI server first.")
         cur = (cfg.get("model") or "").strip()
         if not cur or (models and cur not in models):
@@ -273,15 +766,21 @@ def disconnect() -> dict:
             PATH.unlink()
         except OSError:
             pass
+    with _oauth_guard:
+        _oauth_cache.clear()
     return status()
 
 
 def chat(messages: list[dict], model: str = "", temperature: float = 0.25, max_tokens: int = 1100, json_mode: bool = True) -> tuple[str, str]:
-    """Call POST {url}/v1/chat/completions on the configured AI server. Returns (text, model_used)."""
+    """Generate a completion using the configured provider (Colab Headless MCP or OpenAI-compatible)."""
     cfg = _read()
+    if not _is_connected(cfg):
+        raise AIError("No AI server is connected yet. Connect Google Colab in Settings -> AI.")
+
+    if _provider_of(cfg) == "colab_mcp":
+        return _colab_mcp_chat(cfg, messages, model=model)
+
     url = (cfg.get("url") or "").strip()
-    if not url:
-        raise AIError("No AI server is connected yet. Connect your Google Colab server in Settings -> AI.")
     token = (cfg.get("token") or "").strip()
     use_model = (model or cfg.get("model") or "").strip()
 
@@ -409,7 +908,7 @@ def _ticker_lock(ticker: str) -> threading.Lock:
 
 
 def get_overview(ticker: str, conn=None) -> dict:
-    """Return cached overview from ai_cache (offline, never contacts the AI server)."""
+    """Return cached overview from ai_cache (offline, never contacts Colab)."""
     t = (ticker or "").strip().upper()
     st = status()
     if not t:
@@ -453,7 +952,7 @@ def get_overview(ticker: str, conn=None) -> dict:
 
 
 def generate_overview(ticker: str, conn=None) -> dict:
-    """Build verified local context, call the configured Colab/AI server, and store in ai_cache."""
+    """Build verified local context, call the configured Colab/AI provider, and store in ai_cache."""
     t = (ticker or "").strip().upper()
     if not t:
         raise AIError("Give a valid stock ticker.")

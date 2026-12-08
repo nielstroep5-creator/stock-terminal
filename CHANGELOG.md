@@ -6,7 +6,7 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 ## 1.7.0 (coming)
 
 ### Highlights
-- AI overview on the stock page (under the price chart), powered by your own Google Colab notebook (`colab/stock_terminal_ai.ipynb`, using your Colab CCUs with Ollama on GPU or `google.colab.ai` — no Google Cloud billing required) or any local OpenAI-compatible server. Synthesizes Stock Terminal's stored financials, valuation, segments, analyst estimates and news into a structured brief, cached locally in `data/terminal.db`, and configured under Settings > AI.
+- AI overview on the stock page (under the price chart), powered by either Google's official **Colab Headless API (MCP)** (`colaboratory.googleapis.com/mcp` with OAuth token refresh — creates a CPU runtime, runs `google.colab.ai`, and deletes the runtime automatically on click, with no browser tab or tunnel needed on local PC or cloud server), the companion Colab notebook (`colab/stock_terminal_ai.ipynb` via Cloudflare Tunnel for Ollama on GPU or `google.colab.ai`), or any local OpenAI-compatible server. Synthesizes Stock Terminal's stored financials, valuation, segments, analyst estimates and news into a structured brief, cached locally in `data/terminal.db`, with a dynamic model selector under Settings > AI.
 
 ### Improved
 - Split hot serving data (`data/terminal.db`) from cold raw SEC filings (`data/raw_facts.db`, attached automatically by ingest/CLI tools via `ATTACH DATABASE`) with a verifiable `python -m stockterminal.splitdb` migration command, keeping the live serving database small enough to stay warm in OS RAM cache while remaining fully backward-compatible with existing single-file databases.

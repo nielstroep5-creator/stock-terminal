@@ -52,7 +52,7 @@ const ROWS: Row[] = [
   { id: 'sec_email', section: 'data', name: 'Contact email for the SEC', desc: 'The SEC asks for one on every download. It stays on this computer.' },
   { id: 't212', section: 'data', name: 'Trading 212', desc: 'Connect your account to see your portfolio.' },
   { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.' },
-  { id: 'ai_server', section: 'ai', name: 'Google Colab AI server', desc: 'Connect the Stock Terminal Colab notebook (uses your Colab CCUs or google.colab.ai) or any local OpenAI-compatible server like Ollama.' },
+  { id: 'ai_server', section: 'ai', name: 'Google Colab AI', desc: 'Connect headlessly via Google Colab MCP (no browser tab or tunnel needed) or via a Colab notebook tunnel / local Ollama server.' },
   { id: 'ai_model', section: 'ai', name: 'AI model', desc: 'Choose from the models currently available on your connected Colab or local AI server.' },
   { id: 'ai_auto_overview', section: 'ai', name: 'Auto-generate AI overview', desc: 'Generate an AI overview automatically when you open a stock that does not have one cached yet. Off: click Generate on each stock.' },
   { id: 'alerts_rules', section: 'alerts', name: 'Alert rules', desc: 'What you hear about: price limits, big daily moves, results, dividend cuts, analysts. Price limits and moves are checked every 5 minutes while markets are open.' },
@@ -290,32 +290,48 @@ function HiddenField() {
   )
 }
 
+type AiProvider = 'colab_mcp' | 'openai'
 type AiStatus = {
   connected: boolean
+  provider?: AiProvider | ''
   url: string
   model: string
   models?: string[]
   backend: string
   has_token: boolean
   token_last4: string
+  client_id_hint?: string
+  quota_project?: string
   checked_at?: number | null
 }
 
-/** Google Colab / OpenAI-compatible AI server connection (data/ai.json; access token never sent to browser). */
+/** Google Colab Headless MCP or OpenAI-compatible AI server connection (data/ai.json; secrets never sent to browser). */
 function AiField() {
   const qc = useQueryClient()
   const status = useQuery({ queryKey: ['ai', 'status'], queryFn: () => api.get<AiStatus>('/api/ai/status') })
   const s = status.data
   const [editing, setEditing] = useState(false)
+  const [provider, setProvider] = useState<AiProvider>('colab_mcp')
+  // OpenAI-compatible / Colab Tunnel fields
   const [url, setUrl] = useState('')
   const [token, setToken] = useState('')
   const [model, setModel] = useState('')
+  // Colab Headless MCP OAuth fields
+  const [credJson, setCredJson] = useState('')
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [refreshToken, setRefreshToken] = useState('')
+  const [quotaProject, setQuotaProject] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   useEffect(() => {
     if (s && !editing) {
-      setUrl(s.url || '')
+      if (s.connected && (s.provider === 'colab_mcp' || s.provider === 'openai')) {
+        setProvider(s.provider)
+      }
+      setUrl(s.provider === 'openai' ? s.url || '' : '')
+      setQuotaProject(s.quota_project || '')
       setModel('')
     }
   }, [s, editing])
@@ -324,20 +340,54 @@ function AiField() {
     void qc.invalidateQueries({ queryKey: ['ai'] })
   }
 
+  const handleJsonPaste = (raw: string) => {
+    setCredJson(raw)
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      const nested = (parsed.installed ?? parsed.web ?? {}) as Record<string, unknown>
+      if (typeof parsed.client_id === 'string') setClientId(parsed.client_id)
+      else if (typeof nested.client_id === 'string') setClientId(nested.client_id)
+      if (typeof parsed.client_secret === 'string') setClientSecret(parsed.client_secret)
+      else if (typeof nested.client_secret === 'string') setClientSecret(nested.client_secret)
+      if (typeof parsed.refresh_token === 'string') setRefreshToken(parsed.refresh_token)
+      const qp = parsed.quota_project_id ?? parsed.quota_project
+      if (typeof qp === 'string') setQuotaProject(qp)
+    } catch {
+      /* partial paste; backend also validates */
+    }
+  }
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setMsg(null)
     try {
-      const r = await api.put<AiStatus>('/api/ai/connect', {
-        url,
-        token,
-        model,
-        keep_token: !!s?.connected && !token.trim(),
-      })
+      const payload =
+        provider === 'colab_mcp'
+          ? {
+              provider: 'colab_mcp',
+              credentials_json: credJson,
+              client_id: clientId,
+              client_secret: clientSecret,
+              refresh_token: refreshToken,
+              quota_project: quotaProject,
+              model,
+              keep_token: !!s?.connected && s.provider === 'colab_mcp',
+            }
+          : {
+              provider: 'openai',
+              url,
+              token,
+              model,
+              keep_token: !!s?.connected && s.provider === 'openai' && !token.trim(),
+            }
+      const r = await api.put<AiStatus>('/api/ai/connect', payload)
       setToken('')
+      setCredJson('')
+      setClientSecret('')
+      setRefreshToken('')
       setEditing(false)
-      const label = [r.model, r.backend].filter(Boolean).join(' · ')
+      const label = [r.model, r.provider === 'colab_mcp' ? 'Colab Headless MCP' : r.backend].filter(Boolean).join(' · ')
       setMsg({ ok: true, text: `Connected${label ? ` (${label})` : ''}. Ready to generate AI overviews.` })
       after()
     } catch (err) {
@@ -348,18 +398,17 @@ function AiField() {
   }
 
   const retest = async () => {
-    if (!s?.url) return
+    if (!s?.connected) return
     setBusy(true)
     setMsg(null)
     try {
-      const r = await api.put<AiStatus>('/api/ai/connect', {
-        url: s.url,
-        token: '',
-        model: '',
-        keep_token: true,
-      })
-      const label = [r.model, r.backend].filter(Boolean).join(' · ')
-      setMsg({ ok: true, text: `Server is reachable${label ? ` (${label})` : ''}.` })
+      const payload =
+        s.provider === 'colab_mcp'
+          ? { provider: 'colab_mcp', keep_token: true }
+          : { provider: 'openai', url: s.url, token: '', model: '', keep_token: true }
+      const r = await api.put<AiStatus>('/api/ai/connect', payload)
+      const label = [r.model, r.provider === 'colab_mcp' ? 'Colab Headless MCP' : r.backend].filter(Boolean).join(' · ')
+      setMsg({ ok: true, text: `Connection verified${label ? ` (${label})` : ''}.` })
       after()
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
@@ -376,8 +425,13 @@ function AiField() {
       setUrl('')
       setToken('')
       setModel('')
+      setCredJson('')
+      setClientId('')
+      setClientSecret('')
+      setRefreshToken('')
+      setQuotaProject('')
       setEditing(false)
-      setMsg({ ok: true, text: 'Disconnected. Saved server details removed; cached stock overviews stay in your database.' })
+      setMsg({ ok: true, text: 'Disconnected. Saved credentials removed; cached stock overviews stay in your database.' })
       after()
     } finally {
       setBusy(false)
@@ -386,67 +440,186 @@ function AiField() {
 
   if (!s) return null
   if (!s.connected || editing) {
+    const canSubmit =
+      provider === 'colab_mcp'
+        ? !!(
+            credJson.trim() ||
+            (clientId.trim() && refreshToken.trim()) ||
+            (s.connected && s.provider === 'colab_mcp')
+          )
+        : !!url.trim()
     return (
-      <form onSubmit={submit} autoComplete="off" className="flex w-[340px] max-w-full flex-col gap-2">
-        <Input
-          id="set-ai_server"
-          type="url"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://example.trycloudflare.com"
-          spellCheck={false}
-          autoComplete="off"
-          aria-label="AI server URL"
+      <form onSubmit={submit} autoComplete="off" className="flex w-[360px] max-w-full flex-col gap-2">
+        <Segmented
+          label="AI connection mode"
+          value={provider}
+          onChange={(v) => {
+            setProvider(v)
+            setMsg(null)
+          }}
+          options={[
+            { value: 'colab_mcp', label: 'Colab Headless (MCP)', hint: 'Starts a Colab CPU runtime automatically via colaboratory.googleapis.com/mcp — no browser tab or tunnel needed' },
+            { value: 'openai', label: 'Colab Tunnel / Local', hint: 'OpenAI-compatible URL from colab/stock_terminal_ai.ipynb or local Ollama / LM Studio' },
+          ]}
         />
-        <Input
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          type="password"
-          placeholder={s.connected && s.has_token ? 'Access token (blank = keep saved)' : 'Access token (optional for local Ollama)'}
-          spellCheck={false}
-          autoComplete="new-password"
-          aria-label="AI server access token"
-        />
-        <Input
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          placeholder="Model (blank = auto-detect from Colab)"
-          spellCheck={false}
-          autoComplete="off"
-          aria-label="AI model name"
-        />
+
+        {provider === 'colab_mcp' ? (
+          <>
+            <textarea
+              id="set-ai_server"
+              rows={2}
+              value={credJson}
+              onChange={(e) => handleJsonPaste(e.target.value)}
+              placeholder="Optional: paste token.json / ADC JSON to auto-fill"
+              spellCheck={false}
+              aria-label="OAuth credentials JSON"
+              className="w-full min-w-0 rounded-md border bg-card px-3 py-1.5 font-mono text-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+            />
+            <Input
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+              placeholder={s.connected && s.provider === 'colab_mcp' ? `Client ID (blank = keep ${s.client_id_hint || 'saved'})` : 'OAuth Client ID'}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="OAuth Client ID"
+            />
+            <Input
+              value={clientSecret}
+              onChange={(e) => setClientSecret(e.target.value)}
+              type="password"
+              placeholder={s.connected && s.provider === 'colab_mcp' ? 'OAuth Client Secret (blank = keep saved)' : 'OAuth Client Secret'}
+              spellCheck={false}
+              autoComplete="new-password"
+              aria-label="OAuth Client Secret"
+            />
+            <Input
+              value={refreshToken}
+              onChange={(e) => setRefreshToken(e.target.value)}
+              type="password"
+              placeholder={s.connected && s.provider === 'colab_mcp' ? 'Refresh token (blank = keep saved)' : 'OAuth Refresh Token'}
+              spellCheck={false}
+              autoComplete="new-password"
+              aria-label="OAuth Refresh Token"
+            />
+            <Input
+              value={quotaProject}
+              onChange={(e) => setQuotaProject(e.target.value)}
+              placeholder="Quota project ID (optional)"
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Quota project ID"
+            />
+            <Input
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="Model (blank = auto-pick newest Gemini Flash)"
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="AI model name"
+            />
+          </>
+        ) : (
+          <>
+            <Input
+              id="set-ai_server"
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://example.trycloudflare.com"
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="AI server URL"
+            />
+            <Input
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              type="password"
+              placeholder={s.connected && s.provider === 'openai' && s.has_token ? 'Access token (blank = keep saved)' : 'Access token (optional for local Ollama)'}
+              spellCheck={false}
+              autoComplete="new-password"
+              aria-label="AI server access token"
+            />
+            <Input
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="Model (blank = auto-detect from Colab)"
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="AI model name"
+            />
+          </>
+        )}
+
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="default" disabled={busy || !url.trim()}>
+          <Button type="submit" variant="default" disabled={busy || !canSubmit}>
             {busy ? 'Testing…' : 'Test & save'}
           </Button>
           {s.connected && (
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setToken(''); setMsg(null) }}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false)
+                setToken('')
+                setCredJson('')
+                setClientSecret('')
+                setRefreshToken('')
+                setMsg(null)
+              }}
+            >
               Cancel
             </Button>
           )}
         </div>
         {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
-        <p className="text-xs text-muted-foreground">
-          Run <span className="font-mono">colab/stock_terminal_ai.ipynb</span> in Google Colab to use your Colab CCUs (Ollama on GPU) or{' '}
-          <span className="font-mono">google.colab.ai</span> without Google Cloud billing. Local Ollama works at{' '}
-          <span className="font-mono">http://127.0.0.1:11434</span>.
-        </p>
+        {provider === 'colab_mcp' ? (
+          <p className="text-xs text-muted-foreground">
+            Calls Google&apos;s official Colab MCP endpoint (<span className="font-mono">colaboratory.googleapis.com/mcp</span>) using scope{' '}
+            <span className="font-mono">auth/colaboratory</span>. Automatically creates a CPU runtime, runs{' '}
+            <span className="font-mono">google.colab.ai</span>, and deletes the runtime right after — works on local PC and cloud server with no open Colab tab.
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Run <span className="font-mono">colab/stock_terminal_ai.ipynb</span> in Google Colab to use your Colab CCUs (Ollama on GPU) or{' '}
+            <span className="font-mono">google.colab.ai</span> without Google Cloud billing. Local Ollama works at{' '}
+            <span className="font-mono">http://127.0.0.1:11434</span>.
+          </p>
+        )}
       </form>
     )
   }
 
+  const isMcp = s.provider === 'colab_mcp'
   return (
-    <div className="flex w-[340px] max-w-full flex-col gap-2 text-[13px]">
+    <div className="flex w-[360px] max-w-full flex-col gap-2 text-[13px]">
       <div>
         <span className="font-semibold text-up">Connected</span>
         {s.model && <> · <span className="font-medium">{s.model}</span></>}
-        {s.backend && <span className="text-muted-foreground"> ({s.backend})</span>}
+        <span className="text-muted-foreground"> ({isMcp ? 'Colab Headless MCP' : s.backend || 'OpenAI-compatible'})</span>
         <div className="truncate font-mono text-xs text-muted-foreground" title={s.url}>{s.url}</div>
-        {s.has_token && <div className="text-xs text-muted-foreground">Access token …{s.token_last4}</div>}
+        {isMcp && s.client_id_hint && <div className="text-xs text-muted-foreground">Client {s.client_id_hint} · token …{s.token_last4}</div>}
+        {!isMcp && s.has_token && <div className="text-xs text-muted-foreground">Access token …{s.token_last4}</div>}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy} onClick={() => { setUrl(s.url); setModel(''); setToken(''); setMsg(null); setEditing(true) }}>
-          Update URL / token
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            setProvider(isMcp ? 'colab_mcp' : 'openai')
+            setUrl(isMcp ? '' : s.url)
+            setQuotaProject(s.quota_project || '')
+            setModel('')
+            setToken('')
+            setCredJson('')
+            setClientId('')
+            setClientSecret('')
+            setRefreshToken('')
+            setMsg(null)
+            setEditing(true)
+          }}
+        >
+          {isMcp ? 'Update credentials' : 'Update URL / token'}
         </Button>
         <Button size="sm" disabled={busy} onClick={() => void retest()}>
           {busy ? 'Testing…' : 'Test'}
