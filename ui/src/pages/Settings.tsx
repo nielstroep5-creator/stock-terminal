@@ -313,7 +313,7 @@ function AiField() {
   useEffect(() => {
     if (s && !editing) {
       setUrl(s.url || '')
-      setModel(s.model || '')
+      setModel('')
     }
   }, [s, editing])
 
@@ -352,7 +352,7 @@ function AiField() {
       const r = await api.put<AiStatus>('/api/ai/connect', {
         url: s.url,
         token: '',
-        model: s.model,
+        model: '',
         keep_token: true,
       })
       const label = [r.model, r.backend].filter(Boolean).join(' · ')
@@ -407,7 +407,7 @@ function AiField() {
         <Input
           value={model}
           onChange={(e) => setModel(e.target.value)}
-          placeholder="Model (optional — auto-detected)"
+          placeholder="Model (blank = auto-detect from Colab)"
           spellCheck={false}
           autoComplete="off"
           aria-label="AI model name"
@@ -442,7 +442,7 @@ function AiField() {
         {s.has_token && <div className="text-xs text-muted-foreground">Access token …{s.token_last4}</div>}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy} onClick={() => { setUrl(s.url); setModel(s.model); setToken(''); setMsg(null); setEditing(true) }}>
+        <Button size="sm" disabled={busy} onClick={() => { setUrl(s.url); setModel(''); setToken(''); setMsg(null); setEditing(true) }}>
           Update URL / token
         </Button>
         <Button size="sm" disabled={busy} onClick={() => void retest()}>
