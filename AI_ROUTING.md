@@ -31,16 +31,17 @@ Before implementing **any** new AI feature (e.g., earnings digest, compare verdi
 
 Only clean, verified text/reasoning models live in `GEMINI_STUDIO_MODELS` (`stockterminal/ai.py`). Audio/TTS, image/video, robotics, embedding, paid-only (`429` on Free Tier), retired (`404`), and stalling preview models are intentionally excluded.
 
-| Model ID | Context (In / Out) | Typical Free Tier Quota* | Strength & Role |
+| Model ID | Context (In / Out) | Verified Free Tier Quota* | Strength & Role |
 | --- | --- | --- | --- |
-| `gemini-3.5-flash-lite` | 1M / 65K | ~15 RPM, ~500 RPD | **High-volume workhorse.** Fast, reliable structured JSON, generous daily quota. Ideal for routine per-stock summaries and frequent UI actions. |
-| `gemma-4-31b-it` | 256K / 32K | ~30 RPM, ~1,500–14,400 RPD | **Ultra-high-volume dense 31B open model.** Strong reasoning and structured output with a huge separate Gemma quota pool. Ideal primary fallback for high-volume tasks. |
-| `gemma-4-26b-a4b-it` | 256K / 32K | ~30 RPM, ~1,500–14,400 RPD | **Ultra-fast MoE fallback** (26B total / 4B active). Lowest latency and same large Gemma quota pool. |
-| `gemini-3.5-flash` | 1M / 65K | ~5–15 RPM, ~20+ RPD | **Mid-tier synthesis.** Separate quota bucket; good step-up when stronger multi-source synthesis is needed. |
-| `gemini-3.6-flash` | 1M / 65K | ~5–15 RPM, ~20+ RPD | **Newer mid-tier synthesis.** Separate quota bucket; strong balance of speed and nuance. |
-| `gemini-4-hydrogen` | 1M / 65K | ~5 RPM, ~20 RPD | **Deepest reasoning** (use `reasoning_effort="low"` and `max_tokens >= 8192`). Reserve for occasional, high-value deep analysis tasks — do not spend its ~20 RPD on routine browsing. |
+| `gemini-3.5-flash-lite` | 1M / 65K | **15 RPM, 250K TPM, 500 RPD** | **Primary high-volume workhorse.** Fast (~2s), reliable structured JSON, generous daily quota AND huge 250K TPM headroom. Best default for routine per-stock summaries and medium-to-large prompts. |
+| `gemma-4-31b-it` | 256K / 32K | **30 RPM, 16K TPM, 14.4K RPD** | **Ultra-high-RPD dense 31B fallback.** Massive daily request count, **but capped at 16K TPM** — great fallback for compact packets (~2–4K tokens, ~4–5 calls/min max), **never route >12K-token prompts here**. |
+| `gemma-4-26b-a4b-it` | 256K / 32K | **30 RPM, 16K TPM, 14.4K RPD** | **Ultra-fast MoE fallback** (26B total / 4B active). Same **16K TPM** ceiling and 14.4K RPD pool — compact prompts only. |
+| `gemini-3.5-flash` | 1M / 65K | ~5 RPM, 250K TPM, 20 RPD | **Mid-tier synthesis.** Separate quota bucket with 250K TPM; good step-up when stronger multi-source synthesis is needed. |
+| `gemini-3.6-flash` | 1M / 65K | **5 RPM, 250K TPM, 20 RPD** | **Newer mid-tier synthesis.** Separate 20 RPD bucket with 250K TPM; strong balance of speed and nuance. |
+| `gemini-4-hydrogen` | 1M / 65K | **5 RPM, 250K TPM, 20 RPD** | **Deepest reasoning** (use `reasoning_effort="low"` and `max_tokens >= 8192`). Reserve for occasional, high-value deep analysis tasks — do not spend its 20 RPD on routine browsing. |
 
-*\*Google enforces RPM, TPM, and RPD dynamically per AI Studio project (resets midnight Pacific Time). Check exact live project quotas at https://aistudio.google.com/rate-limit.*
+*\*Observed live on Google AI Studio Free Tier (resets midnight Pacific Time). Google can adjust quotas dynamically per project — always verify at https://aistudio.google.com/rate-limit.*
+*(Note: `gemini-3.1-flash-lite` also carries a separate 15 RPM / 250K TPM / 500 RPD bucket if another high-TPM Lite overflow slot is ever needed.)*
 
 ---
 
