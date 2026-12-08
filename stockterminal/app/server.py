@@ -2316,12 +2316,16 @@ def ai_connect(body: dict):
             token=body.get("token", ""),
             model=body.get("model", ""),
             keep_token=bool(body.get("keep_token")),
-            provider=body.get("provider", "openai"),
+            provider=body.get("provider", "gemini_studio"),
+            api_key=body.get("api_key", ""),
             client_id=body.get("client_id", ""),
             client_secret=body.get("client_secret", ""),
             refresh_token=body.get("refresh_token", ""),
             credentials_json=body.get("credentials_json", ""),
             quota_project=body.get("quota_project", ""),
+            use_adc=bool(body.get("use_adc")),
+            gpu_type=body.get("gpu_type", ai.COLAB_DEFAULT_GPU),
+            idle_minutes=body.get("idle_minutes", ai.COLAB_DEFAULT_IDLE_MINUTES),
         )
     except ai.AIError as e:
         raise HTTPException(400, str(e))
@@ -2346,6 +2350,17 @@ def ai_refresh_models():
         return ai.refresh_models()
     except ai.AIError as e:
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/ai/runtime/stop")
+def ai_runtime_stop():
+    """Immediately delete any active headless Colab MCP GPU runtime."""
+    return ai.stop_runtime(reason="manual")
+
+
+@app.on_event("shutdown")
+def _ai_shutdown_cleanup():
+    ai.stop_runtime(reason="shutdown")
 
 
 @app.get("/api/ai/overview/{ticker}")

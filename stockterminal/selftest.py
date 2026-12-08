@@ -1426,8 +1426,8 @@ def ai_overview_checks():
                 })
 
             with patch.object(ai.requests, "get", side_effect=_fake_get), patch.object(ai.requests, "post", side_effect=_fake_post):
-                st = ai.connect("https://demo.trycloudflare.com", token="secret-colab-9876")
-                assert st["connected"] and st["model"] == "qwen2.5:14b" and st["backend"] == "ollama"
+                st = ai.connect("https://demo.trycloudflare.com", token="secret-colab-9876", provider="openai")
+                assert st["connected"] and st["provider"] == "openai" and st["model"] == "qwen2.5:14b" and st["backend"] == "ollama"
                 assert st["models"] == ["qwen2.5:14b", "gemma3:12b"]
                 assert st["token_last4"] == "9876" and "secret-colab-9876" not in json.dumps(st)
 
@@ -1456,10 +1456,44 @@ def ai_overview_checks():
                 disc = ai.disconnect()
                 assert not disc["connected"]
 
-            # 4. Colab Headless API (MCP) provider: OAuth refresh -> create_runtime -> execute_code -> delete_runtime
-            mcp_trace = []
-            fail_exec = {"on": False}
+            # 4. Google AI Studio Free Tier (gemini_studio): direct /v1beta/openai/chat/completions routing & secret masking
+            studio_urls = []
+            def _fake_studio_get(url, headers=None, timeout=None):
+                studio_urls.append(("GET", url))
+                assert url == ai.GEMINI_STUDIO_MODELS_URL
+                assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
+                return _Resp(200, {"data": [{"id": "models/gemini-3.8-flash"}, {"id": "models/gemini-4-hydrogen"}, {"id": "models/gemini-3.5-flash"}]})
 
+            def _fake_studio_post(url, headers=None, json=None, timeout=None):
+                studio_urls.append(("POST", url))
+                # Must hit Google's exact /v1beta/openai/chat/completions path (never /v1/chat/completions)
+                assert url == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                assert "/v1/chat/completions" not in url
+                assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
+                assert json.get("model") == "gemini-3.8-flash"
+                return _Resp(200, {
+                    "model": "gemini-3.8-flash",
+                    "choices": [{
+                        "message": {
+                            "content": '{"headline":"AI Studio overview.","snapshot":"Revenue $6.00B.","valuation":"24x P/E.","strengths":["Strong FCF"],"risks":["Valuation"],"catalysts":["AI launch"]}'
+                        }
+                    }],
+                })
+
+            with patch.object(ai.requests, "get", side_effect=_fake_studio_get), patch.object(ai.requests, "post", side_effect=_fake_studio_post):
+                st_g = ai.connect(provider="gemini_studio", api_key="AIzaSyFakeFreeKey9999")
+                assert st_g["connected"] and st_g["provider"] == "gemini_studio" and st_g["model"] == "gemini-3.8-flash"
+                assert {"gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.5-flash"} <= set(st_g["models"])
+                assert st_g["token_last4"] == "9999" and "AIzaSyFakeFreeKey9999" not in json.dumps(st_g)
+
+                gen_g = ai.generate_overview("ACME", conn=conn)
+                assert gen_g["cached"] and gen_g["model"] == "gemini-3.8-flash"
+                assert gen_g["overview"]["headline"] == "AI Studio overview."
+                assert ("POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions") in studio_urls
+                ai.disconnect()
+
+            # 5. Colab Headless MCP (GPU + Ollama): OAuth/ADC + x-goog-user-project + warm reuse + manual delete_runtime
+            mcp_trace = []
             def _fake_mcp_post(url, headers=None, data=None, json=None, timeout=None):
                 if url == ai.GOOGLE_OAUTH_TOKEN_URL:
                     assert data["grant_type"] == "refresh_token"
@@ -1468,6 +1502,7 @@ def ai_overview_checks():
                     return _Resp(200, {"access_token": "ya29.fake-access-token", "expires_in": 3600})
                 assert url == ai.COLAB_MCP_URL
                 assert headers.get("Authorization") == "Bearer ya29.fake-access-token"
+                assert headers.get("x-goog-user-project") == "unbilled-colab-proj"
                 method = (json or {}).get("method")
                 if method == "initialize":
                     mcp_trace.append("initialize")
@@ -1483,67 +1518,76 @@ def ai_overview_checks():
                 args = json["params"]["arguments"]
                 mcp_trace.append(tool)
                 if tool == "list_runtime_specs":
-                    # Test SSE response parsing
-                    sse_payload = {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"runtimeSpecs":[{"runtimeSpec":{"variant":"VARIANT_CPU","accelerator":"NONE","shape":"SHAPE_STANDARD"},"eligible":true}]}'}]}}
+                    sse_payload = {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"runtimeSpecs":[{"runtimeSpec":{"variant":"VARIANT_GPU","accelerator":"T4","shape":"SHAPE_STANDARD"},"eligible":true},{"runtimeSpec":{"variant":"VARIANT_GPU","accelerator":"L4","shape":"SHAPE_STANDARD"},"eligible":true}]}'}]}}
                     return _Resp(200, "event: message\ndata: " + __import__("json").dumps(sse_payload) + "\n\n", headers={"content-type": "text/event-stream"})
                 if tool == "create_runtime":
-                    assert args["runtime"]["runtimeSpec"]["variant"] == "VARIANT_CPU"
-                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"name":"runtimes/rt-headless-1"}'}]}})
+                    assert args["runtime"]["runtimeSpec"]["variant"] == "VARIANT_GPU"
+                    assert args["runtime"]["runtimeSpec"]["accelerator"] == "T4"
+                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"name":"runtimes/rt-gpu-1"}'}]}})
                 if tool == "execute_code":
-                    assert args["runtime"] == "runtimes/rt-headless-1"
-                    if fail_exec["on"]:
-                        return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"stdout":"","executionError":{"ename":"RuntimeError","evalue":"simulated boom"}}'}]}})
+                    assert args["runtime"] == "runtimes/rt-gpu-1"
+                    if "OLLAMA_READY" in args.get("code", ""):
+                        return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"stdout":"OLLAMA_READY\\n","stderr":"","executionError":null}'}]}})
                     inner = __import__("json").dumps({
-                        "model": "google/gemini-3.8-flash",
-                        "models": ["google/gemini-3.5-flash-lite", "google/gemini-3.8-flash"],
-                        "text": '{"headline":"Headless Colab MCP overview.","snapshot":"Revenue $6.00B.","valuation":"24x P/E.","strengths":["Net cash"],"risks":["Competition"],"catalysts":["AI launch"]}',
+                        "model": "gemma4:12b",
+                        "text": '{"headline":"Headless Colab GPU Ollama overview.","snapshot":"Revenue $6.00B.","valuation":"24x P/E.","strengths":["Net cash"],"risks":["Competition"],"catalysts":["AI launch"]}',
                     })
                     exec_out = __import__("json").dumps({"stdout": ai._RESULT_MARKER + inner + "\n", "stderr": "", "executionError": None})
                     return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": exec_out}]}})
                 if tool == "delete_runtime":
-                    assert args["name"] == "runtimes/rt-headless-1"
+                    assert args["name"] == "runtimes/rt-gpu-1"
                     return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": "{}"}]}})
                 raise AssertionError(f"unexpected MCP tool: {tool}")
 
-            cred_blob = json.dumps({"client_id": "cid-1234567890", "client_secret": "csec-super-secret", "refresh_token": "1//refresh-secret-5555"})
+            cred_blob = json.dumps({
+                "client_id": "cid-1234567890",
+                "client_secret": "csec-super-secret",
+                "refresh_token": "1//refresh-secret-5555",
+                "quota_project_id": "unbilled-colab-proj",
+            })
             with patch.object(ai.requests, "post", side_effect=_fake_mcp_post):
-                st_mcp = ai.connect(provider="colab_mcp", credentials_json=cred_blob)
-                assert st_mcp["connected"] and st_mcp["provider"] == "colab_mcp"
+                st_mcp = ai.connect(provider="colab_mcp", credentials_json=cred_blob, gpu_type="T4", idle_minutes=15)
+                assert st_mcp["connected"] and st_mcp["provider"] == "colab_mcp" and st_mcp["gpu_type"] == "T4"
+                assert st_mcp["model"] == "gemma4:12b" and st_mcp["quota_project"] == "unbilled-colab-proj"
+                assert st_mcp["runtime"]["state"] == "stopped"
                 assert st_mcp["token_last4"] == "5555"
                 st_dump = json.dumps(st_mcp)
                 assert "csec-super-secret" not in st_dump and "1//refresh-secret-5555" not in st_dump
 
+                # First call creates + bootstraps T4 GPU runtime and keeps it warm
                 mcp_trace.clear()
                 gen_mcp = ai.generate_overview("ACME", conn=conn)
-                assert gen_mcp["cached"] and gen_mcp["model"] == "google/gemini-3.8-flash"
-                assert gen_mcp["overview"]["headline"] == "Headless Colab MCP overview."
-                assert mcp_trace == ["initialize", "create_runtime", "execute_code", "delete_runtime"]
-                assert ai.status()["models"] == ["google/gemini-3.5-flash-lite", "google/gemini-3.8-flash"]
+                assert gen_mcp["cached"] and gen_mcp["model"] == "gemma4:12b"
+                assert gen_mcp["overview"]["headline"] == "Headless Colab GPU Ollama overview."
+                assert mcp_trace == ["initialize", "create_runtime", "execute_code", "execute_code"]
+                assert ai.runtime_status()["state"] == "running" and ai.runtime_status()["gpu"] == "T4"
 
-                # Ensure delete_runtime still runs in finally: when execute_code errors
+                # Second call reuses the warm GPU runtime (no second create_runtime!)
                 mcp_trace.clear()
-                fail_exec["on"] = True
-                try:
-                    ai.generate_overview("ACME", conn=conn)
-                    raise AssertionError("expected AIError on executionError")
-                except ai.AIError as e:
-                    assert "simulated boom" in str(e)
-                assert mcp_trace == ["initialize", "create_runtime", "execute_code", "delete_runtime"]
+                gen_mcp2 = ai.generate_overview("ACME", conn=conn)
+                assert gen_mcp2["cached"] and mcp_trace == ["initialize", "execute_code"]
+
+                # Manual stop_runtime immediately calls delete_runtime and resets state to stopped
+                mcp_trace.clear()
+                st_stopped = ai.stop_runtime()
+                assert st_stopped["runtime"]["state"] == "stopped"
+                assert mcp_trace == ["initialize", "delete_runtime"]
                 ai.disconnect()
     finally:
+        ai.stop_runtime()
         ai.PATH = old_path
         conn.close()
 
-    # 5. Problem-report scrubber strips OAuth/Bearer tokens and secrets
+    # 6. Problem-report scrubber strips OAuth/Bearer tokens and secrets
     from stockterminal import report
     scrubbed = report.scrub('Authorization: Bearer secret12345678 ya29.a0AfH6SMabcdef12345 1//0gRefreshTokenSecretValue12345 "client_secret": "GOCSPX-topsecret"')
     for leak in ("secret12345678", "ya29.a0AfH6SM", "1//0gRefreshToken", "GOCSPX-topsecret"):
         assert leak not in scrubbed, f"report.scrub leaked {leak!r}: {scrubbed}"
 
-    # 6. Companion Colab notebook is valid nbformat JSON
+    # 7. Companion Colab notebook is valid nbformat JSON
     nb = json.loads((ROOT / "colab" / "stock_terminal_ai.ipynb").read_text(encoding="utf-8"))
     assert nb.get("nbformat") == 4 and len(nb.get("cells") or []) >= 4
-    return "context packet, Colab tunnel + headless MCP lifecycle (OAuth/SSE/cleanup), secret masking/scrubbing, ai_cache staleness and notebook ok"
+    return "context packet, AI Studio routing, Colab GPU MCP warm-reuse/teardown, Tunnel/OpenAI, secret masking/scrubbing and notebook ok"
 
 
 def main():

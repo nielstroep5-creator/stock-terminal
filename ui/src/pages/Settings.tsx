@@ -1,4 +1,4 @@
-import { Bell, ChartLine, Database, Info, Monitor, Moon, RefreshCw, Search, Sparkles, Sun, Table2 } from 'lucide-react'
+import { Bell, ChartLine, Database, Info, Monitor, Moon, RefreshCw, Search, Sparkles, Square, Sun, Table2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -52,7 +52,7 @@ const ROWS: Row[] = [
   { id: 'sec_email', section: 'data', name: 'Contact email for the SEC', desc: 'The SEC asks for one on every download. It stays on this computer.' },
   { id: 't212', section: 'data', name: 'Trading 212', desc: 'Connect your account to see your portfolio.' },
   { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.' },
-  { id: 'ai_server', section: 'ai', name: 'Google Colab AI', desc: 'Connect headlessly via Google Colab MCP (no browser tab or tunnel needed) or via a Colab notebook tunnel / local Ollama server.' },
+  { id: 'ai_server', section: 'ai', name: 'AI provider', desc: 'Use Google AI Studio Free Tier (instant, $0 unbilled key), Google Colab Headless GPU (uses your 200 monthly CCUs with auto-stop), or a Colab notebook tunnel / local Ollama.' },
   { id: 'ai_model', section: 'ai', name: 'AI model', desc: 'Choose from the models currently available on your connected Colab or local AI server.' },
   { id: 'ai_auto_overview', section: 'ai', name: 'Auto-generate AI overview', desc: 'Generate an AI overview automatically when you open a stock that does not have one cached yet. Off: click Generate on each stock.' },
   { id: 'alerts_rules', section: 'alerts', name: 'Alert rules', desc: 'What you hear about: price limits, big daily moves, results, dividend cuts, analysts. Price limits and moves are checked every 5 minutes while markets are open.' },
@@ -290,7 +290,15 @@ function HiddenField() {
   )
 }
 
-type AiProvider = 'colab_mcp' | 'openai'
+type AiProvider = 'gemini_studio' | 'colab_mcp' | 'openai'
+type AiRuntime = {
+  state: 'stopped' | 'warming' | 'running'
+  gpu: string
+  model_loaded: string
+  idle_minutes: number
+  idle_remaining_sec?: number | null
+  error?: string
+}
 type AiStatus = {
   connected: boolean
   provider?: AiProvider | ''
@@ -301,37 +309,65 @@ type AiStatus = {
   has_token: boolean
   token_last4: string
   client_id_hint?: string
+  use_adc?: boolean
   quota_project?: string
+  gpu_type?: 'T4' | 'L4'
+  idle_minutes?: number
+  runtime?: AiRuntime | null
   checked_at?: number | null
 }
 
-/** Google Colab Headless MCP or OpenAI-compatible AI server connection (data/ai.json; secrets never sent to browser). */
+function fmtIdleRem(sec?: number | null): string {
+  if (sec == null) return ''
+  const mins = Math.max(1, Math.ceil(sec / 60))
+  return `auto-stops in ${mins}m`
+}
+
+/** 3-mode AI provider setup: Google AI Studio (Free Tier), Colab Headless GPU (MCP), or Colab Tunnel / Local. */
 function AiField() {
   const qc = useQueryClient()
-  const status = useQuery({ queryKey: ['ai', 'status'], queryFn: () => api.get<AiStatus>('/api/ai/status') })
+  const { pref, setPref } = useSettings()
+  const showHelp = pref('ui2', 'ai_mcp_help', false)
+  const status = useQuery({
+    queryKey: ['ai', 'status'],
+    queryFn: () => api.get<AiStatus>('/api/ai/status'),
+    refetchInterval: (q) => {
+      const st = q.state.data?.runtime?.state
+      return st === 'warming' || st === 'running' ? 5000 : false
+    },
+  })
   const s = status.data
   const [editing, setEditing] = useState(false)
-  const [provider, setProvider] = useState<AiProvider>('colab_mcp')
-  // OpenAI-compatible / Colab Tunnel fields
+  const [provider, setProvider] = useState<AiProvider>('gemini_studio')
+  // Google AI Studio
+  const [apiKey, setApiKey] = useState('')
+  // OpenAI-compatible / Colab Tunnel
   const [url, setUrl] = useState('')
   const [token, setToken] = useState('')
   const [model, setModel] = useState('')
-  // Colab Headless MCP OAuth fields
+  // Colab Headless MCP (GPU + Ollama)
+  const [useAdc, setUseAdc] = useState(true)
   const [credJson, setCredJson] = useState('')
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [refreshToken, setRefreshToken] = useState('')
   const [quotaProject, setQuotaProject] = useState('')
+  const [gpuType, setGpuType] = useState<'T4' | 'L4'>('T4')
+  const [idleMinutes, setIdleMinutes] = useState<'10' | '15' | '30'>('15')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   useEffect(() => {
     if (s && !editing) {
-      if (s.connected && (s.provider === 'colab_mcp' || s.provider === 'openai')) {
+      if (s.connected && (s.provider === 'gemini_studio' || s.provider === 'colab_mcp' || s.provider === 'openai')) {
         setProvider(s.provider)
       }
       setUrl(s.provider === 'openai' ? s.url || '' : '')
       setQuotaProject(s.quota_project || '')
+      setUseAdc(s.provider === 'colab_mcp' ? !!s.use_adc : true)
+      setGpuType(s.gpu_type === 'L4' ? 'L4' : 'T4')
+      const im = s.idle_minutes
+      setIdleMinutes(im === 10 || im === 30 ? String(im) as '10' | '30' : '15')
       setModel('')
     }
   }, [s, editing])
@@ -357,37 +393,55 @@ function AiField() {
     }
   }
 
+  const providerLabel = (r: AiStatus) =>
+    r.provider === 'gemini_studio'
+      ? 'Google AI Studio'
+      : r.provider === 'colab_mcp'
+        ? `Colab Headless ${r.gpu_type || 'T4'} GPU`
+        : r.backend || 'OpenAI-compatible'
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setMsg(null)
     try {
       const payload =
-        provider === 'colab_mcp'
+        provider === 'gemini_studio'
           ? {
-              provider: 'colab_mcp',
-              credentials_json: credJson,
-              client_id: clientId,
-              client_secret: clientSecret,
-              refresh_token: refreshToken,
-              quota_project: quotaProject,
+              provider: 'gemini_studio',
+              api_key: apiKey,
               model,
-              keep_token: !!s?.connected && s.provider === 'colab_mcp',
+              keep_token: !!s?.connected && s.provider === 'gemini_studio' && !apiKey.trim(),
             }
-          : {
-              provider: 'openai',
-              url,
-              token,
-              model,
-              keep_token: !!s?.connected && s.provider === 'openai' && !token.trim(),
-            }
+          : provider === 'colab_mcp'
+            ? {
+                provider: 'colab_mcp',
+                use_adc: useAdc,
+                credentials_json: useAdc ? '' : credJson,
+                client_id: useAdc ? '' : clientId,
+                client_secret: useAdc ? '' : clientSecret,
+                refresh_token: useAdc ? '' : refreshToken,
+                quota_project: quotaProject,
+                gpu_type: gpuType,
+                idle_minutes: Number(idleMinutes),
+                model,
+                keep_token: !!s?.connected && s.provider === 'colab_mcp',
+              }
+            : {
+                provider: 'openai',
+                url,
+                token,
+                model,
+                keep_token: !!s?.connected && s.provider === 'openai' && !token.trim(),
+              }
       const r = await api.put<AiStatus>('/api/ai/connect', payload)
+      setApiKey('')
       setToken('')
       setCredJson('')
       setClientSecret('')
       setRefreshToken('')
       setEditing(false)
-      const label = [r.model, r.provider === 'colab_mcp' ? 'Colab Headless MCP' : r.backend].filter(Boolean).join(' · ')
+      const label = [r.model, providerLabel(r)].filter(Boolean).join(' · ')
       setMsg({ ok: true, text: `Connected${label ? ` (${label})` : ''}. Ready to generate AI overviews.` })
       after()
     } catch (err) {
@@ -403,13 +457,30 @@ function AiField() {
     setMsg(null)
     try {
       const payload =
-        s.provider === 'colab_mcp'
-          ? { provider: 'colab_mcp', keep_token: true }
-          : { provider: 'openai', url: s.url, token: '', model: '', keep_token: true }
+        s.provider === 'gemini_studio'
+          ? { provider: 'gemini_studio', keep_token: true }
+          : s.provider === 'colab_mcp'
+            ? { provider: 'colab_mcp', keep_token: true, use_adc: s.use_adc, gpu_type: s.gpu_type, idle_minutes: s.idle_minutes }
+            : { provider: 'openai', url: s.url, token: '', model: '', keep_token: true }
       const r = await api.put<AiStatus>('/api/ai/connect', payload)
-      const label = [r.model, r.provider === 'colab_mcp' ? 'Colab Headless MCP' : r.backend].filter(Boolean).join(' · ')
+      const label = [r.model, providerLabel(r)].filter(Boolean).join(' · ')
       setMsg({ ok: true, text: `Connection verified${label ? ` (${label})` : ''}.` })
       after()
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const stopGpu = async () => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await api.post<AiStatus>('/api/ai/runtime/stop')
+      qc.setQueryData(['ai', 'status'], r)
+      void qc.invalidateQueries({ queryKey: ['ai', 'overview'] })
+      setMsg({ ok: true, text: 'Colab GPU runtime deleted. No CCUs are being used.' })
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
     } finally {
@@ -422,6 +493,7 @@ function AiField() {
     setMsg(null)
     try {
       await api.del('/api/ai/connect')
+      setApiKey('')
       setUrl('')
       setToken('')
       setModel('')
@@ -441,84 +513,155 @@ function AiField() {
   if (!s) return null
   if (!s.connected || editing) {
     const canSubmit =
-      provider === 'colab_mcp'
-        ? !!(
-            credJson.trim() ||
-            (clientId.trim() && refreshToken.trim()) ||
-            (s.connected && s.provider === 'colab_mcp')
-          )
-        : !!url.trim()
+      provider === 'gemini_studio'
+        ? !!(apiKey.trim() || (s.connected && s.provider === 'gemini_studio'))
+        : provider === 'colab_mcp'
+          ? !!(
+              useAdc ||
+              credJson.trim() ||
+              (clientId.trim() && refreshToken.trim()) ||
+              (s.connected && s.provider === 'colab_mcp')
+            )
+          : !!url.trim()
+
     return (
-      <form onSubmit={submit} autoComplete="off" className="flex w-[360px] max-w-full flex-col gap-2">
+      <form onSubmit={submit} autoComplete="off" className="flex w-[390px] max-w-full flex-col gap-2.5">
         <Segmented
-          label="AI connection mode"
+          label="AI provider"
           value={provider}
           onChange={(v) => {
             setProvider(v)
             setMsg(null)
           }}
           options={[
-            { value: 'colab_mcp', label: 'Colab Headless (MCP)', hint: 'Starts a Colab CPU runtime automatically via colaboratory.googleapis.com/mcp — no browser tab or tunnel needed' },
-            { value: 'openai', label: 'Colab Tunnel / Local', hint: 'OpenAI-compatible URL from colab/stock_terminal_ai.ipynb or local Ollama / LM Studio' },
+            { value: 'gemini_studio', label: 'AI Studio (Free)', hint: 'Instant 1-click Gemini via Google AI Studio Free Tier ($0 unbilled key)' },
+            { value: 'colab_mcp', label: 'Colab GPU (MCP)', hint: 'Headless Colab T4/L4 GPU + Ollama using your 200 monthly CCUs (auto-stops when idle)' },
+            { value: 'openai', label: 'Tunnel / Local', hint: 'Interactive colab/stock_terminal_ai.ipynb tunnel or local Ollama / LM Studio' },
           ]}
         />
 
-        {provider === 'colab_mcp' ? (
+        {provider === 'gemini_studio' && (
           <>
-            <textarea
+            <Input
               id="set-ai_server"
-              rows={2}
-              value={credJson}
-              onChange={(e) => handleJsonPaste(e.target.value)}
-              placeholder="Optional: paste token.json / ADC JSON to auto-fill"
-              spellCheck={false}
-              aria-label="OAuth credentials JSON"
-              className="w-full min-w-0 rounded-md border bg-card px-3 py-1.5 font-mono text-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
-            />
-            <Input
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              placeholder={s.connected && s.provider === 'colab_mcp' ? `Client ID (blank = keep ${s.client_id_hint || 'saved'})` : 'OAuth Client ID'}
-              spellCheck={false}
-              autoComplete="off"
-              aria-label="OAuth Client ID"
-            />
-            <Input
-              value={clientSecret}
-              onChange={(e) => setClientSecret(e.target.value)}
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
               type="password"
-              placeholder={s.connected && s.provider === 'colab_mcp' ? 'OAuth Client Secret (blank = keep saved)' : 'OAuth Client Secret'}
+              placeholder={s.connected && s.provider === 'gemini_studio' ? `API key (blank = keep …${s.token_last4})` : 'Google AI Studio API key (free)'}
               spellCheck={false}
               autoComplete="new-password"
-              aria-label="OAuth Client Secret"
-            />
-            <Input
-              value={refreshToken}
-              onChange={(e) => setRefreshToken(e.target.value)}
-              type="password"
-              placeholder={s.connected && s.provider === 'colab_mcp' ? 'Refresh token (blank = keep saved)' : 'OAuth Refresh Token'}
-              spellCheck={false}
-              autoComplete="new-password"
-              aria-label="OAuth Refresh Token"
-            />
-            <Input
-              value={quotaProject}
-              onChange={(e) => setQuotaProject(e.target.value)}
-              placeholder="Quota project ID (optional)"
-              spellCheck={false}
-              autoComplete="off"
-              aria-label="Quota project ID"
+              aria-label="Google AI Studio API key"
             />
             <Input
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              placeholder="Model (blank = auto-pick newest Gemini Flash)"
+              placeholder="Model (blank = gemini-3.8-flash)"
               spellCheck={false}
               autoComplete="off"
               aria-label="AI model name"
             />
           </>
-        ) : (
+        )}
+
+        {provider === 'colab_mcp' && (
+          <>
+            <label className="flex cursor-pointer items-center gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="accent-[var(--color-primary)]"
+                checked={useAdc}
+                onChange={(e) => setUseAdc(e.target.checked)}
+              />
+              <span>Use local gcloud ADC credentials</span>
+            </label>
+            {!useAdc && (
+              <>
+                <textarea
+                  id="set-ai_server"
+                  rows={2}
+                  value={credJson}
+                  onChange={(e) => handleJsonPaste(e.target.value)}
+                  placeholder="Optional: paste token.json / ADC JSON to auto-fill"
+                  spellCheck={false}
+                  aria-label="OAuth credentials JSON"
+                  className="w-full min-w-0 rounded-md border bg-card px-3 py-1.5 font-mono text-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+                />
+                <Input
+                  value={clientId}
+                  onChange={(e) => setClientId(e.target.value)}
+                  placeholder={s.connected && s.provider === 'colab_mcp' && s.client_id_hint ? `Client ID (blank = keep ${s.client_id_hint})` : 'OAuth Client ID'}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-label="OAuth Client ID"
+                />
+                <Input
+                  value={clientSecret}
+                  onChange={(e) => setClientSecret(e.target.value)}
+                  type="password"
+                  placeholder={s.connected && s.provider === 'colab_mcp' ? 'Client Secret (blank = keep saved)' : 'OAuth Client Secret'}
+                  spellCheck={false}
+                  autoComplete="new-password"
+                  aria-label="OAuth Client Secret"
+                />
+                <Input
+                  value={refreshToken}
+                  onChange={(e) => setRefreshToken(e.target.value)}
+                  type="password"
+                  placeholder={s.connected && s.provider === 'colab_mcp' ? 'Refresh token (blank = keep saved)' : 'OAuth Refresh Token'}
+                  spellCheck={false}
+                  autoComplete="new-password"
+                  aria-label="OAuth Refresh Token"
+                />
+              </>
+            )}
+            <Input
+              id={useAdc ? 'set-ai_server' : undefined}
+              value={quotaProject}
+              onChange={(e) => setQuotaProject(e.target.value)}
+              placeholder={useAdc ? 'Quota project ID (blank = auto from ADC)' : 'Quota project ID (unbilled project)'}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Quota project ID"
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">GPU</span>
+                <Segmented
+                  label="Colab GPU type"
+                  value={gpuType}
+                  onChange={setGpuType}
+                  options={[
+                    { value: 'T4', label: 'T4', hint: 'Fast cold start — gemma4:12b / qwen3.5:9b' },
+                    { value: 'L4', label: 'L4', hint: 'More VRAM — qwen3.8:27b / gemma4:27b' },
+                  ]}
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">Auto-stop</span>
+                <Segmented
+                  label="Idle auto-stop timeout"
+                  value={idleMinutes}
+                  onChange={setIdleMinutes}
+                  options={[
+                    { value: '10', label: '10m' },
+                    { value: '15', label: '15m' },
+                    { value: '30', label: '30m' },
+                  ]}
+                />
+              </div>
+            </div>
+            <Input
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder={`Ollama model (blank = ${gpuType === 'L4' ? 'qwen3.8:27b' : 'gemma4:12b'})`}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Ollama model name"
+            />
+          </>
+        )}
+
+        {provider === 'openai' && (
           <>
             <Input
               id="set-ai_server"
@@ -542,7 +685,7 @@ function AiField() {
             <Input
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              placeholder="Model (blank = auto-detect from Colab)"
+              placeholder="Model (blank = auto-detect from server)"
               spellCheck={false}
               autoComplete="off"
               aria-label="AI model name"
@@ -561,6 +704,7 @@ function AiField() {
               disabled={busy}
               onClick={() => {
                 setEditing(false)
+                setApiKey('')
                 setToken('')
                 setCredJson('')
                 setClientSecret('')
@@ -573,17 +717,33 @@ function AiField() {
           )}
         </div>
         {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
-        {provider === 'colab_mcp' ? (
+
+        {provider === 'gemini_studio' && (
           <p className="text-xs text-muted-foreground">
-            Calls Google&apos;s official Colab MCP endpoint (<span className="font-mono">colaboratory.googleapis.com/mcp</span>) using scope{' '}
-            <span className="font-mono">auth/colaboratory</span>. Automatically creates a CPU runtime, runs{' '}
-            <span className="font-mono">google.colab.ai</span>, and deletes the runtime right after — works on local PC and cloud server with no open Colab tab.
+            Create a free, unbilled API key at <span className="font-mono">aistudio.google.com</span> (no credit card or GCP billing required). Defaults to{' '}
+            <span className="font-mono">gemini-3.8-flash</span> with instant replies on local PC and cloud server.
           </p>
-        ) : (
+        )}
+
+        {provider === 'colab_mcp' && (
+          <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+            <p>
+              Spins up a headless Colab {gpuType} GPU running Ollama via <span className="font-mono">colaboratory.googleapis.com/mcp</span> (reused while warm; automatically deleted after {idleMinutes}m idle or on server shutdown).{' '}
+              <button type="button" className="font-medium text-primary hover:underline" onClick={() => setPref('ui2', 'ai_mcp_help', !showHelp)}>
+                {showHelp ? 'Hide gcloud setup' : 'One-time gcloud setup'}
+              </button>
+            </p>
+            {showHelp && (
+              <pre className="overflow-x-auto rounded-md border bg-panel p-2 font-mono text-[11px] leading-relaxed text-foreground">{`gcloud services enable colaboratory.googleapis.com --project=YOUR_PROJECT
+gcloud auth application-default login \\
+  --scopes=openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/colaboratory`}</pre>
+            )}
+          </div>
+        )}
+
+        {provider === 'openai' && (
           <p className="text-xs text-muted-foreground">
-            Run <span className="font-mono">colab/stock_terminal_ai.ipynb</span> in Google Colab to use your Colab CCUs (Ollama on GPU) or{' '}
-            <span className="font-mono">google.colab.ai</span> without Google Cloud billing. Local Ollama works at{' '}
-            <span className="font-mono">http://127.0.0.1:11434</span>.
+            Run <span className="font-mono">colab/stock_terminal_ai.ipynb</span> in Google Colab (interactive <span className="font-mono">colab_ai</span> or GPU <span className="font-mono">ollama</span> via Cloudflare Tunnel) or local Ollama at <span className="font-mono">http://127.0.0.1:11434</span>.
           </p>
         )}
       </form>
@@ -591,25 +751,67 @@ function AiField() {
   }
 
   const isMcp = s.provider === 'colab_mcp'
+  const rt = s.runtime
+  const rtActive = rt && rt.state !== 'stopped'
   return (
-    <div className="flex w-[360px] max-w-full flex-col gap-2 text-[13px]">
+    <div className="flex w-[390px] max-w-full flex-col gap-2 text-[13px]">
       <div>
         <span className="font-semibold text-up">Connected</span>
         {s.model && <> · <span className="font-medium">{s.model}</span></>}
-        <span className="text-muted-foreground"> ({isMcp ? 'Colab Headless MCP' : s.backend || 'OpenAI-compatible'})</span>
-        <div className="truncate font-mono text-xs text-muted-foreground" title={s.url}>{s.url}</div>
-        {isMcp && s.client_id_hint && <div className="text-xs text-muted-foreground">Client {s.client_id_hint} · token …{s.token_last4}</div>}
-        {!isMcp && s.has_token && <div className="text-xs text-muted-foreground">Access token …{s.token_last4}</div>}
+        <span className="text-muted-foreground"> ({providerLabel(s)})</span>
+        {s.provider === 'gemini_studio' && <div className="text-xs text-muted-foreground">Google AI Studio key …{s.token_last4}</div>}
+        {isMcp && (
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className={cn(
+                'rounded-md px-1.5 py-0.5 font-medium',
+                rt?.state === 'running'
+                  ? 'bg-up-bg text-up'
+                  : rt?.state === 'warming'
+                    ? 'bg-accent text-accent-foreground'
+                    : 'bg-secondary text-muted-foreground',
+              )}
+            >
+              {rt?.state === 'running'
+                ? `Running on ${rt.gpu || s.gpu_type}`
+                : rt?.state === 'warming'
+                  ? `Warming up ${rt.gpu || s.gpu_type}…`
+                  : 'Stopped'}
+            </span>
+            {rt?.state === 'running' && rt.idle_remaining_sec != null && (
+              <span className="text-muted-foreground">{fmtIdleRem(rt.idle_remaining_sec)}</span>
+            )}
+            <span className="text-muted-foreground">
+              {s.use_adc ? 'Local ADC' : `Token …${s.token_last4}`} · project {s.quota_project}
+            </span>
+          </div>
+        )}
+        {s.provider === 'openai' && (
+          <>
+            <div className="truncate font-mono text-xs text-muted-foreground" title={s.url}>{s.url}</div>
+            {s.has_token && <div className="text-xs text-muted-foreground">Access token …{s.token_last4}</div>}
+          </>
+        )}
       </div>
       <div className="flex flex-wrap gap-2">
+        {isMcp && rtActive && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void stopGpu()}>
+            <Square className="size-3.5" /> Stop Colab GPU
+          </Button>
+        )}
         <Button
           size="sm"
           disabled={busy}
           onClick={() => {
-            setProvider(isMcp ? 'colab_mcp' : 'openai')
-            setUrl(isMcp ? '' : s.url)
+            setProvider((s.provider as AiProvider) || 'gemini_studio')
+            setUrl(s.provider === 'openai' ? s.url : '')
             setQuotaProject(s.quota_project || '')
+            setUseAdc(s.provider === 'colab_mcp' ? !!s.use_adc : true)
+            setGpuType(s.gpu_type === 'L4' ? 'L4' : 'T4')
+            const im = s.idle_minutes
+            setIdleMinutes(im === 10 || im === 30 ? (String(im) as '10' | '30') : '15')
             setModel('')
+            setApiKey('')
             setToken('')
             setCredJson('')
             setClientId('')
@@ -619,7 +821,7 @@ function AiField() {
             setEditing(true)
           }}
         >
-          {isMcp ? 'Update credentials' : 'Update URL / token'}
+          Change settings
         </Button>
         <Button size="sm" disabled={busy} onClick={() => void retest()}>
           {busy ? 'Testing…' : 'Test'}
