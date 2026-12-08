@@ -2301,8 +2301,8 @@ def news_list(ticker: str = "", symbol: str = "", refresh: int = 0):
 
 
 # ---------------------------------------------------------------- AI Overview (stockterminal/ai.py)
-# Connection details (Colab tunnel URL, model, access token) live in data/ai.json on this PC only;
-# the browser only sees status() (url, model, backend, last 4 chars of token).
+# The Google AI Studio API key stays in data/ai.json on this machine only;
+# the browser only sees status() (connected, model, models, last 4 chars of the key).
 @app.get("/api/ai/status")
 def ai_status():
     return ai.status()
@@ -2312,20 +2312,9 @@ def ai_status():
 def ai_connect(body: dict):
     try:
         return ai.connect(
-            url=body.get("url", ""),
-            token=body.get("token", ""),
-            model=body.get("model", ""),
-            keep_token=bool(body.get("keep_token")),
-            provider=body.get("provider", "gemini_studio"),
             api_key=body.get("api_key", ""),
-            client_id=body.get("client_id", ""),
-            client_secret=body.get("client_secret", ""),
-            refresh_token=body.get("refresh_token", ""),
-            credentials_json=body.get("credentials_json", ""),
-            quota_project=body.get("quota_project", ""),
-            use_adc=bool(body.get("use_adc")),
-            gpu_type=body.get("gpu_type", ai.COLAB_DEFAULT_GPU),
-            idle_minutes=body.get("idle_minutes", ai.COLAB_DEFAULT_IDLE_MINUTES),
+            model=body.get("model", ""),
+            keep_key=bool(body.get("keep_key")),
         )
     except ai.AIError as e:
         raise HTTPException(400, str(e))
@@ -2352,26 +2341,15 @@ def ai_refresh_models():
         raise HTTPException(400, str(e))
 
 
-@app.post("/api/ai/runtime/stop")
-def ai_runtime_stop():
-    """Immediately delete any active headless Colab MCP GPU runtime."""
-    return ai.stop_runtime(reason="manual")
-
-
-@app.on_event("shutdown")
-def _ai_shutdown_cleanup():
-    ai.stop_runtime(reason="shutdown")
-
-
 @app.get("/api/ai/overview/{ticker}")
 def ai_overview_get(ticker: str):
-    """Cached AI overview for one stock (offline; never contacts Colab)."""
+    """Cached AI overview for one stock (offline; never contacts Google AI Studio)."""
     return ai.get_overview(ticker)
 
 
 @app.post("/api/ai/overview/{ticker}")
 def ai_overview_generate(ticker: str):
-    """Generate (or regenerate) an AI overview for one stock via the connected Colab / AI server."""
+    """Generate (or regenerate) an AI overview for one stock via Google AI Studio."""
     try:
         return ai.generate_overview(ticker)
     except ai.AIError as e:

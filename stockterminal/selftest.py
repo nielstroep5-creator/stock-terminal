@@ -1320,29 +1320,19 @@ def split_raw_db():
 
 
 def ai_overview_checks():
-    """AI overview context builder, Colab/OpenAI-compatible client, secret masking, caching and notebook JSON (offline)."""
+    """AI overview context builder, Google AI Studio client, secret masking, caching and report scrubbing (offline)."""
     import sqlite3
     import tempfile
     from unittest.mock import patch
-    from stockterminal import ai, ai_context, db
+    from stockterminal import ai, ai_context, db, report
 
-    # 1. URL normalization
-    assert ai.normalize_url("https://demo.trycloudflare.com/v1/chat/completions") == "https://demo.trycloudflare.com"
-    assert ai.normalize_url("http://127.0.0.1:11434/v1/") == "http://127.0.0.1:11434"
-    for bad in ("", "ftp://example.com", "https://user:pass@example.com", "https://example.com/?q=1"):
-        try:
-            ai.normalize_url(bad)
-            raise AssertionError(f"should reject bad URL: {bad!r}")
-        except ai.AIError:
-            pass
-
-    # 2. Structured + think-tag + fallback parsing
+    # 1. Structured + think-tag + fallback parsing
     parsed = ai.parse_overview('<think>checking numbers</think>\n```json\n{"headline":"Solid compounder","snapshot":"Growing 15%.","valuation":"22x PE.","strengths":["High ROIC"],"risks":["Customer concentration"],"catalysts":["New product launch"]}\n```')
     assert not parsed["raw"] and parsed["headline"] == "Solid compounder" and parsed["strengths"] == ["High ROIC"]
     fallback = ai.parse_overview("Plain prose summary without JSON.")
     assert fallback["raw"] and "Plain prose summary" in fallback["snapshot"]
 
-    # 3. Context builder + ai_cache + mocked Colab bridge connect/generate/stale detection
+    # 2. Context builder + ai_cache + Google AI Studio direct routing & secret masking
     conn = sqlite3.connect(":memory:")
     conn.executescript(db.SCHEMA)
     conn.execute(
@@ -1387,10 +1377,9 @@ def ai_overview_checks():
     assert any("Acme launches AI suite" in h for h in ctx1["packet"]["recent_news"])
 
     class _Resp:
-        def __init__(self, status_code, data, headers=None):
+        def __init__(self, status_code, data):
             self.status_code = status_code
             self._data = data
-            self.headers = headers or {"content-type": "application/json"}
             self.text = json.dumps(data) if isinstance(data, dict) else str(data)
         def json(self):
             if not isinstance(self._data, dict):
@@ -1403,21 +1392,22 @@ def ai_overview_checks():
             ai.PATH = Path(tmp) / "ai.json"
             assert not ai.status()["connected"]
 
-            def _fake_get(url, headers=None, timeout=None):
-                assert headers.get("Authorization") == "Bearer secret-colab-9876"
-                if url.endswith("/health"):
-                    return _Resp(200, {"ok": True, "backend": "ollama", "model": "qwen2.5:14b"})
-                if url.endswith("/v1/models"):
-                    return _Resp(200, {"object": "list", "data": [{"id": "qwen2.5:14b"}, {"id": "gemma3:12b"}]})
-                return _Resp(404, {})
-
             calls = {"n": 0}
+            def _fake_get(url, headers=None, timeout=None):
+                assert url == ai.GEMINI_STUDIO_MODELS_URL
+                assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
+                return _Resp(200, {"data": [{"id": "models/gemini-3.8-flash"}, {"id": "models/gemini-4-hydrogen"}, {"id": "models/gemini-3.5-flash"}]})
+
             def _fake_post(url, headers=None, json=None, timeout=None):
                 calls["n"] += 1
+                assert url == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                assert "/v1/chat/completions" not in url
+                assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
+                assert (json or {}).get("max_tokens", 0) >= 8192
                 if calls["n"] == 1 and "response_format" in (json or {}):
-                    return _Resp(400, {"detail": "response_format unsupported"})
+                    return _Resp(400, {"error": {"message": "response_format unsupported"}})
                 return _Resp(200, {
-                    "model": "qwen2.5:14b",
+                    "model": (json or {}).get("model") or "gemini-3.8-flash",
                     "choices": [{
                         "message": {
                             "content": '{"headline":"Strong cloud growth at 24x P/E.","snapshot":"Revenue reached $5.00B (+16.0% YoY).","valuation":"Trades at 24.0x P/E and 18.5x EV/EBITDA.","strengths":["$2.00B net cash balance sheet"],"risks":["Single-product concentration"],"catalysts":["Acme launches AI suite"]}'
@@ -1426,22 +1416,21 @@ def ai_overview_checks():
                 })
 
             with patch.object(ai.requests, "get", side_effect=_fake_get), patch.object(ai.requests, "post", side_effect=_fake_post):
-                st = ai.connect("https://demo.trycloudflare.com", token="secret-colab-9876", provider="openai")
-                assert st["connected"] and st["provider"] == "openai" and st["model"] == "qwen2.5:14b" and st["backend"] == "ollama"
-                assert st["models"] == ["qwen2.5:14b", "gemma3:12b"]
-                assert st["token_last4"] == "9876" and "secret-colab-9876" not in json.dumps(st)
+                st = ai.connect(api_key="AIzaSyFakeFreeKey9999")
+                assert st["connected"] and st["model"] == "gemini-3.8-flash"
+                assert {"gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.5-flash"} <= set(st["models"])
+                assert st["key_last4"] == "9999" and "AIzaSyFakeFreeKey9999" not in json.dumps(st)
 
-                st_sw = ai.set_model("gemma3:12b")
-                assert st_sw["model"] == "gemma3:12b"
+                st_sw = ai.set_model("gemini-4-hydrogen")
+                assert st_sw["model"] == "gemini-4-hydrogen"
                 st_ref = ai.refresh_models()
-                assert st_ref["model"] == "gemma3:12b" and st_ref["models"] == ["qwen2.5:14b", "gemma3:12b"]
-                ai.set_model("qwen2.5:14b")
+                assert st_ref["model"] == "gemini-4-hydrogen" and "gemini-3.5-flash" in st_ref["models"]
 
                 before = ai.get_overview("ACME", conn=conn)
                 assert before["connected"] and not before["cached"]
 
                 gen = ai.generate_overview("ACME", conn=conn)
-                assert gen["cached"] and calls["n"] == 2  # verified response_format retry fallback
+                assert gen["cached"] and calls["n"] == 2 and gen["model"] == "gemini-4-hydrogen"
                 assert gen["overview"]["headline"] == "Strong cloud growth at 24x P/E."
 
                 cached = ai.get_overview("ACME", conn=conn)
@@ -1455,143 +1444,16 @@ def ai_overview_checks():
 
                 disc = ai.disconnect()
                 assert not disc["connected"]
-
-            # 4. Google AI Studio Free Tier (gemini_studio): direct /v1beta/openai/chat/completions routing & secret masking
-            studio_urls = []
-            def _fake_studio_get(url, headers=None, timeout=None):
-                studio_urls.append(("GET", url))
-                assert url == ai.GEMINI_STUDIO_MODELS_URL
-                assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
-                return _Resp(200, {"data": [{"id": "models/gemini-3.8-flash"}, {"id": "models/gemini-4-hydrogen"}, {"id": "models/gemini-3.5-flash"}]})
-
-            def _fake_studio_post(url, headers=None, json=None, timeout=None):
-                studio_urls.append(("POST", url))
-                # Must hit Google's exact /v1beta/openai/chat/completions path (never /v1/chat/completions)
-                assert url == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-                assert "/v1/chat/completions" not in url
-                assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
-                assert json.get("model") == "gemini-3.8-flash"
-                return _Resp(200, {
-                    "model": "gemini-3.8-flash",
-                    "choices": [{
-                        "message": {
-                            "content": '{"headline":"AI Studio overview.","snapshot":"Revenue $6.00B.","valuation":"24x P/E.","strengths":["Strong FCF"],"risks":["Valuation"],"catalysts":["AI launch"]}'
-                        }
-                    }],
-                })
-
-            with patch.object(ai.requests, "get", side_effect=_fake_studio_get), patch.object(ai.requests, "post", side_effect=_fake_studio_post):
-                st_g = ai.connect(provider="gemini_studio", api_key="AIzaSyFakeFreeKey9999")
-                assert st_g["connected"] and st_g["provider"] == "gemini_studio" and st_g["model"] == "gemini-3.8-flash"
-                assert {"gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.5-flash"} <= set(st_g["models"])
-                assert st_g["token_last4"] == "9999" and "AIzaSyFakeFreeKey9999" not in json.dumps(st_g)
-
-                gen_g = ai.generate_overview("ACME", conn=conn)
-                assert gen_g["cached"] and gen_g["model"] == "gemini-3.8-flash"
-                assert gen_g["overview"]["headline"] == "AI Studio overview."
-                assert ("POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions") in studio_urls
-                ai.disconnect()
-
-            # 5. Colab Headless MCP (GPU + Ollama): OAuth/ADC + x-goog-user-project + warm reuse + manual delete_runtime
-            mcp_trace = []
-            def _fake_mcp_post(url, headers=None, data=None, json=None, timeout=None):
-                if url == ai.GOOGLE_OAUTH_TOKEN_URL:
-                    assert data["grant_type"] == "refresh_token"
-                    assert data["client_id"] == "cid-1234567890" and data["refresh_token"] == "1//refresh-secret-5555"
-                    mcp_trace.append("oauth_refresh")
-                    return _Resp(200, {"access_token": "ya29.fake-access-token", "expires_in": 3600})
-                assert url == ai.COLAB_MCP_URL
-                assert headers.get("Authorization") == "Bearer ya29.fake-access-token"
-                assert headers.get("x-goog-user-project") == "unbilled-colab-proj"
-                method = (json or {}).get("method")
-                if method == "initialize":
-                    mcp_trace.append("initialize")
-                    return _Resp(
-                        200,
-                        {"jsonrpc": "2.0", "id": json["id"], "result": {"protocolVersion": ai.MCP_PROTOCOL_VERSION}},
-                        headers={"content-type": "application/json", "Mcp-Session-Id": "sess-xyz"},
-                    )
-                if method == "notifications/initialized":
-                    return _Resp(202, "")
-                assert headers.get("Mcp-Session-Id") == "sess-xyz"
-                tool = json["params"]["name"]
-                args = json["params"]["arguments"]
-                mcp_trace.append(tool)
-                if tool == "list_runtime_specs":
-                    sse_payload = {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"runtimeSpecs":[{"key":{"variant":"VARIANT_GPU","accelerator":"T4","shape":"SHAPE_STANDARD"},"eligible":true},{"key":{"variant":"VARIANT_GPU","accelerator":"L4","shape":"SHAPE_STANDARD"},"eligible":true}]}'}]}}
-                    return _Resp(200, "event: message\ndata: " + __import__("json").dumps(sse_payload) + "\n\n", headers={"content-type": "text/event-stream"})
-                if tool == "list_runtimes":
-                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": "{}"}]}})
-                if tool == "create_runtime":
-                    assert args["runtime"]["runtimeSpec"]["variant"] == "VARIANT_GPU"
-                    if args["runtime"]["runtimeSpec"]["accelerator"] == "L4":
-                        return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"isError": True, "content": [{"type": "text", "text": "Precondition check failed."}]}})
-                    assert args["runtime"]["runtimeSpec"]["accelerator"] == "T4"
-                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"name":"runtimes/rt-gpu-1"}'}]}})
-                if tool == "execute_code":
-                    assert args["runtime"] == "runtimes/rt-gpu-1"
-                    if "OLLAMA_READY" in args.get("code", ""):
-                        return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"stdout":"OLLAMA_READY\\n","stderr":"","executionError":null}'}]}})
-                    inner = __import__("json").dumps({
-                        "model": "gemma4:12b",
-                        "text": '{"headline":"Headless Colab GPU Ollama overview.","snapshot":"Revenue $6.00B.","valuation":"24x P/E.","strengths":["Net cash"],"risks":["Competition"],"catalysts":["AI launch"]}',
-                    })
-                    exec_out = __import__("json").dumps({"stdout": ai._RESULT_MARKER + inner + "\n", "stderr": "", "executionError": None})
-                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": exec_out}]}})
-                if tool == "delete_runtime":
-                    assert args["name"] == "runtimes/rt-gpu-1"
-                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": "{}"}]}})
-                raise AssertionError(f"unexpected MCP tool: {tool}")
-
-            cred_blob = json.dumps({
-                "client_id": "cid-1234567890",
-                "client_secret": "csec-super-secret",
-                "refresh_token": "1//refresh-secret-5555",
-                "quota_project_id": "unbilled-colab-proj",
-            })
-            with patch.object(ai.requests, "post", side_effect=_fake_mcp_post):
-                st_mcp = ai.connect(provider="colab_mcp", credentials_json=cred_blob, gpu_type="L4", idle_minutes=15)
-                assert st_mcp["connected"] and st_mcp["provider"] == "colab_mcp" and st_mcp["gpu_type"] == "L4"
-                assert st_mcp["model"] == "qwen3.8:27b" and st_mcp["quota_project"] == "unbilled-colab-proj"
-                assert st_mcp["runtime"]["state"] == "stopped"
-                assert st_mcp["token_last4"] == "5555"
-                st_dump = json.dumps(st_mcp)
-                assert "csec-super-secret" not in st_dump and "1//refresh-secret-5555" not in st_dump
-
-                # First call tries L4 (hits Precondition check failed), automatically falls back to T4, and keeps it warm
-                mcp_trace.clear()
-                gen_mcp = ai.generate_overview("ACME", conn=conn)
-                assert gen_mcp["cached"] and gen_mcp["model"] == "gemma4:12b"
-                assert gen_mcp["overview"]["headline"] == "Headless Colab GPU Ollama overview."
-                assert mcp_trace == ["initialize", "list_runtimes", "create_runtime", "create_runtime", "execute_code", "execute_code"]
-                assert ai.runtime_status()["state"] == "running" and ai.runtime_status()["gpu"] == "T4"
-
-                # Second call reuses the warm GPU runtime (no second create_runtime!)
-                mcp_trace.clear()
-                gen_mcp2 = ai.generate_overview("ACME", conn=conn)
-                assert gen_mcp2["cached"] and mcp_trace == ["initialize", "execute_code"]
-
-                # Manual stop_runtime immediately calls delete_runtime and resets state to stopped
-                mcp_trace.clear()
-                st_stopped = ai.stop_runtime()
-                assert st_stopped["runtime"]["state"] == "stopped"
-                assert mcp_trace == ["initialize", "delete_runtime"]
-                ai.disconnect()
     finally:
-        ai.stop_runtime()
         ai.PATH = old_path
         conn.close()
 
-    # 6. Problem-report scrubber strips OAuth/Bearer tokens and secrets
-    from stockterminal import report
-    scrubbed = report.scrub('Authorization: Bearer secret12345678 ya29.a0AfH6SMabcdef12345 1//0gRefreshTokenSecretValue12345 "client_secret": "GOCSPX-topsecret"')
-    for leak in ("secret12345678", "ya29.a0AfH6SM", "1//0gRefreshToken", "GOCSPX-topsecret"):
+    # 3. Problem-report scrubber strips auth tokens and secrets
+    scrubbed = report.scrub('Authorization: Bearer secret12345678 ya29.a0AfH6SMabcdef12345 1//0gRefreshTokenSecretValue12345 "api_key": "AIzaSyTopSecret9999"')
+    for leak in ("secret12345678", "ya29.a0AfH6SM", "1//0gRefreshToken", "AIzaSyTopSecret9999"):
         assert leak not in scrubbed, f"report.scrub leaked {leak!r}: {scrubbed}"
 
-    # 7. Companion Colab notebook is valid nbformat JSON
-    nb = json.loads((ROOT / "colab" / "stock_terminal_ai.ipynb").read_text(encoding="utf-8"))
-    assert nb.get("nbformat") == 4 and len(nb.get("cells") or []) >= 4
-    return "context packet, AI Studio routing, Colab GPU MCP warm-reuse/teardown, Tunnel/OpenAI, secret masking/scrubbing and notebook ok"
+    return "context packet, Google AI Studio routing/models, response_format fallback, ai_cache staleness and secret masking/scrubbing ok"
 
 
 def main():
@@ -1621,7 +1483,7 @@ def main():
     check("cloud server mode and backup helper (offline)", cloud_mode)
     check("fast read layer and snapshots (made-up companies)", fast_read_snapshots)
     check("split hot/cold database (offline)", split_raw_db)
-    check("AI overview via Colab bridge (offline)", ai_overview_checks)
+    check("AI overview via Google AI Studio (offline)", ai_overview_checks)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

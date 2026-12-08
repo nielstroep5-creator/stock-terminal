@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, RefreshCw, Settings2, Sparkles, Square } from 'lucide-react'
+import { ChevronDown, ChevronUp, RefreshCw, Settings2, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
@@ -20,19 +20,9 @@ type StructuredOverview = {
   raw?: boolean
 }
 
-type AiRuntime = {
-  state: 'stopped' | 'warming' | 'running'
-  gpu: string
-  model_loaded?: string
-  idle_minutes?: number
-  idle_remaining_sec?: number | null
-}
-
 type OverviewResponse = {
   ticker: string
   connected: boolean
-  provider?: string
-  runtime?: AiRuntime | null
   cached: boolean
   model?: string
   overview: StructuredOverview | null
@@ -50,7 +40,7 @@ function relativeTime(unixSec?: number | null): string {
   return days === 1 ? 'yesterday' : `${days}d ago`
 }
 
-/** Remember which tickers already tried auto-generation this session so an unreachable server never loops. */
+/** Remember which tickers already tried auto-generation this session so an error never loops. */
 const autoTried = new Set<string>()
 
 export function AiOverview({ ticker }: { ticker: string }) {
@@ -63,14 +53,9 @@ export function AiOverview({ ticker }: { ticker: string }) {
     queryKey: ['ai', 'overview', ticker],
     queryFn: () => api.get<OverviewResponse>(`/api/ai/overview/${ticker}`),
     retry: false,
-    refetchInterval: (query) => {
-      const st = query.state.data?.runtime?.state
-      return st === 'warming' || st === 'running' ? 5000 : false
-    },
   })
 
   const [busy, setBusy] = useState(false)
-  const [stopping, setStopping] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const activeTicker = useRef(ticker)
   activeTicker.current = ticker
@@ -88,12 +73,10 @@ export function AiOverview({ ticker }: { ticker: string }) {
       const res = await api.post<OverviewResponse>(`/api/ai/overview/${t}`)
       if (activeTicker.current === t) {
         qc.setQueryData(['ai', 'overview', t], res)
-        void qc.invalidateQueries({ queryKey: ['ai', 'status'] })
       }
     } catch (e) {
       if (activeTicker.current === t) {
         setError(e instanceof Error ? e.message : 'Could not generate AI overview.')
-        void qc.invalidateQueries({ queryKey: ['ai'] })
       }
     } finally {
       if (activeTicker.current === t) {
@@ -101,18 +84,6 @@ export function AiOverview({ ticker }: { ticker: string }) {
       }
     }
   }, [ticker, qc])
-
-  const stopGpu = async () => {
-    setStopping(true)
-    try {
-      await api.post('/api/ai/runtime/stop')
-      void qc.invalidateQueries({ queryKey: ['ai'] })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not stop Colab GPU runtime.')
-    } finally {
-      setStopping(false)
-    }
-  }
 
   const d = q.data
   useEffect(() => {
@@ -133,7 +104,7 @@ export function AiOverview({ ticker }: { ticker: string }) {
           <h2 className="text-[15px] font-semibold">AI overview</h2>
         </div>
         <p className="min-w-[200px] flex-1 text-[13px] text-muted-foreground">
-          Connect Google AI Studio (Free Tier) or Google Colab in Settings to generate an AI summary grounded in this stock&apos;s stored financials, valuation and news.
+          Connect a free Google AI Studio key in Settings to generate an AI summary grounded in this stock&apos;s stored financials, valuation and news.
         </p>
         <div className="flex items-center gap-2">
           <Button asChild size="sm">
@@ -151,8 +122,6 @@ export function AiOverview({ ticker }: { ticker: string }) {
 
   const ov = d.overview
   const hasStructured = !!ov && !ov.raw && (ov.headline || ov.snapshot || ov.valuation || ov.strengths.length > 0 || ov.risks.length > 0)
-  const rt = d.provider === 'colab_mcp' ? d.runtime : null
-  const rtActive = !!rt && rt.state !== 'stopped'
 
   return (
     <Card className="flex flex-col gap-3 p-4">
@@ -166,24 +135,6 @@ export function AiOverview({ ticker }: { ticker: string }) {
             {d.model}
           </span>
         )}
-        {rt && (
-          <span
-            className={cn(
-              'rounded-md px-1.5 py-0.5 text-[11px] font-medium',
-              rt.state === 'running'
-                ? 'bg-up-bg text-up'
-                : rt.state === 'warming'
-                  ? 'bg-accent text-accent-foreground'
-                  : 'bg-secondary text-muted-foreground',
-            )}
-          >
-            {rt.state === 'running'
-              ? `Running on ${rt.gpu || 'GPU'}`
-              : rt.state === 'warming'
-                ? `Warming up ${rt.gpu || 'GPU'}…`
-                : 'GPU stopped'}
-          </span>
-        )}
         {d.created_at && (
           <span className="text-xs text-muted-foreground">
             Generated {relativeTime(d.created_at)}
@@ -195,14 +146,6 @@ export function AiOverview({ ticker }: { ticker: string }) {
           </span>
         )}
         <div className="grow" />
-        {rtActive && (
-          <Hint label="Delete the warm Colab GPU runtime immediately to stop using CCUs">
-            <Button size="sm" variant="outline" disabled={stopping || busy} onClick={() => void stopGpu()}>
-              <Square className="size-3.5" />
-              {stopping ? 'Stopping…' : 'Stop Colab GPU'}
-            </Button>
-          </Hint>
-        )}
         {d.connected ? (
           <Button
             size="sm"
@@ -211,7 +154,7 @@ export function AiOverview({ ticker }: { ticker: string }) {
             onClick={() => void generate()}
           >
             {ov ? <RefreshCw className={cn(busy && 'animate-spin')} /> : <Sparkles />}
-            {busy ? (rt?.state === 'stopped' ? 'Starting GPU…' : 'Generating…') : ov ? 'Regenerate' : 'Generate AI overview'}
+            {busy ? 'Generating…' : ov ? 'Regenerate' : 'Generate AI overview'}
           </Button>
         ) : (
           <Button asChild size="sm">
@@ -259,9 +202,7 @@ export function AiOverview({ ticker }: { ticker: string }) {
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            {d.provider === 'colab_mcp' && rt?.state !== 'running'
-              ? `Starting Colab GPU and running ${d.model || 'Ollama'} for ${ticker} (first cold start takes ~30–90s; reused while warm)…`
-              : `Synthesizing ${ticker}'s stored financials, valuation and news${d.model ? ` with ${d.model}` : ''}…`}
+            Synthesizing {ticker}&apos;s stored financials, valuation and news{d.model ? ` with ${d.model}` : ''}…
           </p>
         </div>
       )}
