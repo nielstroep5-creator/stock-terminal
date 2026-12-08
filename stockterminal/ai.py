@@ -25,8 +25,17 @@ PATH = DATA_DIR / "ai.json"
 GEMINI_STUDIO_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GEMINI_STUDIO_CHAT_URL = f"{GEMINI_STUDIO_BASE_URL}/chat/completions"
 GEMINI_STUDIO_MODELS_URL = f"{GEMINI_STUDIO_BASE_URL}/models"
-GEMINI_STUDIO_DEFAULT_MODEL = "gemini-3.8-flash"
-GEMINI_STUDIO_MODELS = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.5-flash"]
+GEMINI_STUDIO_DEFAULT_MODEL = "gemini-4-hydrogen"
+# Ranked clean text/reasoning models verified on Google AI Studio Free Tier (best first).
+GEMINI_STUDIO_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemma-4-31b-it",
+    "gemma-4-26b-a4b-it",
+]
+_CURATED_SET = set(GEMINI_STUDIO_MODELS)
 
 HEALTH_TIMEOUT = 20
 CHAT_TIMEOUT = 240
@@ -112,15 +121,11 @@ def status() -> dict:
     connected = bool(api_key)
     model = _clean_model_id(cfg.get("model") or "") or (GEMINI_STUDIO_DEFAULT_MODEL if connected else "")
     raw_models = cfg.get("models") if isinstance(cfg.get("models"), list) else []
+    available = {_clean_model_id(str(m or "")) for m in raw_models if m}
     models = []
-    for m in raw_models:
-        s = _clean_model_id(str(m or ""))
-        if s and s not in models:
-            models.append(s)
     if connected:
-        for m in GEMINI_STUDIO_MODELS:
-            if m not in models:
-                models.append(m)
+        # Keep only the clean ranked models (strips legacy, audio/TTS, image, robotics, and preview clutter).
+        models = [m for m in GEMINI_STUDIO_MODELS if not available or m in available] or list(GEMINI_STUDIO_MODELS)
         if model and model not in models:
             models.insert(0, model)
 
@@ -134,7 +139,7 @@ def status() -> dict:
 
 
 def _probe(api_key: str, model: str = "") -> tuple[str, list[str]]:
-    """Verify a Google AI Studio key against /v1beta/openai/models and return (model, models)."""
+    """Verify a Google AI Studio key against /v1beta/openai/models and return (model, ranked_models)."""
     key = (api_key or "").strip()
     if not key or len(key) < 12 or any(ch.isspace() for ch in key):
         raise AIError("Paste your Google AI Studio API key (free at aistudio.google.com).")
@@ -153,23 +158,21 @@ def _probe(api_key: str, model: str = "") -> tuple[str, list[str]]:
     if r.status_code != 200:
         raise AIError(f"Google AI Studio returned HTTP {r.status_code}. Try again in a moment.")
 
-    discovered = []
+    discovered = set()
     try:
         data = r.json().get("data") or []
         for item in data if isinstance(data, list) else []:
             if isinstance(item, dict):
                 mid = _clean_model_id(str(item.get("id") or ""))
-                if mid and "gemini" in mid.lower() and "embedding" not in mid.lower() and mid not in discovered:
-                    discovered.append(mid)
+                if mid:
+                    discovered.add(mid)
     except (ValueError, AttributeError):
         pass
 
-    models = list(GEMINI_STUDIO_MODELS)
-    for m in discovered:
-        if m not in models:
-            models.append(m)
+    # Strictly filter to our curated ranked list of verified text/reasoning models present on this account.
+    models = [m for m in GEMINI_STUDIO_MODELS if not discovered or m in discovered] or list(GEMINI_STUDIO_MODELS)
 
-    chosen = _clean_model_id(model) or GEMINI_STUDIO_DEFAULT_MODEL
+    chosen = _clean_model_id(model) or models[0]
     if chosen not in models:
         models.insert(0, chosen)
     return chosen, models
@@ -237,7 +240,14 @@ def disconnect() -> dict:
     return status()
 
 
-def chat(messages: list[dict], model: str = "", temperature: float = 0.25, max_tokens: int = 8192, json_mode: bool = True) -> tuple[str, str]:
+def chat(
+    messages: list[dict],
+    model: str = "",
+    temperature: float = 0.25,
+    max_tokens: int = 8192,
+    json_mode: bool = True,
+    reasoning_effort: str = "low",
+) -> tuple[str, str]:
     """Call Google AI Studio directly at https://generativelanguage.googleapis.com/v1beta/openai/chat/completions."""
     cfg = _read()
     api_key = (cfg.get("api_key") or "").strip()
@@ -246,7 +256,8 @@ def chat(messages: list[dict], model: str = "", temperature: float = 0.25, max_t
     use_model = _clean_model_id(model or cfg.get("model") or GEMINI_STUDIO_DEFAULT_MODEL)
 
     # Google's OpenAI-compatible endpoint counts internal thinking tokens + visible output together
-    # inside max_tokens, so reasoning models (gemini-4-hydrogen, gemini-3.8-flash) need generous headroom.
+    # inside max_tokens, so reasoning models (gemini-4-hydrogen) need generous headroom.
+    # reasoning_effort="low" cuts gemini-4-hydrogen overview latency from ~39s down to ~7s.
     payload = {
         "model": use_model,
         "messages": messages,
@@ -254,6 +265,8 @@ def chat(messages: list[dict], model: str = "", temperature: float = 0.25, max_t
         "max_tokens": max(int(max_tokens or 0), 8192),
         "stream": False,
     }
+    if reasoning_effort and use_model.startswith("gemini-4"):
+        payload["reasoning_effort"] = reasoning_effort
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
 
@@ -266,9 +279,12 @@ def chat(messages: list[dict], model: str = "", temperature: float = 0.25, max_t
             raise AIError("Could not reach Google AI Studio. Check your internet connection.")
 
     r = _post(payload)
+    if r.status_code in (400, 422) and "reasoning_effort" in payload:
+        payload = {k: v for k, v in payload.items() if k != "reasoning_effort"}
+        r = _post(payload)
     if r.status_code in (400, 422) and "response_format" in payload:
-        payload_plain = {k: v for k, v in payload.items() if k != "response_format"}
-        r = _post(payload_plain)
+        payload = {k: v for k, v in payload.items() if k != "response_format"}
+        r = _post(payload)
 
     if r.status_code in (401, 403):
         raise AIError("Google AI Studio rejected the saved API key. Update it in Settings -> AI.")

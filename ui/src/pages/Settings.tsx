@@ -382,7 +382,7 @@ function AiField() {
         <Input
           value={model}
           onChange={(e) => setModel(e.target.value)}
-          placeholder="Model (blank = gemini-3.8-flash)"
+          placeholder="Model (blank = gemini-4-hydrogen)"
           spellCheck={false}
           autoComplete="off"
           aria-label="AI model name"

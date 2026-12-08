@@ -1396,7 +1396,19 @@ def ai_overview_checks():
             def _fake_get(url, headers=None, timeout=None):
                 assert url == ai.GEMINI_STUDIO_MODELS_URL
                 assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
-                return _Resp(200, {"data": [{"id": "models/gemini-3.8-flash"}, {"id": "models/gemini-4-hydrogen"}, {"id": "models/gemini-3.5-flash"}]})
+                # Includes noisy image/audio/robotics/legacy models to verify strict filtering to the curated 6
+                return _Resp(200, {"data": [
+                    {"id": "models/gemini-2.5-flash-preview-tts"},
+                    {"id": "models/gemini-3-pro-image"},
+                    {"id": "models/gemini-robotics-er-2-preview"},
+                    {"id": "models/lyria-3.5"},
+                    {"id": "models/gemini-4-hydrogen"},
+                    {"id": "models/gemini-3.6-flash"},
+                    {"id": "models/gemini-3.5-flash"},
+                    {"id": "models/gemini-3.5-flash-lite"},
+                    {"id": "models/gemma-4-31b-it"},
+                    {"id": "models/gemma-4-26b-a4b-it"},
+                ]})
 
             def _fake_post(url, headers=None, json=None, timeout=None):
                 calls["n"] += 1
@@ -1404,10 +1416,11 @@ def ai_overview_checks():
                 assert "/v1/chat/completions" not in url
                 assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
                 assert (json or {}).get("max_tokens", 0) >= 8192
-                if calls["n"] == 1 and "response_format" in (json or {}):
-                    return _Resp(400, {"error": {"message": "response_format unsupported"}})
+                if calls["n"] == 1:
+                    assert (json or {}).get("reasoning_effort") == "low"
+                    return _Resp(400, {"error": {"message": "reasoning_effort unsupported"}})
                 return _Resp(200, {
-                    "model": (json or {}).get("model") or "gemini-3.8-flash",
+                    "model": (json or {}).get("model") or "gemini-4-hydrogen",
                     "choices": [{
                         "message": {
                             "content": '{"headline":"Strong cloud growth at 24x P/E.","snapshot":"Revenue reached $5.00B (+16.0% YoY).","valuation":"Trades at 24.0x P/E and 18.5x EV/EBITDA.","strengths":["$2.00B net cash balance sheet"],"risks":["Single-product concentration"],"catalysts":["Acme launches AI suite"]}'
@@ -1417,14 +1430,15 @@ def ai_overview_checks():
 
             with patch.object(ai.requests, "get", side_effect=_fake_get), patch.object(ai.requests, "post", side_effect=_fake_post):
                 st = ai.connect(api_key="AIzaSyFakeFreeKey9999")
-                assert st["connected"] and st["model"] == "gemini-3.8-flash"
-                assert {"gemini-3.8-flash", "gemini-4-hydrogen", "gemini-3.5-flash"} <= set(st["models"])
+                assert st["connected"] and st["model"] == "gemini-4-hydrogen"
+                assert st["models"] == ai.GEMINI_STUDIO_MODELS  # exact ranked list, zero audio/image/robotics junk
                 assert st["key_last4"] == "9999" and "AIzaSyFakeFreeKey9999" not in json.dumps(st)
 
-                st_sw = ai.set_model("gemini-4-hydrogen")
-                assert st_sw["model"] == "gemini-4-hydrogen"
+                st_sw = ai.set_model("gemini-3.6-flash")
+                assert st_sw["model"] == "gemini-3.6-flash"
                 st_ref = ai.refresh_models()
-                assert st_ref["model"] == "gemini-4-hydrogen" and "gemini-3.5-flash" in st_ref["models"]
+                assert st_ref["model"] == "gemini-3.6-flash" and st_ref["models"] == ai.GEMINI_STUDIO_MODELS
+                ai.set_model("gemini-4-hydrogen")
 
                 before = ai.get_overview("ACME", conn=conn)
                 assert before["connected"] and not before["cached"]
