@@ -1518,10 +1518,14 @@ def ai_overview_checks():
                 args = json["params"]["arguments"]
                 mcp_trace.append(tool)
                 if tool == "list_runtime_specs":
-                    sse_payload = {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"runtimeSpecs":[{"runtimeSpec":{"variant":"VARIANT_GPU","accelerator":"T4","shape":"SHAPE_STANDARD"},"eligible":true},{"runtimeSpec":{"variant":"VARIANT_GPU","accelerator":"L4","shape":"SHAPE_STANDARD"},"eligible":true}]}'}]}}
+                    sse_payload = {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"runtimeSpecs":[{"key":{"variant":"VARIANT_GPU","accelerator":"T4","shape":"SHAPE_STANDARD"},"eligible":true},{"key":{"variant":"VARIANT_GPU","accelerator":"L4","shape":"SHAPE_STANDARD"},"eligible":true}]}'}]}}
                     return _Resp(200, "event: message\ndata: " + __import__("json").dumps(sse_payload) + "\n\n", headers={"content-type": "text/event-stream"})
+                if tool == "list_runtimes":
+                    return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": "{}"}]}})
                 if tool == "create_runtime":
                     assert args["runtime"]["runtimeSpec"]["variant"] == "VARIANT_GPU"
+                    if args["runtime"]["runtimeSpec"]["accelerator"] == "L4":
+                        return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"isError": True, "content": [{"type": "text", "text": "Precondition check failed."}]}})
                     assert args["runtime"]["runtimeSpec"]["accelerator"] == "T4"
                     return _Resp(200, {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": '{"name":"runtimes/rt-gpu-1"}'}]}})
                 if tool == "execute_code":
@@ -1546,20 +1550,20 @@ def ai_overview_checks():
                 "quota_project_id": "unbilled-colab-proj",
             })
             with patch.object(ai.requests, "post", side_effect=_fake_mcp_post):
-                st_mcp = ai.connect(provider="colab_mcp", credentials_json=cred_blob, gpu_type="T4", idle_minutes=15)
-                assert st_mcp["connected"] and st_mcp["provider"] == "colab_mcp" and st_mcp["gpu_type"] == "T4"
-                assert st_mcp["model"] == "gemma4:12b" and st_mcp["quota_project"] == "unbilled-colab-proj"
+                st_mcp = ai.connect(provider="colab_mcp", credentials_json=cred_blob, gpu_type="L4", idle_minutes=15)
+                assert st_mcp["connected"] and st_mcp["provider"] == "colab_mcp" and st_mcp["gpu_type"] == "L4"
+                assert st_mcp["model"] == "qwen3.8:27b" and st_mcp["quota_project"] == "unbilled-colab-proj"
                 assert st_mcp["runtime"]["state"] == "stopped"
                 assert st_mcp["token_last4"] == "5555"
                 st_dump = json.dumps(st_mcp)
                 assert "csec-super-secret" not in st_dump and "1//refresh-secret-5555" not in st_dump
 
-                # First call creates + bootstraps T4 GPU runtime and keeps it warm
+                # First call tries L4 (hits Precondition check failed), automatically falls back to T4, and keeps it warm
                 mcp_trace.clear()
                 gen_mcp = ai.generate_overview("ACME", conn=conn)
                 assert gen_mcp["cached"] and gen_mcp["model"] == "gemma4:12b"
                 assert gen_mcp["overview"]["headline"] == "Headless Colab GPU Ollama overview."
-                assert mcp_trace == ["initialize", "create_runtime", "execute_code", "execute_code"]
+                assert mcp_trace == ["initialize", "list_runtimes", "create_runtime", "create_runtime", "execute_code", "execute_code"]
                 assert ai.runtime_status()["state"] == "running" and ai.runtime_status()["gpu"] == "T4"
 
                 # Second call reuses the warm GPU runtime (no second create_runtime!)

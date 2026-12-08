@@ -89,6 +89,7 @@ _mcp_state: dict = {
     "state": "stopped",          # stopped | warming | running
     "runtime_name": "",
     "gpu": "",
+    "requested_gpu": "",
     "ollama_ready": False,
     "pulled_models": set(),
     "model_loaded": "",
@@ -712,7 +713,7 @@ def _pick_gpu_spec(mcp: _ColabMcpClient, gpu_type: str = COLAB_DEFAULT_GPU) -> d
     for item in specs if isinstance(specs, list) else []:
         if not isinstance(item, dict):
             continue
-        spec = item.get("runtimeSpec") if isinstance(item.get("runtimeSpec"), dict) else item
+        spec = item.get("key") if isinstance(item.get("key"), dict) else (item.get("runtimeSpec") if isinstance(item.get("runtimeSpec"), dict) else item)
         if item.get("eligible", True) is False:
             continue
         variant = str(spec.get("variant") or "").upper()
@@ -790,6 +791,7 @@ def stop_runtime(reason: str = "manual") -> dict:
             "state": "stopped",
             "runtime_name": "",
             "gpu": "",
+            "requested_gpu": "",
             "ollama_ready": False,
             "pulled_models": set(),
             "model_loaded": "",
@@ -921,17 +923,18 @@ def _ensure_warm_mcp_runtime(cfg: dict, mcp: _ColabMcpClient) -> str:
 
     old_rt_to_delete = ""
     with _mcp_lock:
-        if _mcp_state["state"] == "running" and _mcp_state["runtime_name"] and _mcp_state["gpu"] == gpu_type:
+        if _mcp_state["state"] == "running" and _mcp_state["runtime_name"] and _mcp_state.get("requested_gpu") == gpu_type:
             _mcp_state["last_used_at"] = time.time()
             _schedule_idle_timer_locked(idle_minutes)
             return _mcp_state["runtime_name"]
-        if _mcp_state["runtime_name"] and _mcp_state["gpu"] != gpu_type:
+        if _mcp_state["runtime_name"] and _mcp_state.get("requested_gpu") != gpu_type:
             old_rt_to_delete = _mcp_state["runtime_name"]
         _cancel_idle_timer_locked()
         _mcp_state.update({
             "state": "warming",
             "runtime_name": "",
             "gpu": gpu_type,
+            "requested_gpu": gpu_type,
             "ollama_ready": False,
             "pulled_models": set(),
             "model_loaded": "",
@@ -946,17 +949,58 @@ def _ensure_warm_mcp_runtime(cfg: dict, mcp: _ColabMcpClient) -> str:
             pass
 
     spec = cfg.get("runtime_spec") if isinstance(cfg.get("runtime_spec"), dict) and cfg.get("runtime_spec") else dict(DEFAULT_GPU_SPECS[gpu_type])
-    req_id = str(uuid.uuid4())
+    # Build ordered fallback specs: preferred GPU first, then the other GPU (T4 <-> L4) if Colab has no capacity.
+    alt_gpu = "T4" if gpu_type == "L4" else "L4"
+    spec_candidates = [
+        (gpu_type, spec),
+        (alt_gpu, dict(DEFAULT_GPU_SPECS[alt_gpu])),
+    ]
     rt = None
+    active_gpu = gpu_type
     try:
-        for attempt in range(2):
-            try:
-                rt = mcp.call_tool("create_runtime", {"runtime": {"runtimeSpec": spec}, "requestId": req_id}, timeout=MCP_RUNTIME_TIMEOUT)
-                break
-            except AIError as e:
-                if attempt == 0 and ("timed out" in str(e).lower() or "deadline_exceeded" in str(e).lower()):
+        # Per Colab MCP docs: reuse an existing GPU runtime from list_runtimes if one is already open.
+        try:
+            existing = mcp.call_tool("list_runtimes", {}, timeout=HEALTH_TIMEOUT)
+            ex_list = existing.get("runtimes") if isinstance(existing, dict) else (existing if isinstance(existing, list) else [])
+            for ex in ex_list if isinstance(ex_list, list) else []:
+                if not isinstance(ex, dict) or not ex.get("name"):
                     continue
-                raise
+                ex_spec = ex.get("runtimeSpec") if isinstance(ex.get("runtimeSpec"), dict) else {}
+                ex_acc = str(ex_spec.get("accelerator") or "").upper()
+                if ex_acc in COLAB_GPU_CHOICES:
+                    rt = ex
+                    active_gpu = ex_acc
+                    break
+        except Exception:
+            pass
+
+        if rt is None:
+            last_err: Exception | None = None
+            for cand_gpu, cand_spec in spec_candidates:
+                req_id = str(uuid.uuid4())
+                for attempt in range(2):
+                    try:
+                        rt = mcp.call_tool("create_runtime", {"runtime": {"runtimeSpec": cand_spec}, "requestId": req_id}, timeout=MCP_RUNTIME_TIMEOUT)
+                        active_gpu = cand_gpu
+                        break
+                    except AIError as e:
+                        last_err = e
+                        low = str(e).lower()
+                        if attempt == 0 and ("timed out" in low or "deadline_exceeded" in low):
+                            continue
+                        if "precondition" in low:
+                            # No capacity for this accelerator right now: try the fallback GPU spec.
+                            break
+                        raise
+                if rt is not None:
+                    break
+            if rt is None:
+                if last_err and "precondition" in str(last_err).lower():
+                    raise AIError(
+                        f"Google Colab has no free {gpu_type} or {alt_gpu} GPU capacity right now (or you already have "
+                        "another active Colab session open). Close any open Colab tabs or try again in a minute."
+                    )
+                raise last_err or AIError("Could not create a Colab GPU runtime.")
 
         runtime_name = str(rt.get("name") if isinstance(rt, dict) else "").strip()
         if not runtime_name:
@@ -976,7 +1020,8 @@ def _ensure_warm_mcp_runtime(cfg: dict, mcp: _ColabMcpClient) -> str:
             _mcp_state.update({
                 "state": "running",
                 "runtime_name": runtime_name,
-                "gpu": gpu_type,
+                "gpu": active_gpu,
+                "requested_gpu": gpu_type,
                 "ollama_ready": True,
                 "started_at": now,
                 "last_used_at": now,
@@ -1009,7 +1054,7 @@ def _colab_mcp_chat(cfg: dict, messages: list[dict], model: str = "", temperatur
     code = _build_ollama_exec_code(messages, use_model, temperature, max_tokens, json_mode)
     reused = False
     with _mcp_lock:
-        reused = _mcp_state["state"] == "running" and bool(_mcp_state["runtime_name"]) and _mcp_state["gpu"] == gpu_type
+        reused = _mcp_state["state"] == "running" and bool(_mcp_state["runtime_name"]) and _mcp_state.get("requested_gpu") == gpu_type
 
     runtime_name = _ensure_warm_mcp_runtime(cfg, mcp)
     try:
