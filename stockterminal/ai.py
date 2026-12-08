@@ -64,7 +64,7 @@ COLAB_GPU_DEFAULT_MODELS = {
     "T4": "gemma4:12b",
     "L4": "qwen3.8:27b",
 }
-COLAB_OLLAMA_MODELS = ["gemma4:12b", "qwen3.5:9b", "qwen3.8:27b", "gemma4:27b"]
+COLAB_OLLAMA_MODELS = ["gemma4:12b", "qwen3.5:9b", "qwen3.8:27b", "gemma4:26b"]
 DEFAULT_GPU_SPECS = {
     "T4": {"variant": "VARIANT_GPU", "accelerator": "T4", "shape": "SHAPE_STANDARD"},
     "L4": {"variant": "VARIANT_GPU", "accelerator": "L4", "shape": "SHAPE_STANDARD"},
@@ -831,10 +831,12 @@ def _exec_mcp_code(mcp: _ColabMcpClient, runtime_name: str, code: str, timeout: 
         err = exec_res.get("executionError")
         if err:
             if isinstance(err, dict):
-                emsg = err.get("evalue") or err.get("message") or err.get("ename") or str(err)
+                ename = str(err.get("name") or err.get("ename") or "").strip()
+                evalue = str(err.get("value") or err.get("evalue") or err.get("message") or "").strip()
+                emsg = f"{ename}: {evalue}" if (ename and evalue) else (evalue or ename or str(err))
             else:
                 emsg = str(err)
-            raise AIError(f"Colab execution error: {str(emsg).strip()[:240]}")
+            raise AIError(f"Colab execution error: {emsg.strip()[:280]}")
         return str(exec_res.get("stdout") or ""), str(exec_res.get("result") or "")
     return str(exec_res or ""), ""
 
@@ -842,8 +844,16 @@ def _exec_mcp_code(mcp: _ColabMcpClient, runtime_name: str, code: str, timeout: 
 _OLLAMA_BOOTSTRAP_CODE = """
 import shutil, subprocess, time, requests
 
+def _run(cmd):
+    p = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True)
+    if p.returncode != 0:
+        out = (p.stderr or p.stdout or "").strip()[-400:]
+        raise RuntimeError(f"Command failed ({p.returncode}): {out}")
+
 if not shutil.which("ollama"):
-    subprocess.run("curl -fsSL https://ollama.com/install.sh | sh", shell=True, check=True)
+    if not shutil.which("zstd"):
+        _run("apt-get update -qq && apt-get install -y -qq zstd pciutils")
+    _run("curl -fsSL https://ollama.com/install.sh | sh")
 
 def _ready():
     try:
@@ -879,13 +889,19 @@ def _build_ollama_exec_code(messages: list[dict], model: str, temperature: float
     return (
         "import base64, json, shutil, subprocess, time, requests\n"
         f"_req = json.loads(base64.b64decode({payload!r}).decode('utf-8'))\n"
+        "def _run(cmd):\n"
+        "    p = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True)\n"
+        "    if p.returncode != 0:\n"
+        "        raise RuntimeError(((p.stderr or p.stdout or '').strip()[-400:]) or f'exit {p.returncode}')\n"
         "def _ready():\n"
         "    try:\n"
         "        return requests.get('http://127.0.0.1:11434/api/tags', timeout=2).status_code == 200\n"
         "    except Exception:\n"
         "        return False\n"
         "if not shutil.which('ollama'):\n"
-        "    subprocess.run('curl -fsSL https://ollama.com/install.sh | sh', shell=True, check=True)\n"
+        "    if not shutil.which('zstd'):\n"
+        "        _run('apt-get update -qq && apt-get install -y -qq zstd pciutils')\n"
+        "    _run('curl -fsSL https://ollama.com/install.sh | sh')\n"
         "if not _ready():\n"
         "    subprocess.Popen(['ollama', 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
         "    for _ in range(45):\n"
@@ -898,7 +914,7 @@ def _build_ollama_exec_code(messages: list[dict], model: str, temperature: float
         "_have = {m.get('name', '') for m in _tags if isinstance(m, dict)}\n"
         "_m = _req['model']\n"
         "if _m not in _have and (_m + ':latest') not in _have:\n"
-        "    subprocess.run(['ollama', 'pull', _m], check=True)\n"
+        "    _run(['ollama', 'pull', _m])\n"
         "_body = {'model': _m, 'messages': _req['messages'], 'stream': False, 'temperature': _req['temperature'], 'max_tokens': _req['max_tokens']}\n"
         "if _req.get('json_mode'):\n"
         "    _body['response_format'] = {'type': 'json_object'}\n"
