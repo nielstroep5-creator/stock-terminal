@@ -101,10 +101,20 @@ def status() -> dict:
     cfg = _read()
     url = (cfg.get("url") or "").strip()
     token = (cfg.get("token") or "").strip()
+    model = (cfg.get("model") or "").strip()
+    raw_models = cfg.get("models") if isinstance(cfg.get("models"), list) else []
+    models = []
+    for m in raw_models:
+        s = str(m or "").strip()
+        if s and s not in models:
+            models.append(s)
+    if model and model not in models:
+        models.insert(0, model)
     return {
         "connected": bool(url),
         "url": url,
-        "model": (cfg.get("model") or "").strip(),
+        "model": model,
+        "models": models,
         "backend": (cfg.get("backend") or "").strip(),
         "has_token": bool(token),
         "token_last4": token[-4:] if len(token) >= 4 else ("****" if token else ""),
@@ -112,9 +122,30 @@ def status() -> dict:
     }
 
 
-def _probe(url: str, token: str, model: str) -> tuple[str, str]:
+def _fetch_models(url: str, token: str) -> list[str]:
+    """Query GET {url}/v1/models (OpenAI standard). Returns [] if unsupported or unreachable."""
+    try:
+        r = requests.get(f"{url}/v1/models", headers=_headers(token), timeout=HEALTH_TIMEOUT)
+    except requests.RequestException:
+        return []
+    if r.status_code != 200:
+        return []
+    try:
+        data = r.json().get("data") or []
+    except (ValueError, AttributeError):
+        return []
+    out = []
+    for item in data if isinstance(data, list) else []:
+        if isinstance(item, dict):
+            mid = str(item.get("id") or "").strip()
+            if mid and mid not in out:
+                out.append(mid)
+    return out
+
+
+def _probe(url: str, token: str, model: str) -> tuple[str, str, list[str]]:
     """Verify reachability and auth via /health (Colab bridge) or /v1/models (Ollama / OpenAI-compatible).
-    Returns (resolved_model, backend)."""
+    Returns (resolved_model, backend, available_models)."""
     hdrs = _headers(token)
     backend = ""
     detected_model = ""
@@ -138,7 +169,11 @@ def _probe(url: str, token: str, model: str) -> tuple[str, str]:
         if isinstance(body, dict) and body.get("ok"):
             backend = str(body.get("backend") or "colab").strip()
             detected_model = str(body.get("model") or "").strip()
-            return (model or detected_model, backend)
+            models = _fetch_models(url, token)
+            chosen = model or detected_model or (models[0] if models else "")
+            if chosen and chosen not in models:
+                models.insert(0, chosen)
+            return (chosen, backend, models)
 
     # 2. Fallback: standard OpenAI-compatible /v1/models (works with local Ollama, LM Studio, vLLM, etc.)
     try:
@@ -153,32 +188,81 @@ def _probe(url: str, token: str, model: str) -> tuple[str, str]:
     if r2.status_code != 200:
         raise AIError(f"The AI server answered with HTTP {r2.status_code}. Check that the Colab bridge cell and tunnel are both running.")
 
+    models = []
     try:
         data = r2.json().get("data") or []
-        if isinstance(data, list) and data and isinstance(data[0], dict):
-            detected_model = str(data[0].get("id") or "").strip()
-    except ValueError:
+        for item in data if isinstance(data, list) else []:
+            if isinstance(item, dict):
+                mid = str(item.get("id") or "").strip()
+                if mid and mid not in models:
+                    models.append(mid)
+    except (ValueError, AttributeError):
         pass
-    return (model or detected_model, backend or "openai-compatible")
+    chosen = model or (models[0] if models else "")
+    if chosen and chosen not in models:
+        models.insert(0, chosen)
+    return (chosen, backend or "openai-compatible", models)
 
 
 def connect(url: str, token: str = "", model: str = "", keep_token: bool = False) -> dict:
-    """Validate, test live reachability, and save connection config to data/ai.json."""
+    """Validate, test live reachability, fetch available models, and save connection config to data/ai.json."""
     clean_url = normalize_url(url)
     clean_model = (model or "").strip()
     clean_token = (token or "").strip()
     if not clean_token and keep_token:
         clean_token = (_read().get("token") or "").strip()
 
-    resolved_model, backend = _probe(clean_url, clean_token, clean_model)
+    resolved_model, backend, models = _probe(clean_url, clean_token, clean_model)
     with _lock:
         _write({
             "url": clean_url,
             "token": clean_token,
             "model": resolved_model,
+            "models": models,
             "backend": backend,
             "checked_at": time.time(),
         })
+    return status()
+
+
+def set_model(model: str) -> dict:
+    """Switch the active model for the currently connected AI server."""
+    clean = (model or "").strip()
+    if not clean or len(clean) > 120:
+        raise AIError("Choose or enter a valid model name.")
+    with _lock:
+        cfg = _read()
+        if not (cfg.get("url") or "").strip():
+            raise AIError("Connect an AI server first.")
+        cfg["model"] = clean
+        models = list(cfg.get("models") or [])
+        if clean not in models:
+            models.append(clean)
+        cfg["models"] = models
+        _write(cfg)
+    return status()
+
+
+def refresh_models() -> dict:
+    """Re-query GET /v1/models on the connected AI server and update the available model list."""
+    cfg = _read()
+    url = (cfg.get("url") or "").strip()
+    if not url:
+        raise AIError("Connect an AI server first.")
+    token = (cfg.get("token") or "").strip()
+    detected_model, backend, models = _probe(url, token, "")
+    with _lock:
+        cfg = _read()
+        if not (cfg.get("url") or "").strip():
+            raise AIError("Connect an AI server first.")
+        cur = (cfg.get("model") or "").strip()
+        if not cur or (models and cur not in models):
+            cfg["model"] = detected_model
+        cfg["models"] = models
+        if backend:
+            cfg["backend"] = backend
+        cfg["checked_at"] = time.time()
+        _write(cfg)
     return status()
 
 

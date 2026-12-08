@@ -1406,6 +1406,8 @@ def ai_overview_checks():
                 assert headers.get("Authorization") == "Bearer secret-colab-9876"
                 if url.endswith("/health"):
                     return _Resp(200, {"ok": True, "backend": "ollama", "model": "qwen2.5:14b"})
+                if url.endswith("/v1/models"):
+                    return _Resp(200, {"object": "list", "data": [{"id": "qwen2.5:14b"}, {"id": "gemma3:12b"}]})
                 return _Resp(404, {})
 
             calls = {"n": 0}
@@ -1425,7 +1427,14 @@ def ai_overview_checks():
             with patch.object(ai.requests, "get", side_effect=_fake_get), patch.object(ai.requests, "post", side_effect=_fake_post):
                 st = ai.connect("https://demo.trycloudflare.com", token="secret-colab-9876")
                 assert st["connected"] and st["model"] == "qwen2.5:14b" and st["backend"] == "ollama"
+                assert st["models"] == ["qwen2.5:14b", "gemma3:12b"]
                 assert st["token_last4"] == "9876" and "secret-colab-9876" not in json.dumps(st)
+
+                st_sw = ai.set_model("gemma3:12b")
+                assert st_sw["model"] == "gemma3:12b"
+                st_ref = ai.refresh_models()
+                assert st_ref["model"] == "gemma3:12b" and st_ref["models"] == ["qwen2.5:14b", "gemma3:12b"]
+                ai.set_model("qwen2.5:14b")
 
                 before = ai.get_overview("ACME", conn=conn)
                 assert before["connected"] and not before["cached"]

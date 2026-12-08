@@ -1,4 +1,4 @@
-import { Bell, ChartLine, Database, Info, Monitor, Moon, Search, Sparkles, Sun, Table2 } from 'lucide-react'
+import { Bell, ChartLine, Database, Info, Monitor, Moon, RefreshCw, Search, Sparkles, Sun, Table2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
+import { Hint } from '@/components/ui/tooltip'
 import { DISCLAIMER } from '@/lib/about'
 import { api } from '@/lib/api'
 import { useSettings } from '@/lib/settings'
@@ -52,6 +53,7 @@ const ROWS: Row[] = [
   { id: 't212', section: 'data', name: 'Trading 212', desc: 'Connect your account to see your portfolio.' },
   { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.' },
   { id: 'ai_server', section: 'ai', name: 'Google Colab AI server', desc: 'Connect the Stock Terminal Colab notebook (uses your Colab CCUs or google.colab.ai) or any local OpenAI-compatible server like Ollama.' },
+  { id: 'ai_model', section: 'ai', name: 'AI model', desc: 'Choose from the models currently available on your connected Colab or local AI server.' },
   { id: 'ai_auto_overview', section: 'ai', name: 'Auto-generate AI overview', desc: 'Generate an AI overview automatically when you open a stock that does not have one cached yet. Off: click Generate on each stock.' },
   { id: 'alerts_rules', section: 'alerts', name: 'Alert rules', desc: 'What you hear about: price limits, big daily moves, results, dividend cuts, analysts. Price limits and moves are checked every 5 minutes while markets are open.' },
   { id: 'alerts_limits', section: 'alerts', name: 'Price limits per stock', desc: 'Every price limit, own daily-move % and muted stock in one table. Or use the bell on a stock page.' },
@@ -292,6 +294,7 @@ type AiStatus = {
   connected: boolean
   url: string
   model: string
+  models?: string[]
   backend: string
   has_token: boolean
   token_last4: string
@@ -457,6 +460,78 @@ function AiField() {
   )
 }
 
+/** Dynamic model picker populated from the connected AI server's GET /v1/models list. */
+function AiModelField() {
+  const qc = useQueryClient()
+  const status = useQuery({ queryKey: ['ai', 'status'], queryFn: () => api.get<AiStatus>('/api/ai/status') })
+  const s = status.data
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  if (!s) return null
+  if (!s.connected) return <span className="text-xs text-muted-foreground">Connect an AI server first.</span>
+
+  const models = s.models?.length ? s.models : s.model ? [s.model] : []
+
+  const selectModel = async (next: string) => {
+    if (!next || next === s.model) return
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await api.put<AiStatus>('/api/ai/model', { model: next })
+      qc.setQueryData(['ai', 'status'], r)
+      void qc.invalidateQueries({ queryKey: ['ai', 'overview'] })
+      setMsg({ ok: true, text: `Switched to ${r.model}.` })
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const refresh = async () => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await api.post<AiStatus>('/api/ai/models/refresh')
+      qc.setQueryData(['ai', 'status'], r)
+      setMsg({ ok: true, text: `Found ${r.models?.length ?? 0} model${(r.models?.length ?? 0) === 1 ? '' : 's'} on your server.` })
+    } catch (err) {
+      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex w-[340px] max-w-full flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <select
+          id="set-ai_model"
+          aria-label="AI model"
+          disabled={busy || models.length === 0}
+          value={s.model || models[0] || ''}
+          onChange={(e) => void selectModel(e.target.value)}
+          className="h-8.5 w-full min-w-0 flex-1 rounded-md border bg-card px-2.5 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50"
+        >
+          {models.length === 0 && <option value="">No models reported</option>}
+          {models.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+        <Hint label="Refresh available models from your AI server">
+          <Button type="button" size="icon" disabled={busy} aria-label="Refresh available models" onClick={() => void refresh()}>
+            <RefreshCw className={cn(busy && 'animate-spin')} />
+          </Button>
+        </Hint>
+      </div>
+      {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
+    </div>
+  )
+}
+
 function Control({ id }: { id: string }) {
   const { settings, update } = useSettings()
   const set = <K extends keyof S>(key: K) => (value: S[K]) => void update({ [key]: value } as Partial<S>)
@@ -570,6 +645,8 @@ function Control({ id }: { id: string }) {
       return <HiddenField />
     case 'ai_server':
       return <AiField />
+    case 'ai_model':
+      return <AiModelField />
     case 'ai_auto_overview':
       return <Switch id="set-ai_auto_overview" aria-label="Auto-generate AI overview" checked={settings.ai_auto_overview} onCheckedChange={set('ai_auto_overview')} />
     case 'version':

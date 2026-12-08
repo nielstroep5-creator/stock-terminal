@@ -2326,6 +2326,22 @@ def ai_disconnect():
     return ai.disconnect()
 
 
+@app.put("/api/ai/model")
+def ai_set_model(body: dict):
+    try:
+        return ai.set_model(body.get("model", ""))
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/ai/models/refresh")
+def ai_refresh_models():
+    try:
+        return ai.refresh_models()
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/ai/overview/{ticker}")
 def ai_overview_get(ticker: str):
     """Cached AI overview for one stock (offline; never contacts Colab)."""
