@@ -19,11 +19,17 @@ ISSUE_URL_MAX = 7000                   # browsers and GitHub cut very long links
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _USER_PATH = re.compile(r"(?i)([\\/](?:Users|home)[\\/])[^\\/\s\"']+")
+_BEARER = re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}")
+_GOOGLE_TOK = re.compile(r"\b(?:ya29\.[A-Za-z0-9._-]{12,}|1//[A-Za-z0-9._-]{16,})")
+_SECRET_KV = re.compile(r'(?i)("?(?:refresh_token|access_token|client_secret|api_key|secret|token)"?\s*[:=]\s*"?)([^"\s,}]{6,})')
 
 
 def scrub(text):
-    """No email addresses, and no user name from the home folder in a path."""
-    return _USER_PATH.sub(r"\1<you>", _EMAIL.sub("<email>", text or ""))
+    """No email addresses, home folder names, or auth tokens / secrets in problem reports."""
+    s = _USER_PATH.sub(r"\1<you>", _EMAIL.sub("<email>", text or ""))
+    s = _BEARER.sub(r"\1<token>", s)
+    s = _GOOGLE_TOK.sub("<token>", s)
+    return _SECRET_KV.sub(r"\1<secret>", s)
 
 
 def log_error(where, exc):

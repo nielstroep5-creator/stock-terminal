@@ -15,7 +15,7 @@ while read -r lref lsha rref rsha; do
     range="$rsha..$lsha"
   fi
   files=$(git log --format= --name-only --diff-filter=AM $range | sort -u)
-  bad=$(printf '%s\n' "$files" | grep -Ei '(^|/)data/|\.(db|db-wal|db-shm|sqlite|sqlite3|log|zip)$|(^|/)settings\.json$|(^|/)sec_contact\.txt$')
+  bad=$(printf '%s\n' "$files" | grep -Ei '(^|/)data/|\.(db|db-wal|db-shm|sqlite|sqlite3|log|zip)$|(^|/)(settings|ai|trading212)\.json$|(^|/)sec_contact\.txt$')
   [ -n "$bad" ] && problems="$problems
 Personal data or data files in the push:
 $bad"

@@ -1534,10 +1534,16 @@ def ai_overview_checks():
         ai.PATH = old_path
         conn.close()
 
-    # 5. Companion Colab notebook is valid nbformat JSON
+    # 5. Problem-report scrubber strips OAuth/Bearer tokens and secrets
+    from stockterminal import report
+    scrubbed = report.scrub('Authorization: Bearer secret12345678 ya29.a0AfH6SMabcdef12345 1//0gRefreshTokenSecretValue12345 "client_secret": "GOCSPX-topsecret"')
+    for leak in ("secret12345678", "ya29.a0AfH6SM", "1//0gRefreshToken", "GOCSPX-topsecret"):
+        assert leak not in scrubbed, f"report.scrub leaked {leak!r}: {scrubbed}"
+
+    # 6. Companion Colab notebook is valid nbformat JSON
     nb = json.loads((ROOT / "colab" / "stock_terminal_ai.ipynb").read_text(encoding="utf-8"))
     assert nb.get("nbformat") == 4 and len(nb.get("cells") or []) >= 4
-    return "context packet, Colab tunnel + headless MCP lifecycle (OAuth/SSE/cleanup), secret masking, ai_cache staleness and notebook ok"
+    return "context packet, Colab tunnel + headless MCP lifecycle (OAuth/SSE/cleanup), secret masking/scrubbing, ai_cache staleness and notebook ok"
 
 
 def main():

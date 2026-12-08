@@ -106,7 +106,23 @@ def _read() -> dict:
 def _write(data: dict) -> None:
     PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = PATH.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    text = json.dumps(data, indent=2)
+    # Create with 0600 from the start on Linux/macOS so secrets are never world-readable even briefly.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     tmp.replace(PATH)
 
 
