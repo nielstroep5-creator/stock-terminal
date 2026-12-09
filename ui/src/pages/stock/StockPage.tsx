@@ -13,6 +13,7 @@ import { ChangePill } from '@/components/ui/pill'
 import { TabLinks } from '@/components/ui/tabs'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { day, money, niceName, pctSigned } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
@@ -63,6 +64,7 @@ function hasTab(info: CompanyInfo, k: TabKey) {
 export function StockPage() {
   const params = useParams()
   const t = (params.ticker ?? '').toUpperCase()
+  const { isCloud, isAdmin } = useAuth()
   const { settings, pref, setPref } = useSettings()
   const qc = useQueryClient()
 
@@ -133,12 +135,12 @@ export function StockPage() {
   const hasPrices = !!stored.data?.has_prices
   useEffect(() => {
     setNote(null)
-    if (!hasPrices) return
+    if (!hasPrices || (isCloud && !isAdmin)) return
     if (!autoChecked[t] || Date.now() - autoChecked[t] > 5 * 60_000) {
       autoChecked[t] = Date.now()
       void refresh(t, false)
     }
-  }, [t, hasPrices, refresh])
+  }, [t, hasPrices, refresh, isCloud, isAdmin])
 
   // "Updated 3m ago"
   const [, tick] = useState(0)
@@ -159,19 +161,25 @@ export function StockPage() {
     return (
       <main className="p-6">
         <Card className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-          <h2 className="text-base font-semibold">{t} is not in your database</h2>
-          <p className="max-w-md text-muted-foreground">Add it to download its data from the SEC and Yahoo Finance (about a minute).</p>
-          <Button asChild variant="default">
-            <Link to={`/load/${t}`}>
-              <Plus /> Add {t}
-            </Link>
-          </Button>
+          <h2 className="text-base font-semibold">{t} is not in the database</h2>
+          <p className="max-w-md text-muted-foreground">
+            {isCloud && !isAdmin
+              ? 'This ticker has not been loaded on the server yet.'
+              : 'Add it to download its data from the SEC and Yahoo Finance (about a minute).'}
+          </p>
+          {(!isCloud || isAdmin) && (
+            <Button asChild variant="default">
+              <Link to={`/load/${t}`}>
+                <Plus /> Add {t}
+              </Link>
+            </Button>
+          )}
         </Card>
       </main>
     )
   if (!info) return <StockSkeleton label={`Loading ${t}…`} />
   if (info.is_etf) return <Navigate to={`/etf/${t}`} replace />
-  if (info.needs_sec && !info.has_financials && !secTried.has(t)) {
+  if (info.needs_sec && !info.has_financials && !secTried.has(t) && (!isCloud || isAdmin)) {
     secTried.add(t)               // once per session: if the SEC still can't be reached, show what is stored
     return <Navigate to={`/load/${t}`} replace />
   }
@@ -235,11 +243,13 @@ export function StockPage() {
           <div className="flex flex-wrap items-center gap-2">
             {/* always there (invisible until the live price came), so the buttons don't move */}
             <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-sm:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
-            <Hint label="Refresh: live price, prices, valuation and analyst data">
-              <Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}>
-                <RefreshCw className={cn(busy && 'animate-spin')} />
-              </Button>
-            </Hint>
+            {(!isCloud || isAdmin) && (
+              <Hint label="Refresh: live price, prices, valuation and analyst data">
+                <Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}>
+                  <RefreshCw className={cn(busy && 'animate-spin')} />
+                </Button>
+              </Hint>
+            )}
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} />
             <HomePin t={t} name={name} />

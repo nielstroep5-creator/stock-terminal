@@ -165,7 +165,7 @@ def build(refresh=False):
     positions = [p for p in page.get("positions") or [] if p.get("value")]
     if not positions:
         return dict(empty=True)
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         if refresh:
             portfolio.resolve_symbols(conn, positions)

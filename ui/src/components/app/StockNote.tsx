@@ -3,21 +3,33 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Hint } from '@/components/ui/tooltip'
+import { useAuth } from '@/lib/auth'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
 /** Your own note about a stock (why you bought it, what to watch for). Kept with your settings, so it stays
     after a restart and comes along with a copy of your data folder. Shown under the name on the stock page. */
 export function useStockNote(t: string) {
+  const { canUsePersonal } = useAuth()
   const { pref, setPref } = useSettings()
-  const note = pref<string>('notes', t.toUpperCase(), '')
+  const note = canUsePersonal ? pref<string>('notes', t.toUpperCase(), '') : ''
   return [note, (v: string) => setPref('notes', t.toUpperCase(), v.trim().slice(0, 2000))] as const
 }
 
 export function StockNote({ t }: { t: string }) {
+  const { canUsePersonal, openSignInPrompt } = useAuth()
   const [note, save] = useStockNote(t)
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(note)
+  if (!canUsePersonal) {
+    return (
+      <Hint label="Sign in to write a personal note about this stock">
+        <Button size="icon" aria-label="Note" onClick={() => openSignInPrompt(`Sign in with Google to save personal notes for ${t}.`)}>
+          <NotebookPen />
+        </Button>
+      </Hint>
+    )
+  }
   return (
     <Popover
       open={open}

@@ -192,7 +192,7 @@ def _rate(src, dst, positions):
 
 
 def build(live=False, show_hidden=False):
-    conn = db.connect()
+    conn = db.personal_conn()
     conn.row_factory = None
     try:
         st = trading212.status()
@@ -358,7 +358,7 @@ def holding(t212_ticker, live=False):
     """Everything the holding page shows: your position, trades, dividends, price history and Yahoo profile."""
     page = build(live=live, show_hidden=True)            # its own page still works for a hidden holding
     pos = next((p for p in page.get("positions") or [] if p["t212_ticker"] == t212_ticker), None)
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         trades = [dict(zip(("date", "side", "type", "quantity", "price", "currency", "amount", "fees", "fx_rate",
                             "realised_pl", "name", "isin"), r)) for r in conn.execute(

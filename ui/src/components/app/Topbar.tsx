@@ -1,14 +1,17 @@
-import { ChevronLeft, ChevronRight, Keyboard, Monitor, Moon, Search, Sun, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Keyboard, LogOut, Monitor, Moon, Search, SlidersHorizontal, Sparkles, Sun, X } from 'lucide-react'
 import { ALT, MOD } from '@/lib/utils'
 import { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Hint } from '@/components/ui/tooltip'
+import { useAuth } from '@/lib/auth'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { AlertMenu } from '@/components/app/AlertMenu'
 import { Freshness } from '@/components/app/Freshness'
+import { GoogleMark } from '@/components/app/SignInCard'
 
 const KEYS: [string[], string][] = [
   [[MOD, 'K'], 'Search companies, ETFs, pages and settings'],
@@ -39,6 +42,87 @@ function useHistoryEnds() {
   if (type === 'PUSH' || idx > max.current) max.current = idx
   void location
   return { canBack: idx > 0, canForward: idx < max.current }
+}
+
+function AccountMenu() {
+  const { isCloud, user, aiQuota, oauthEnabled, signIn, logout, openSignInPrompt } = useAuth()
+  const [open, setOpen] = useState(false)
+  if (!isCloud) return null
+  if (!user) {
+    return (
+      <Button
+        type="button"
+        size="sm"
+        variant="default"
+        onClick={() => (oauthEnabled ? signIn() : openSignInPrompt())}
+        className="ml-1 gap-1.5"
+      >
+        <GoogleMark className="size-3.5 rounded-full bg-white p-0.5" />
+        <span>Sign in</span>
+      </Button>
+    )
+  }
+  const initials = (user.name || user.email || '?')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('') || '?'
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Account menu (${user.name})`}
+          className="ml-1 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-accent text-xs font-semibold text-accent-foreground outline-none transition-colors hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {user.avatar_url ? (
+            <img src={user.avatar_url} alt="" referrerPolicy="no-referrer" className="size-full object-cover" />
+          ) : (
+            initials
+          )}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 p-0">
+        <div className="border-b px-3.5 py-3">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-[13.5px] font-semibold">{user.name}</span>
+            {user.role === 'admin' && (
+              <span className="rounded bg-accent px-1.5 py-px text-[10.5px] font-semibold text-accent-foreground">Admin</span>
+            )}
+          </div>
+          <div className="truncate text-xs text-muted-foreground">{user.email}</div>
+          {aiQuota && (
+            <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Sparkles className="size-3.5 text-primary" />
+              <span className="num">{aiQuota.remaining} of {aiQuota.limit} AI overviews left today</span>
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col p-1.5">
+          <Link
+            to="/settings"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] outline-none hover:bg-secondary focus-visible:bg-secondary"
+          >
+            <SlidersHorizontal className="size-4 text-muted-foreground" />
+            Settings
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              void logout()
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-down outline-none hover:bg-secondary focus-visible:bg-secondary"
+          >
+            <LogOut className="size-4" />
+            Sign out
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 export function Topbar({ onSearch }: { onSearch: () => void }) {
@@ -142,6 +226,7 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
           <ThemeIcon />
         </Button>
       </Hint>
+      <AccountMenu />
       <Dialog open={keysOpen} onOpenChange={setKeysOpen}>
         <DialogContent className="max-w-md p-5" onOpenAutoFocus={(e) => e.preventDefault()}>
           <div className="mb-3 flex items-center">

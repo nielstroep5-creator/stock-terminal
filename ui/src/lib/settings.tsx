@@ -1,9 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 
-// Mirrors stockterminal/settings.py. Settings live in data/settings.json on the user's PC (never in the
-// browser), so they survive restarts and every install keeps its own.
+// Mirrors stockterminal/settings.py.
+// - Local mode: saved in data/settings.json (never browser storage; the desktop window clears it on close).
+// - Cloud mode (signed in): saved per-user in data/users/<user_id>/settings.json.
+// - Cloud mode (guest): view choices persist in browser localStorage so guests never mutate server files.
 type PrefValue = string | number | boolean | null
 export type Settings = {
   theme: 'light' | 'dark' | 'system'
@@ -23,6 +26,57 @@ export type Settings = {
   server_url: string
   ai_auto_overview: boolean
   prefs: Record<string, PrefValue | Record<string, PrefValue>>
+}
+
+const DEFAULT_SETTINGS: Settings = {
+  theme: 'light',
+  sec_email: '',
+  default_period: 'FY',
+  price_range: '1Y',
+  show_extended: true,
+  range_change: 'always',
+  compare_years: 'fy',
+  page_width: 'full',
+  daily_update: true,
+  earnings_watch: true,
+  chart_style: 'line',
+  show_logos: true,
+  logo_style: 'dark',
+  update_check: true,
+  server_url: '',
+  ai_auto_overview: false,
+  prefs: {},
+}
+
+const GUEST_STORAGE_KEY = 'st_guest_settings_v1'
+
+function loadGuestSettings(): Settings {
+  try {
+    const raw = window.localStorage.getItem(GUEST_STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_SETTINGS, prefs: {} }
+    const saved = JSON.parse(raw) as Partial<Settings> | null
+    if (!saved || typeof saved !== 'object') return { ...DEFAULT_SETTINGS, prefs: {} }
+    return {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      sec_email: '',
+      server_url: '',
+      prefs: saved.prefs && typeof saved.prefs === 'object' ? saved.prefs : {},
+    }
+  } catch {
+    return { ...DEFAULT_SETTINGS, prefs: {} }
+  }
+}
+
+function saveGuestSettings(s: Settings) {
+  try {
+    const { sec_email: _se, server_url: _su, ...rest } = s
+    void _se
+    void _su
+    window.localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(rest))
+  } catch {
+    /* private browsing / storage quota exceeded */
+  }
 }
 
 type Ctx = {
@@ -46,6 +100,11 @@ function savePrefsFailed() {
 }
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
+  const auth = useAuth()
+  const isGuest = auth.isCloud && !auth.user
+  const guestRef = useRef(isGuest)
+  guestRef.current = isGuest
+
   const [settings, setSettings] = useState<Settings | null>(null)
   const [failed, setFailed] = useState(false)
   const latest = useRef<Settings | null>(null)
@@ -54,29 +113,55 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // of the settings in this one) never overwrites what was chosen elsewhere
   const pending = useRef<{ group: string; key?: string; value: unknown }[]>([])
   const flush = useCallback(() => {
+    if (guestRef.current) {
+      pending.current = []
+      if (latest.current) saveGuestSettings(latest.current)
+      return
+    }
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
       const changes = pending.current
       pending.current = []
-      if (changes.length) api.put('/api/settings', { prefs_changes: changes }).catch(savePrefsFailed)
+      if (changes.length && !guestRef.current) api.put('/api/settings', { prefs_changes: changes }).catch(savePrefsFailed)
     }, 400)
   }, [])
 
   useEffect(() => {
+    if (auth.loading) return
+    window.clearTimeout(timer.current)
+    pending.current = []
+    setFailed(false)
+    if (isGuest) {
+      const g = loadGuestSettings()
+      latest.current = g
+      setSettings(g)
+      return
+    }
+    let alive = true
     api
       .get<Settings>('/api/settings')
       .then((s) => {
+        if (!alive) return
         latest.current = s
         setSettings(s)
       })
-      .catch(() => setFailed(true))
-  }, [])
+      .catch(() => {
+        if (alive) setFailed(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [auth.loading, auth.isCloud, auth.user?.id, isGuest])
 
   const update = useCallback(async (changes: Partial<Settings>) => {
     const before = latest.current
     if (!before) return 'Settings are not loaded yet.'
     latest.current = { ...before, ...changes }
     setSettings(latest.current)
+    if (guestRef.current) {
+      saveGuestSettings(latest.current)
+      return null
+    }
     try {
       const saved = await api.put<Settings>('/api/settings', changes)
       latest.current = { ...saved, prefs: latest.current?.prefs ?? saved.prefs }

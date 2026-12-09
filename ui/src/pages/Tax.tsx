@@ -3,7 +3,8 @@ import { ArrowLeft, FileSpreadsheet, FileText, Landmark, ListPlus, TriangleAlert
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Card, Title } from '@/components/app/Page'
+import { Card, Page, Title } from '@/components/app/Page'
+import { SignInCard } from '@/components/app/SignInCard'
 import { Empty, H2, Kv } from '@/components/app/bits'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -11,6 +12,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { TabLinks } from '@/components/ui/tabs'
 import { api, downloadExport } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
@@ -47,6 +49,22 @@ const STATUS_CLS: Record<string, string> = { final: 'bg-up-bg text-up', provisio
 const Bold = ({ children }: { children: ReactNode }) => <span className="font-semibold text-foreground">{children}</span>
 
 export function TaxPage() {
+  const { canUsePersonal } = useAuth()
+  if (!canUsePersonal) {
+    return (
+      <Page title="Tax (box 3)">
+        <SignInCard
+          icon={Landmark}
+          title="Sign in for your box 3 overview"
+          description="Sign in with Google to view your yearly portfolio tax numbers and export CSV or PDF reports."
+        />
+      </Page>
+    )
+  }
+  return <TaxBody />
+}
+
+function TaxBody() {
   const { year: yearArg } = useParams()
   const toast = useToast()
   const [saving, setSaving] = useState(false)

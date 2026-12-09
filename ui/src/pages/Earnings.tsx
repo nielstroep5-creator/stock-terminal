@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, CalendarDays, ExternalLink, List, Loader2, Moon, Rows3, Sun, SunMedium } from 'lucide-react'
+import { ArrowDown, ArrowUp, CalendarDays, ExternalLink, List, Loader2, Moon, Rows3, Search, Star, Sun, SunMedium } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { Empty, H2, HowToRead, Stat } from '@/components/app/bits'
 import { Logo } from '@/components/app/Logo'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
@@ -13,8 +15,8 @@ import { big, day, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
-/* The Earnings page (stockterminal/earnings_cal.py, /api/earnings-calendar): when the companies on your watchlists
-   and in your portfolio report next, and how their last results compared with the estimate. */
+/* The Earnings page (stockterminal/earnings_cal.py, /api/earnings-calendar): always covers all companies in
+   the database by default, with a subtle watchlist indicator and optional portfolio/watchlist filters. */
 
 type N = number | null | undefined
 type Rating = { step: number; reasons: string[] }
@@ -26,8 +28,8 @@ type Result = {
   date: string; eps_est: N; eps_act: N; surprise: N; reaction?: N; quarter_end: boolean; preliminary?: boolean
   revenue?: N; revenue_est?: N; revenue_pct?: N; press_url?: string | null
 }
-type Co = { ticker: string; name: string; held: boolean; lists: string[]; next: Next | null; results: Result[]; beats: number; counted: number; avg_surprise: N }
-type Cal = { today: string; scope: string; companies: Co[]; missing: string[]; stale?: number; etfs: string[]; held_count: number; lists: { id: number; name: string; count: number }[] }
+type Co = { ticker: string; name: string; held: boolean; watched?: boolean; lists: string[]; next: Next | null; results: Result[]; beats: number; counted: number; avg_surprise: N }
+type Cal = { today: string; scope: string; companies: Co[]; missing: string[]; stale?: number; etfs: string[]; held_count: number; watched_count?: number; total_companies?: number; lists: { id: number; name: string; count: number }[] }
 
 const has = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const eps = (v: N) => (has(v) ? v.toFixed(2) : '–')
@@ -60,29 +62,79 @@ function useCalendar(scope: string) {
   return { data: fresh.data ?? stored.data, loading: stored.isLoading, error: stored.error, updating: fresh.isFetching }
 }
 
+/** Subtle star shown when a company is on one of your watchlists. */
+function WatchBadge({ c, compact }: { c: Co; compact?: boolean }) {
+  if (!c.watched && !c.lists.length) return null
+  const label = c.lists.length ? `On your watchlist: ${c.lists.join(', ')}` : 'On your watchlist'
+  return (
+    <Hint label={label}>
+      <span aria-label={label} className="inline-flex shrink-0 items-center">
+        <Star className={cn('fill-amber-400 text-amber-500', compact ? 'size-3' : 'size-3.5')} />
+      </span>
+    </Hint>
+  )
+}
+
 export function EarningsPage() {
   const { scope: fromUrl } = useParams()
   const { pref, setPref } = useSettings()
   const nav = useNavigate()
+  const [query, setQuery] = useState('')
   const scope = fromUrl || pref<string>('ui2', 'earn_scope', 'all')
   const { data: d, loading, error, updating } = useCalendar(scope)
   const choose = (s: string) => { setPref('ui2', 'earn_scope', s); nav(`/earnings/${s}`) }
 
+  const watchedCount = d?.watched_count ?? (d ? new Set(d.companies.filter((c) => c.watched || c.lists.length > 0).map((c) => c.ticker)).size : 0)
   const tabs: [string, string, number | null][] = d
-    ? [['all', 'Everything', null], ...(d.held_count ? [['held', 'Portfolio', d.held_count] as [string, string, number]] : []), ...d.lists.map((l) => [String(l.id), l.name, l.count] as [string, string, number])]
+    ? [
+        ['all', 'All companies', d.total_companies ?? d.companies.length],
+        ...(watchedCount ? [['watch', 'Watchlists', watchedCount] as [string, string, number]] : []),
+        ...(d.held_count ? [['held', 'Portfolio', d.held_count] as [string, string, number]] : []),
+        ...d.lists.filter((l) => l.count > 0).map((l) => [String(l.id), l.name, l.count] as [string, string, number]),
+      ]
     : []
-  const actions = updating ? <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Checking Yahoo for new dates…</span> : null
+
+  const filtered = useMemo(() => {
+    if (!d) return null
+    const q = query.trim().toLowerCase()
+    if (!q) return d
+    return {
+      ...d,
+      companies: d.companies.filter((c) => c.ticker.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)),
+    }
+  }, [d, query])
+
+  const actions = (
+    <div className="flex flex-wrap items-center gap-2">
+      {updating && (
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin" /> Checking Yahoo…
+        </span>
+      )}
+      <div className="relative w-52 max-w-full">
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          aria-label="Filter companies"
+          placeholder="Filter ticker or name…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="h-8 bg-panel pl-8 text-[13px]"
+        />
+      </div>
+    </div>
+  )
 
   if (loading) return <Page title="Earnings"><Card><Empty>Loading…</Empty></Card></Page>
-  if (error || !d) {
+  if (error || !d || !filtered) {
     const gone = String((error as Error | null)?.message || '').includes('no longer exists')
     return (
       <Page title="Earnings">
-        <Card><Empty>{gone ? 'That watchlist no longer exists.' : 'The earnings calendar could not be loaded.'}<Button onClick={() => choose('all')}>Show everything</Button></Empty></Card>
+        <Card><Empty>{gone ? 'That watchlist no longer exists.' : 'The earnings calendar could not be loaded.'}<Button onClick={() => choose('all')}>Show all companies</Button></Empty></Card>
       </Page>
     )
   }
-  const nothing = !d.lists.some((l) => l.count) && !d.held_count
+  const missingShown = d.missing.slice(0, 12)
+  const missingMore = d.missing.length - missingShown.length
   return (
     <Page title="Earnings" actions={actions}>
       {tabs.length > 1 && (
@@ -98,21 +150,23 @@ export function EarningsPage() {
           ))}
         </div>
       )}
-      {nothing ? (
+      {!filtered.companies.length ? (
         <Card>
           <Empty>
             <CalendarDays className="size-5" />
-            Add companies to a watchlist (the star on a stock page), or connect your portfolio, and their results dates show up here.
-            <Button asChild><Link to="/watchlist">Open the watchlist</Link></Button>
+            {query.trim()
+              ? `No companies match "${query.trim()}".`
+              : d.etfs.length && !d.missing.length
+                ? 'Only ETFs here: funds report no results.'
+                : 'No earnings dates found for this view yet.'}
+            {query.trim() && <Button onClick={() => setQuery('')}>Clear filter</Button>}
           </Empty>
         </Card>
-      ) : !d.companies.length ? (
-        <Card><Empty><CalendarDays className="size-5" />{d.etfs.length && !d.missing.length ? 'Only ETFs here: funds report no results.' : 'No results dates found yet. They are looked up at Yahoo when you are online.'}</Empty></Card>
       ) : (
         <>
-          <Summary d={d} />
-          <ComingUp d={d} />
-          <Past d={d} />
+          <Summary d={filtered} />
+          <ComingUp d={filtered} />
+          <Past d={filtered} />
         </>
       )}
       <div className="flex flex-col items-start gap-1 text-xs text-muted-foreground">
@@ -122,8 +176,8 @@ export function EarningsPage() {
           Surprise = reported EPS against the average analyst estimate (adjusted EPS, as analysts estimate it). Revenue against the estimate
           comes from the earnings watch, for results it saw coming in. Price reaction = the last close before the results day to the first close after it.
         </HowToRead>
-        {!!d.etfs.length && <span>ETFs are left out (funds report no results): {d.etfs.join(', ')}.</span>}
-        {!!d.missing.length && <span>No calendar from Yahoo yet for: {d.missing.join(', ')}.</span>}
+        {!!d.etfs.length && <span>ETFs are left out (funds report no results): {d.etfs.slice(0, 12).join(', ')}{d.etfs.length > 12 ? ` and ${d.etfs.length - 12} more` : ''}.</span>}
+        {!!d.missing.length && <span>No calendar from Yahoo yet for: {missingShown.join(', ')}{missingMore > 0 ? ` and ${missingMore} more` : ''}.</span>}
       </div>
     </Page>
   )
@@ -159,6 +213,9 @@ function NextTip({ c }: { c: Co }) {
   return (
     <span className="flex max-w-72 flex-col gap-0.5">
       <span className="font-semibold">{niceName(c.name)}</span>
+      {(c.watched || c.lists.length > 0) && (
+        <span className="text-amber-500">On watchlist{c.lists.length ? `: ${c.lists.join(', ')}` : ''}</span>
+      )}
       <span>{n.expected ? 'Expected around ' : n.confirmed ? '' : 'Not confirmed: '}{wday(n.date)}{n.date_to ? ` – ${wday(n.date_to)}` : ''}{n.time ? ` · ${TIME[n.time][1].toLowerCase()}` : ''}</span>
       {has(n.eps_avg) && <span>EPS estimate {eps(n.eps_avg)}{has(n.eps_low) && has(n.eps_high) ? ` (${eps(n.eps_low)} to ${eps(n.eps_high)})` : ''}</span>}
       {has(n.revenue_avg) && <span>Revenue estimate {big(n.revenue_avg)}</span>}
@@ -170,11 +227,13 @@ function NextTip({ c }: { c: Co }) {
 function Chip({ c }: { c: Co }) {
   const n = c.next!
   const unsure = n.expected || !n.confirmed
+  const onWatchlist = !!(c.watched || c.lists.length)
   return (
     <Hint label={<NextTip c={c} />}>
       <Link to={href(c.ticker)} className={cn('flex min-w-0 items-center gap-1.5 rounded-md border bg-card px-1.5 py-1 text-[12.5px] font-medium hover:bg-panel', unsure && 'border-dashed', c.held && 'border-primary/50')}>
         <Logo t={c.ticker} size={16} />
         <span className="truncate">{n.expected && '≈ '}{c.ticker}</span>
+        {onWatchlist && <Star aria-hidden className="size-3 shrink-0 fill-amber-400 text-amber-500" />}
         <span className="grow" />
         {n.time && TIME[n.time][0]}
       </Link>
@@ -198,6 +257,7 @@ function ComingUp({ d }: { d: Cal }) {
             <span className="flex items-center gap-1.5">{TIME.before[0]} results before the market opens</span>
             <span className="flex items-center gap-1.5">{TIME.after[0]} results after the market closes</span>
             <span className="flex items-center gap-1.5"><span className="inline-block h-3 w-5 rounded border border-dashed" /> date not confirmed by the company yet</span>
+            {(d.watched_count ?? 0) > 0 && <span className="flex items-center gap-1.5"><Star className="size-3.5 fill-amber-400 text-amber-500" /> on your watchlist</span>}
             {d.held_count > 0 && <span className="flex items-center gap-1.5"><span className="inline-block h-3 w-5 rounded border border-primary/50" /> a stock in your portfolio</span>}
           </div>
         </HowToRead>
@@ -294,6 +354,7 @@ function AheadTable({ ahead, today }: { ahead: Co[]; today: string }) {
                   <span className="flex items-center gap-2">
                     <Logo t={c.ticker} size={18} keep />
                     <span className="font-semibold">{c.ticker}</span>
+                    <WatchBadge c={c} compact />
                     <span className="max-w-48 truncate text-muted-foreground">{niceName(c.name)}</span>
                   </span>
                 </td>
@@ -372,6 +433,7 @@ function Latest({ d }: { d: Cal }) {
                 <span className="flex items-center gap-2">
                   <Logo t={c.ticker} size={18} keep />
                   <span className="font-semibold">{c.ticker}</span>
+                  <WatchBadge c={c} compact />
                   <span className="max-w-48 truncate text-muted-foreground">{niceName(c.name)}</span>
                 </span>
               </td>
@@ -458,6 +520,7 @@ function PerCompany({ d }: { d: Cal }) {
                   <span className="flex items-center gap-2">
                     <Logo t={c.ticker} size={18} keep />
                     <span className="font-semibold">{c.ticker}</span>
+                    <WatchBadge c={c} compact />
                     <span className="max-w-48 truncate text-muted-foreground">{niceName(c.name)}</span>
                   </span>
                 </td>

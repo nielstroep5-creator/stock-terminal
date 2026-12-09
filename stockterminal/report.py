@@ -21,7 +21,7 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _USER_PATH = re.compile(r"(?i)([\\/](?:Users|home)[\\/])[^\\/\s\"']+")
 _BEARER = re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}")
 _GOOGLE_TOK = re.compile(r"\b(?:ya29\.[A-Za-z0-9._-]{12,}|1//[A-Za-z0-9._-]{16,})")
-_SECRET_KV = re.compile(r'(?i)("?(?:refresh_token|access_token|client_secret|api_key|secret|token)"?\s*[:=]\s*"?)([^"\s,}]{6,})')
+_SECRET_KV = re.compile(r'(?i)("?(?:refresh_token|access_token|client_secret|api_key|secret|token|st_session)"?\s*[:=]\s*"?)([^"\s,;}]{6,})')
 
 
 def scrub(text):

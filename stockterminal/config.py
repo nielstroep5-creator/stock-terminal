@@ -8,6 +8,7 @@ Two ways the app runs:
 STOCKTERMINAL_DATA overrides the data folder in both cases.
 """
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -52,6 +53,22 @@ def module_cmd(module, *args, unbuffered=False):
 RAW_DIR = Path(os.environ["STOCKTERMINAL_RAW_DIR"]) if os.environ.get("STOCKTERMINAL_RAW_DIR") else DATA_DIR / "raw"
 DB_PATH = DATA_DIR / "terminal.db"
 RAW_DB_PATH = DATA_DIR / "raw_facts.db"
+USERS_DB_PATH = DATA_DIR / "users.db"
+USERS_DIR = DATA_DIR / "users"
+
+_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def valid_user_id(user_id: str | None) -> bool:
+    return isinstance(user_id, str) and bool(_USER_ID_RE.fullmatch(user_id))
+
+
+def user_dir(user_id: str, base: Path | None = None) -> Path:
+    """Per-user isolated directory (`data/users/<user_id>`), strictly validated against traversal."""
+    if not valid_user_id(user_id):
+        raise ValueError("Invalid user_id")
+    root = Path(base) if base is not None else USERS_DIR
+    return root / user_id
 
 # SEC requires automated tools to identify themselves WITH a contact email,
 # otherwise it may answer 403 Forbidden. Each user enters theirs in the app's Settings

@@ -3,6 +3,7 @@ import { Bell, Briefcase, CalendarClock, ChartColumn, CircleDollarSign, MoveVert
 import type { LucideIcon } from 'lucide-react'
 import { useCallback } from 'react'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useSettings } from '@/lib/settings'
 
 // Alerts (stockterminal/alerts.py), shared by the Alerts page, the bell in the top bar, the bell on stock / ETF /
@@ -60,9 +61,11 @@ export function when(created: string, withTime = true) {
 
 /** The latest alerts for the bell, Home and the new-alert pop-up: asked every minute, light (no rules). */
 export function useLatestAlerts(limit = 8) {
+  const { canUsePersonal } = useAuth()
   return useQuery({
     queryKey: ['alerts', 'latest', limit],
     queryFn: () => api.get<AlertList>(`/api/alerts?light=1&limit=${limit}`),
+    enabled: canUsePersonal,
     refetchInterval: 60_000,
     retry: false,
   })

@@ -109,49 +109,79 @@ def _valid(key, value):
 
 
 BROKEN = PATH.with_name("settings.broken.json")
+_CLOUD_STRIPPED_KEYS = ("sec_email", "server_url")
 
 
-def read():
+def _path_for(user_id=None):
+    """Settings file path: global `PATH` in local mode, per-user in cloud mode, None for cloud guests."""
+    from . import auth, config
+    if not config.is_cloud():
+        return PATH
+    uid = user_id or auth.current_user_id()
+    if not uid:
+        return None
+    return auth.user_dir(uid) / "settings.json"
+
+
+def _broken_for(p):
+    return BROKEN if p == PATH else p.with_name("settings.broken.json")
+
+
+def read(user_id=None):
+    from . import config
+    p = _path_for(user_id)
+    if p is None:
+        return {k: (dict(d) if isinstance(d, dict) else d) for k, d in DEFAULTS.items()}
     try:
-        saved = json.loads(PATH.read_text(encoding="utf-8"))
+        saved = json.loads(p.read_text(encoding="utf-8"))
     except OSError:
         saved = {}
     except ValueError:
         # a damaged file (edited by hand, disk full): start from the defaults, but keep a copy first, or
         # the next saved choice would overwrite it and every remembered setting would be gone for good
-        _keep_broken()
+        _keep_broken(p)
         saved = {}
-    out = {k: saved[k] if k in saved and _valid(k, saved[k]) else d for k, d in DEFAULTS.items()}
+    out = {k: saved[k] if k in saved and _valid(k, saved[k]) else (dict(d) if isinstance(d, dict) else d)
+           for k, d in DEFAULTS.items()}
     if "prefs" in saved and out["prefs"] is not saved["prefs"]:
         out["prefs"] = _clean_prefs(saved["prefs"]) or {}     # keep what is still good
+    if config.is_cloud():
+        for k in _CLOUD_STRIPPED_KEYS:
+            out[k] = DEFAULTS[k]
     return out
 
 
-def _keep_broken():
+def _keep_broken(p=None):
+    target = p if p is not None else PATH
+    broken = _broken_for(target)
     try:
-        text = PATH.read_text(encoding="utf-8")
-        if not BROKEN.exists() or BROKEN.read_text(encoding="utf-8") != text:
-            BROKEN.write_text(text, encoding="utf-8")
-            print(f"settings.json could not be read: a copy is kept in {BROKEN}; using the default settings")
+        text = target.read_text(encoding="utf-8")
+        if not broken.exists() or broken.read_text(encoding="utf-8") != text:
+            broken.write_text(text, encoding="utf-8")
+            print(f"settings.json could not be read: a copy is kept in {broken}; using the default settings")
     except OSError:
         pass
 
 
-def broken_copy():
+def broken_copy(user_id=None):
     """The kept copy of a damaged settings file of the last 7 days (else None): the Settings page says so."""
     import time
+    p = _path_for(user_id)
+    if p is None:
+        return None
+    broken = _broken_for(p)
     try:
-        if BROKEN.exists() and time.time() - BROKEN.stat().st_mtime < 7 * 86400:
-            return str(BROKEN)
+        if broken.exists() and time.time() - broken.stat().st_mtime < 7 * 86400:
+            return str(broken)
     except OSError:
         pass
     return None
 
 
-def update(changes):
+def update(changes, user_id=None):
     """Validate and save; raises ValueError naming the bad setting."""
     with _lock:
-        return _update(changes)
+        return _update(changes, user_id=user_id)
 
 
 def _apply_pref_changes(prefs, changes):
@@ -173,8 +203,11 @@ def _apply_pref_changes(prefs, changes):
     return _clean_prefs(out) or {}
 
 
-def _update(changes):
-    cur = read()
+def _update(changes, user_id=None):
+    p = _path_for(user_id)
+    if p is None:
+        raise PermissionError("Sign in required to save settings.")
+    cur = read(user_id=user_id)
     changes = dict(changes)
     if "prefs_changes" in changes:
         cur["prefs"] = _apply_pref_changes(cur.get("prefs"), changes.pop("prefs_changes"))
@@ -196,8 +229,8 @@ def _update(changes):
                 raise ValueError("Enter a full http:// or https:// address (for example https://stock-terminal.example.ts.net).")
             raise ValueError(f"invalid value for {k}")
         cur[k] = v
-    PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = PATH.with_suffix(f".{os.getpid()}.tmp")   # another process (daily update) never shares it
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(cur, indent=2), encoding="utf-8")
-    tmp.replace(PATH)
+    tmp.replace(p)
     return cur

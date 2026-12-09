@@ -294,7 +294,7 @@ def portfolio_calendar(refresh=False):
     positions = [p for p in page.get("positions") or [] if p.get("quantity")]
     today = dt.date.today()
     lo, hi = (today - dt.timedelta(days=PAST_DAYS)).isoformat(), (today + dt.timedelta(days=AHEAD_DAYS)).isoformat()
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         if refresh:
             portfolio.resolve_symbols(conn, positions)

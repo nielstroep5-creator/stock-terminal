@@ -5,6 +5,19 @@
     <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Stock Terminal</title>
+    <script>
+      try {
+        if (document.documentElement.dataset.theme === 'light') {
+          var raw = localStorage.getItem('st_guest_settings_v1');
+          if (raw) {
+            var g = JSON.parse(raw);
+            if (g && (g.theme === 'dark' || (g.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
+              document.documentElement.dataset.theme = 'dark';
+            }
+          }
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
