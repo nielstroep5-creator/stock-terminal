@@ -1138,10 +1138,10 @@ def cloud_mode():
         assert "attachment" in (hdrs.get("content-disposition") or "")
         assert b"a,b" in raw
 
-        # Server-only settings cannot be overwritten in cloud mode
+        # Unauthenticated guests cannot mutate server settings in cloud mode (401)
         before_sec = st.read()["sec_email"]
         code, _, _ = _asgi("PUT", "/api/settings", {"sec_email": "attacker@example.com"})
-        assert code == 200 and st.read()["sec_email"] == before_sec
+        assert code == 401 and st.read()["sec_email"] == before_sec
     finally:
         if old_mode is None:
             os.environ.pop("STOCKTERMINAL_MODE", None)
@@ -1600,6 +1600,357 @@ def ai_overview_checks():
     return "context packet, task routing, 429/503/timeout/empty fallback + cooldowns, auth fail-fast, ai_cache staleness and scrubbing ok"
 
 
+def cloud_auth_isolation():
+    """Offline check of Cloud-first Phase 2: Google OAuth (PKCE + RS256 JWKS), invite-only allowlist & admin
+    roles, opaque SHA-256 session cookies, strict CSRF checks, per-user DB/settings/AES-GCM T212 isolation,
+    per-user AI daily quotas, all-DB earnings calendar with watchlist badges, and migrate_user."""
+    import asyncio
+    import base64
+    import datetime as dt
+    import sqlite3
+    import tempfile
+    import urllib.parse
+    from unittest.mock import patch
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+    from . import ai, auth, config, db, migrate_user, settings as st, trading212
+    from .app import server as srv
+
+    # Ephemeral RSA keypair + JWK for real offline RS256 Google ID-token verification
+    priv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pub_nums = priv_key.public_key().public_numbers()
+
+    def _b64u(b: bytes) -> str:
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+    def _int_b64u(n: int) -> str:
+        raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        return _b64u(raw)
+
+    jwks = {
+        "test-kid-1": {
+            "kty": "RSA",
+            "kid": "test-kid-1",
+            "alg": "RS256",
+            "n": _int_b64u(pub_nums.n),
+            "e": _int_b64u(pub_nums.e),
+        }
+    }
+
+    def _sign_id_token(claims: dict, kid: str = "test-kid-1") -> str:
+        h = _b64u(json.dumps({"alg": "RS256", "typ": "JWT", "kid": kid}, separators=(",", ":")).encode("utf-8"))
+        p = _b64u(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
+        sig = priv_key.sign(f"{h}.{p}".encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
+        return f"{h}.{p}.{_b64u(sig)}"
+
+    def _asgi(method: str, path: str, body=None, cookie: str | None = None, extra_headers=None):
+        raw_body = json.dumps(body).encode("utf-8") if body is not None else b""
+        p_part, _, qs_part = path.partition("?")
+        hdrs = [(b"host", b"127.0.0.1")]
+        if body is not None:
+            hdrs.append((b"content-type", b"application/json"))
+        if cookie:
+            hdrs.append((b"cookie", f"{auth.SESSION_COOKIE}={cookie}".encode("ascii")))
+        for k, v in (extra_headers or {}).items():
+            hdrs.append((k.lower().encode("latin-1"), v.encode("latin-1")))
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+            "scheme": "http", "path": p_part, "raw_path": p_part.encode("ascii"),
+            "query_string": qs_part.encode("ascii"), "headers": hdrs,
+            "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8765),
+        }
+        sent = {"done": False}
+        out = {"status": 0, "headers": {}, "body": bytearray()}
+
+        async def receive():
+            if not sent["done"]:
+                sent["done"] = True
+                return {"type": "http.request", "body": raw_body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(msg):
+            if msg["type"] == "http.response.start":
+                out["status"] = msg["status"]
+                out["headers"] = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in msg.get("headers", [])}
+            elif msg["type"] == "http.response.body":
+                out["body"].extend(msg.get("body", b""))
+
+        asyncio.run(srv.app(scope, receive, send))
+        return out["status"], out["headers"], bytes(out["body"])
+
+    env_keys = (
+        "STOCKTERMINAL_MODE", "STOCKTERMINAL_GOOGLE_CLIENT_ID", "STOCKTERMINAL_GOOGLE_CLIENT_SECRET",
+        "STOCKTERMINAL_SECRET_KEY", "STOCKTERMINAL_INVITE_ONLY", "STOCKTERMINAL_ALLOWED_EMAILS",
+        "STOCKTERMINAL_ADMIN_EMAILS", "STOCKTERMINAL_AI_DAILY_LIMIT", "STOCKTERMINAL_AI_KEY",
+    )
+    saved_env = {k: os.environ.get(k) for k in env_keys}
+    old_users_db, old_users_dir = auth.USERS_DB_PATH, auth.USERS_DIR
+    old_db_path, old_srv_db = db.DB_PATH, srv.DB_PATH
+    old_t212_cache = dict(trading212._cache)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            mkt_db = tmp_p / "terminal.db"
+            c = sqlite3.connect(mkt_db)
+            c.executescript(db.SERVING_SCHEMA)
+            db._migrate(c)
+            today = dt.date.today()
+            d_next = (today + dt.timedelta(days=5)).isoformat()
+            c.execute("INSERT INTO companies (cik, ticker, name, sector, industry) VALUES (1, 'AAPL', 'Apple Inc.', 'Technology', 'Consumer Electronics')")
+            c.execute("INSERT INTO companies (cik, ticker, name, sector, industry) VALUES (2, 'MSFT', 'Microsoft Corp', 'Technology', 'Software')")
+            c.execute("INSERT INTO tickers (ticker, cik, name) VALUES ('AAPL', 1, 'APPLE INC')")
+            c.execute("INSERT INTO tickers (ticker, cik, name) VALUES ('MSFT', 2, 'MICROSOFT CORP')")
+            c.execute("INSERT INTO prices (ticker, date, close) VALUES ('AAPL', ?, 200.0)", (today.isoformat(),))
+            c.execute("INSERT INTO prices (ticker, date, close) VALUES ('MSFT', ?, 400.0)", (today.isoformat(),))
+            c.execute("INSERT INTO pf_events VALUES ('AAPL', ?, ?)", (json.dumps({"version": 2, "earnings": [d_next], "results": []}), time.time()))
+            c.execute("INSERT INTO pf_events VALUES ('MSFT', ?, ?)", (json.dumps({"version": 2, "earnings": [d_next], "results": []}), time.time()))
+            c.execute("INSERT INTO ai_cache (ticker, kind, model, data_hash, content, created_at) VALUES ('AAPL', 'overview', 'gemini-3.5-flash-lite', 'h1', ?, ?)",
+                      (json.dumps({"headline": "Cached Apple summary.", "snapshot": "Strong margins.", "valuation": "Fair.", "strengths": [], "risks": [], "catalysts": []}), time.time()))
+            c.commit()
+            c.close()
+
+            db.close_read_conns()
+            auth.USERS_DB_PATH = tmp_p / "users.db"
+            auth.USERS_DIR = tmp_p / "users"
+            db.DB_PATH = mkt_db
+            srv.DB_PATH = mkt_db
+            trading212._cache.clear()
+
+            os.environ["STOCKTERMINAL_MODE"] = "cloud"
+            os.environ["STOCKTERMINAL_GOOGLE_CLIENT_ID"] = "client-id-test.apps.googleusercontent.com"
+            os.environ["STOCKTERMINAL_GOOGLE_CLIENT_SECRET"] = "client-secret-test"
+            os.environ["STOCKTERMINAL_SECRET_KEY"] = "test-secret-key-for-aes-gcm-256-bit"
+            os.environ["STOCKTERMINAL_INVITE_ONLY"] = "1"
+            os.environ["STOCKTERMINAL_ALLOWED_EMAILS"] = "alice@example.com,bob@example.com"
+            os.environ["STOCKTERMINAL_ADMIN_EMAILS"] = "admin@example.com"
+            os.environ["STOCKTERMINAL_AI_DAILY_LIMIT"] = "1"
+            os.environ["STOCKTERMINAL_AI_KEY"] = "AIzaSyCloudTestKey9999"
+
+            # 1. Google OAuth PKCE + JWKS + invite-only + admin promotion + replay prevention
+            def _do_google_login(email: str, sub: str, name: str, email_verified: bool = True, tamper_nonce: bool = False):
+                auth_url = auth.start_google_oauth("http://127.0.0.1/api/auth/google/callback", next_path="/#/portfolio")
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(auth_url).query)
+                state = qs["state"][0]
+                nonce = qs["nonce"][0]
+                assert qs["code_challenge_method"] == ["S256"] and qs["scope"] == ["openid email profile"]
+
+                now_ts = int(time.time())
+                id_tok = _sign_id_token({
+                    "iss": "https://accounts.google.com",
+                    "aud": "client-id-test.apps.googleusercontent.com",
+                    "sub": sub,
+                    "email": email,
+                    "email_verified": email_verified,
+                    "name": name,
+                    "picture": "https://example.com/pic.png",
+                    "nonce": "wrong-nonce" if tamper_nonce else nonce,
+                    "iat": now_ts,
+                    "exp": now_ts + 3600,
+                })
+
+                class _TokResp:
+                    status_code = 200
+                    def json(self):
+                        return {"id_token": id_tok, "access_token": "ya29.fake"}
+
+                seen_post = {}
+                def _fake_post(url, data=None, timeout=None):
+                    seen_post["url"] = url
+                    seen_post["data"] = data
+                    return _TokResp()
+
+                with patch.object(auth.requests, "post", side_effect=_fake_post):
+                    res = auth.complete_google_oauth(
+                        code="auth-code-123",
+                        state=state,
+                        redirect_uri="http://127.0.0.1/api/auth/google/callback",
+                        user_agent="selftest",
+                        jwks=jwks,
+                    )
+                assert seen_post["url"] == auth.GOOGLE_TOKEN_URL and seen_post["data"]["code_verifier"]
+                return res, state
+
+            # Stranger rejected under invite-only (no user created)
+            try:
+                _do_google_login("stranger@example.com", "sub-stranger", "Stranger")
+                raise AssertionError("stranger should be blocked by invite_only")
+            except auth.AuthError as e:
+                assert e.code == "invite_only" and e.status_code == 403
+
+            # Bad nonce & unverified email rejected
+            for kw, expected in (({"tamper_nonce": True}, "invalid_nonce"), ({"email_verified": False}, "email_unverified")):
+                try:
+                    _do_google_login("alice@example.com", "sub-alice", "Alice", **kw)
+                    raise AssertionError(f"expected {expected}")
+                except auth.AuthError as e:
+                    assert e.code == expected, e.code
+
+            # Alice, Bob, and Admin sign in cleanly
+            (alice, alice_tok, alice_next), used_state = _do_google_login("alice@example.com", "sub-alice", "Alice")
+            assert alice["role"] == "user" and alice_next == "/#/portfolio"
+            # Replay of consumed state fails
+            try:
+                auth.complete_google_oauth("auth-code-123", used_state, "http://127.0.0.1/api/auth/google/callback", jwks=jwks)
+                raise AssertionError("replayed OAuth state accepted")
+            except auth.AuthError as e:
+                assert e.code == "invalid_state"
+
+            (bob, bob_tok, _), _ = _do_google_login("bob@example.com", "sub-bob", "Bob")
+            (admin, admin_tok, _), _ = _do_google_login("admin@example.com", "sub-admin", "Admin")
+            assert bob["role"] == "user" and admin["role"] == "admin"
+
+            # Raw session tokens are never stored in users.db (SHA-256 hash only)
+            uconn = auth.connect()
+            try:
+                stored_hashes = [r["token_hash"] for r in uconn.execute("SELECT token_hash FROM sessions")]
+                assert alice_tok not in stored_hashes and len(stored_hashes) == 3
+            finally:
+                uconn.close()
+
+            # 2. Guest vs signed-in routes, CSRF checks, and admin lockdown
+            code, _, raw = _asgi("GET", "/api/auth/me")
+            assert code == 200 and json.loads(raw)["user"] is None
+            code, _, raw = _asgi("GET", "/api/auth/me", cookie=alice_tok)
+            me = json.loads(raw)
+            assert code == 200 and me["user"]["email"] == "alice@example.com" and me["ai_quota"]["limit"] == 1
+
+            # Guest blocked on personal routes (401), allowed on public cached AI & earnings calendar
+            for m, p, b in (
+                ("GET", "/api/watchlists", None),
+                ("GET", "/api/portfolio", None),
+                ("GET", "/api/alerts", None),
+                ("GET", "/api/tax", None),
+                ("PUT", "/api/settings", {"theme": "dark"}),
+                ("POST", "/api/ai/overview/AAPL", None),
+            ):
+                code, _, _ = _asgi(m, p, b)
+                assert code == 401, f"expected 401 for guest {m} {p}, got {code}"
+
+            # Cached AI overview is publicly readable by guests
+            code, _, raw = _asgi("GET", "/api/ai/overview/AAPL")
+            assert code == 200 and json.loads(raw)["overview"]["headline"] == "Cached Apple summary."
+
+            # Strict CSRF checks on state-changing requests
+            for bad_hdrs in (
+                {"Sec-Fetch-Site": "cross-site"},
+                {"Origin": "null"},
+                {"Referer": "https://evil.example/attack"},
+            ):
+                code, _, _ = _asgi("PUT", "/api/settings", {"theme": "dark"}, cookie=alice_tok, extra_headers=bad_hdrs)
+                assert code == 403, f"expected 403 CSRF block for {bad_hdrs}, got {code}"
+
+            # Admin-only endpoints reject regular user (403)
+            assert _asgi("POST", "/api/load/AAPL", cookie=alice_tok)[0] == 403
+            assert _asgi("POST", "/api/update/AAPL?force=1", cookie=alice_tok)[0] == 403
+
+            # 3. Two-user isolation: watchlists, settings, and AES-GCM encrypted Trading 212
+            code, _, raw = _asgi("POST", "/api/watchlists", {"name": "Alice Picks", "ticker": "AAPL"}, cookie=alice_tok)
+            assert code == 200 and json.loads(raw)["lists"][0]["tickers"] == ["AAPL"]
+
+            # Bob sees ZERO watchlists from Alice
+            code, _, raw = _asgi("GET", "/api/watchlists", cookie=bob_tok)
+            assert code == 200 and json.loads(raw)["lists"] == []
+
+            # Alice updates theme (and cannot overwrite sec_email); Bob still sees light theme
+            code, _, raw = _asgi("PUT", "/api/settings", {"theme": "dark", "sec_email": "bad@example.com"}, cookie=alice_tok)
+            assert code == 200 and json.loads(raw)["theme"] == "dark" and json.loads(raw)["sec_email"] == ""
+            code, _, raw = _asgi("GET", "/api/settings", cookie=bob_tok)
+            assert code == 200 and json.loads(raw)["theme"] == "light"
+
+            # Encrypted Trading 212 credentials bound to user_id via AAD
+            with patch.object(trading212, "_summary", return_value={"id": 999, "currency": "EUR", "totalValue": 1000}):
+                with auth.as_user(alice["id"]):
+                    trading212.connect("alice-api-key-1234", "alice-secret-xyz")
+                    assert trading212.status()["connected"] and trading212.status()["key_hint"] == "1234"
+                enc_file = auth.user_dir(alice["id"]) / "trading212.enc.json"
+                raw_disk = enc_file.read_text(encoding="utf-8")
+                assert "alice-api-key-1234" not in raw_disk and "alice-secret-xyz" not in raw_disk
+                # Bob cannot see Alice's T212, nor decrypt Alice's ciphertext with Bob's AAD
+                with auth.as_user(bob["id"]):
+                    assert not trading212.status()["connected"]
+                try:
+                    auth.decrypt_json(json.loads(raw_disk), aad=f"t212:{bob['id']}", purpose="t212")
+                    raise AssertionError("cross-user AAD decrypt succeeded")
+                except auth.CryptoError:
+                    pass
+
+            # 4. All-database earnings calendar (public for guests + subtle watchlist flag for Alice)
+            code, _, raw = _asgi("GET", "/api/earnings-calendar")
+            cal_guest = json.loads(raw)
+            assert code == 200 and {x["ticker"] for x in cal_guest["companies"]} == {"AAPL", "MSFT"}
+            assert all(not x["watched"] for x in cal_guest["companies"])
+            code, _, raw = _asgi("GET", "/api/earnings-calendar", cookie=alice_tok)
+            cal_alice = {x["ticker"]: x for x in json.loads(raw)["companies"]}
+            assert code == 200 and cal_alice["AAPL"]["watched"] is True and cal_alice["MSFT"]["watched"] is False
+
+            # 5. Per-user daily AI quota (limit=1 -> 1st succeeds, 2nd returns 429)
+            fake_ov = {"ticker": "AAPL", "connected": True, "cached": True, "model": "gemini-3.5-flash-lite",
+                       "overview": {"headline": "Fresh.", "snapshot": "S", "valuation": "V", "strengths": [], "risks": [], "catalysts": []},
+                       "created_at": time.time(), "data_changed": False}
+            with patch.object(ai, "generate_overview", return_value=fake_ov):
+                c1, _, r1 = _asgi("POST", "/api/ai/overview/AAPL", cookie=alice_tok)
+                assert c1 == 200 and json.loads(r1)["quota"]["remaining"] == 0
+                c2, _, _ = _asgi("POST", "/api/ai/overview/AAPL", cookie=alice_tok)
+                assert c2 == 429
+
+            # 6. Logout revokes session
+            assert _asgi("POST", "/api/auth/logout", cookie=alice_tok)[0] == 200
+            assert json.loads(_asgi("GET", "/api/auth/me", cookie=alice_tok)[2])["user"] is None
+
+            # 7. migrate_user copies personal tables, settings (minus sec_email), and encrypts T212, then links on Google sign-in
+            src_db = tmp_p / "legacy.db"
+            lc = sqlite3.connect(src_db)
+            lc.executescript(db.SERVING_SCHEMA)
+            db._migrate(lc)
+            lc.execute("INSERT INTO pf_watchlists (id, name, position, created) VALUES (1, 'Legacy List', 0, '2026-01-01')")
+            lc.execute("INSERT INTO pf_watch (list_id, ticker, position, added) VALUES (1, 'MSFT', 0, '2026-01-01')")
+            lc.commit()
+            lc.close()
+            src_set = tmp_p / "legacy_settings.json"
+            src_set.write_text(json.dumps({"theme": "dark", "sec_email": "private@example.com"}), encoding="utf-8")
+            src_t212 = tmp_p / "legacy_t212.json"
+            src_t212.write_text(json.dumps({"key": "mig-key-8888", "secret": "mig-sec", "account_id": 42, "currency": "EUR"}), encoding="utf-8")
+
+            mig = migrate_user.migrate(
+                email="admin@example.com",
+                admin=True,
+                source_db=src_db,
+                source_settings=src_set,
+                source_t212=src_t212,
+                users_db=auth.USERS_DB_PATH,
+                users_dir=auth.USERS_DIR,
+                overwrite=True,
+            )
+            assert mig["user"]["id"] == admin["id"] and mig["tables"]["pf_watch"] == 1 and mig["settings_copied"] and mig["t212_migrated"]
+            with auth.as_user(admin["id"]):
+                assert st.read()["theme"] == "dark" and st.read()["sec_email"] == ""
+                assert trading212.status()["connected"] and trading212.status()["key_hint"] == "8888"
+                ac = db.personal_conn()
+                try:
+                    assert ac.execute("SELECT ticker FROM pf_watch").fetchall() == [("MSFT",)]
+                finally:
+                    ac.close()
+            db.close_read_conns()
+    finally:
+        db.close_read_conns()
+        auth.USERS_DB_PATH = old_users_db
+        auth.USERS_DIR = old_users_dir
+        db.DB_PATH = old_db_path
+        srv.DB_PATH = old_srv_db
+        trading212._cache.clear()
+        trading212._cache.update(old_t212_cache)
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    return "OAuth PKCE/JWKS, invite-only, SHA-256 sessions, CSRF, 2-user isolation, AES-GCM T212, AI quotas, earnings & migration ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -1628,6 +1979,7 @@ def main():
     check("fast read layer and snapshots (made-up companies)", fast_read_snapshots)
     check("split hot/cold database (offline)", split_raw_db)
     check("AI overview via Google AI Studio (offline)", ai_overview_checks)
+    check("cloud auth, per-user isolation & earnings calendar (offline)", cloud_auth_isolation)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

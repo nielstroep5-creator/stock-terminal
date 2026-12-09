@@ -144,7 +144,7 @@ def _mark(conn, day, weekly):
 def mark_sent(weekly=False):
     """A summary sent by hand: today's (and this week's, for the weekly one) is done."""
     from . import db
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         _mark(conn, dt.date.today(), weekly)
     finally:

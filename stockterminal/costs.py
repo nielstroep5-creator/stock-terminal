@@ -30,7 +30,7 @@ def ter(info):
 def build(refresh=False):
     page = portfolio.build(live=refresh)
     acc = page.get("account_currency") or "EUR"
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         by_kind, by_year, by_holding, other_cur = {}, {}, {}, {}
         traded, n_trades, with_fees = 0.0, 0, 0

@@ -222,7 +222,8 @@ def _run(argv):
     except Exception as e:  # noqa: BLE001  a check never stops the rest of the daily update
         say(f"market cap check: failed: {e}")
 
-    if not argv:                                     # your own Trading 212 portfolio, when connected
+    from . import config
+    if not argv and not config.is_cloud():           # your own Trading 212 portfolio, when connected (local mode)
         from . import own, trading212
         if trading212.status()["connected"]:
             s = time.time()

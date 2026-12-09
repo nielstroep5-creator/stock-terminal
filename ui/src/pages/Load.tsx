@@ -5,6 +5,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 
 type Job = { ticker?: string; state: 'running' | 'done' | 'error' | 'none'; lines: string[] }
@@ -24,6 +25,7 @@ function reason(log: string, t: string) {
 export function LoadPage() {
   const { ticker = '' } = useParams()
   const t = ticker.toUpperCase()
+  const { isCloud, isAdmin } = useAuth()
   const nav = useNavigate()
   const qc = useQueryClient()
   const [job, setJob] = useState<Job | null>(null)
@@ -32,6 +34,7 @@ export function LoadPage() {
   const log = useRef<HTMLPreElement>(null)
 
   useEffect(() => {
+    if (isCloud && !isAdmin) return
     let stop = false
     let timer = 0
     setJob(null)
@@ -59,11 +62,25 @@ export function LoadPage() {
       stop = true
       window.clearTimeout(timer)
     }
-  }, [t, run, nav, qc])
+  }, [t, run, nav, qc, isCloud, isAdmin])
 
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [job?.lines.length])
+
+  if (isCloud && !isAdmin) {
+    return (
+      <Page title={t}>
+        <Card className="flex flex-col items-start gap-3 p-5 text-[13.5px]">
+          <span className="font-medium">{t} is not loaded on this server yet.</span>
+          <span className="text-muted-foreground">Only administrators can load new SEC tickers onto the cloud server.</span>
+          <Button variant="outline" size="sm" onClick={() => (window.history.length > 1 ? nav(-1) : nav('/'))}>
+            <ArrowLeft /> Back
+          </Button>
+        </Card>
+      </Page>
+    )
+  }
 
   const failed = job?.state === 'error'
   const all = job?.lines.join('\n') ?? ''

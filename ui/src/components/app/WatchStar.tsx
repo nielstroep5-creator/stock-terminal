@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
@@ -14,11 +15,17 @@ export type WatchList = { id: number; name: string; tickers: string[] }
 type Lists = { lists: WatchList[] }
 
 export function useWatchlists() {
-  return useQuery({ queryKey: ['watchlists'], queryFn: () => api.get<Lists>('/api/watchlists').then((r) => r.lists) })
+  const { canUsePersonal } = useAuth()
+  return useQuery({
+    queryKey: ['watchlists'],
+    queryFn: () => api.get<Lists>('/api/watchlists').then((r) => r.lists),
+    enabled: canUsePersonal,
+  })
 }
 
 /** The star: no list yet makes "My watchlist" with this ticker; one list adds or removes; more lists lets you pick. */
 export function WatchStar({ t, withLabel }: { t: string; withLabel?: boolean }) {
+  const { canUsePersonal, openSignInPrompt } = useAuth()
   const qc = useQueryClient()
   const toast = useToast()
   const { data: lists } = useWatchlists()
@@ -35,6 +42,10 @@ export function WatchStar({ t, withLabel }: { t: string; withLabel?: boolean }) 
   const fail = (e: unknown) => toast('Could not change the watchlist: ' + (e instanceof Error ? e.message : 'unknown error'))
 
   const click = async () => {
+    if (!canUsePersonal) {
+      openSignInPrompt(`Sign in with Google to add ${t} to your watchlists.`)
+      return
+    }
     if (!lists) return
     try {
       if (!lists.length) {

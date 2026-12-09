@@ -1,4 +1,4 @@
-import { Bell, ChartLine, Database, Info, Monitor, Moon, Search, Sparkles, Sun, Table2 } from 'lucide-react'
+import { Bell, ChartLine, Database, Info, LogOut, Monitor, Moon, Search, Sparkles, Sun, Table2, UserCircle } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { UpdateField } from '@/components/app/AppUpdate'
 import { DataField, DataFolderField } from '@/components/app/DataSetup'
+import { GoogleSignInButton } from '@/components/app/SignInCard'
 import { ReportField } from '@/components/app/Report'
 import { Card, Page } from '@/components/app/Page'
 import { Button } from '@/components/ui/button'
@@ -15,13 +16,15 @@ import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { DISCLAIMER, isCloudMode, useAbout } from '@/lib/about'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useSettings } from '@/lib/settings'
 import type { Settings as S } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
-type Row = { id: string; section: string; name: string; desc: string; localOnly?: boolean }
+type Row = { id: string; section: string; name: string; desc: string; localOnly?: boolean; cloudOnly?: boolean }
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
+  { id: 'account', label: 'Account', icon: UserCircle },
   { id: 'appearance', label: 'Appearance', icon: Sun },
   { id: 'charts', label: 'Price charts', icon: ChartLine },
   { id: 'financials', label: 'Financials and Compare', icon: Table2 },
@@ -33,6 +36,7 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
 
 // Every setting, in one list: the page draws from it and the search palette finds settings through it.
 const ROWS: Row[] = [
+  { id: 'account', section: 'account', name: 'Google account', desc: 'Your watchlists, portfolio, alerts, and settings sync privately to your account.', cloudOnly: true },
   { id: 'theme', section: 'appearance', name: 'Theme', desc: 'Light, dark, or the same as your computer.' },
   { id: 'page_width', section: 'appearance', name: 'Page width', desc: 'Use the whole window, or a narrower column in the middle.' },
   { id: 'show_logos', section: 'appearance', name: 'Company logos', desc: 'Show the logo next to the ticker. Downloaded once per company; without one you just see the ticker.' },
@@ -69,6 +73,7 @@ export const SETTING_INDEX = ROWS.map((r) => ({
   section: SECTIONS.find((s) => s.id === r.section)?.label ?? '',
   text: `${r.name} ${r.desc}`,
   localOnly: !!r.localOnly,
+  cloudOnly: !!r.cloudOnly,
 }))
 
 function OptionCards<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon: LucideIcon }[]; label: string }) {
@@ -176,20 +181,72 @@ type T212Status = { connected: boolean; account_id?: number | string; currency?:
 type T212Sync = { running?: boolean; step?: string; last_sync?: string; error?: string; last_error?: string; totals?: Record<string, number> }
 const T212_STEPS: Record<string, string> = { starting: 'Starting', account: 'Account', positions: 'Positions', orders: 'Orders (first time: the whole history)', dividends: 'Dividends', transactions: 'Deposits and withdrawals' }
 
+function AccountField() {
+  const { user, aiQuota, logout, inviteOnly } = useAuth()
+  if (!user) {
+    return (
+      <div className="flex w-[320px] max-w-full flex-col items-start gap-2">
+        <GoogleSignInButton size="sm" />
+        <span className="text-xs text-muted-foreground">
+          {inviteOnly
+            ? 'Browsing as guest (display preferences are saved in this browser). Private preview — invited accounts only.'
+            : 'Browsing as guest. Display preferences are saved in this browser until you sign in.'}
+        </span>
+      </div>
+    )
+  }
+  return (
+    <div className="flex w-[320px] max-w-full flex-col gap-2 text-[13px]">
+      <div className="flex items-center gap-2.5">
+        {user.avatar_url && (
+          <img src={user.avatar_url} alt="" referrerPolicy="no-referrer" className="size-8 rounded-full border object-cover" />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-semibold">{user.name}</span>
+            {user.role === 'admin' && (
+              <span className="rounded bg-accent px-1.5 py-px text-[10.5px] font-semibold text-accent-foreground">Admin</span>
+            )}
+          </div>
+          <div className="truncate text-xs text-muted-foreground">{user.email}</div>
+        </div>
+      </div>
+      {aiQuota && (
+        <div className="num text-xs text-muted-foreground">
+          AI overview quota: {aiQuota.remaining} of {aiQuota.limit} left today
+        </div>
+      )}
+      <div>
+        <Button size="sm" variant="outline" onClick={() => void logout()}>
+          <LogOut /> Sign out
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 /** Trading 212: connect with an API key and secret (read-only), or sync now and disconnect. */
 function T212Field() {
+  const { canUsePersonal, openSignInPrompt } = useAuth()
   const qc = useQueryClient()
-  const status = useQuery({ queryKey: ['t212', 'status'], queryFn: () => api.get<T212Status>('/api/t212/status') })
+  const status = useQuery({ queryKey: ['t212', 'status'], queryFn: () => api.get<T212Status>('/api/t212/status'), enabled: canUsePersonal })
   const sync = useQuery({
     queryKey: ['t212', 'sync'],
     queryFn: () => api.get<T212Sync>('/api/t212/sync'),
-    enabled: !!status.data?.connected,
+    enabled: canUsePersonal && !!status.data?.connected,
     refetchInterval: (q) => (q.state.data?.running ? 1500 : false),
   })
   const [key, setKey] = useState('')
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  if (!canUsePersonal) {
+    return (
+      <Button size="sm" onClick={() => openSignInPrompt('Sign in with Google to connect your Trading 212 account (encrypted at rest).')}>
+        Sign in to connect
+      </Button>
+    )
+  }
   const after = () => {
     void qc.invalidateQueries({ queryKey: ['t212'] })
     void qc.invalidateQueries({ queryKey: ['portfolio'] })
@@ -254,10 +311,12 @@ type Instrument = { t212_ticker: string; name: string; open: boolean; hidden: bo
 
 /** Holdings left out of the portfolio lists (prefs group "pf_hidden", only on this computer). */
 function HiddenField() {
+  const { canUsePersonal } = useAuth()
   const qc = useQueryClient()
   const { settings, setPref, pref } = useSettings()
   const open = pref('ui2', 'hidden_open', false)
-  const q = useQuery({ queryKey: ['portfolio', 'stored'], queryFn: () => api.get<{ instruments?: Instrument[] }>('/api/portfolio') })
+  const q = useQuery({ queryKey: ['portfolio', 'stored'], queryFn: () => api.get<{ instruments?: Instrument[] }>('/api/portfolio'), enabled: canUsePersonal })
+  if (!canUsePersonal) return <span className="text-xs text-muted-foreground">Sign in to manage hidden holdings.</span>
   const all = q.data?.instruments ?? []
   const hidden = (settings.prefs.pf_hidden ?? {}) as Record<string, boolean | null>
   const isHidden = (t: string) => !!hidden[t]
@@ -417,9 +476,12 @@ function AiField() {
 }
 
 function Control({ id }: { id: string }) {
+  const { canUsePersonal, openSignInPrompt } = useAuth()
   const { settings, update } = useSettings()
   const set = <K extends keyof S>(key: K) => (value: S[K]) => void update({ [key]: value } as Partial<S>)
   switch (id) {
+    case 'account':
+      return <AccountField />
     case 'theme':
       return (
         <OptionCards
@@ -530,6 +592,9 @@ function Control({ id }: { id: string }) {
     case 'ai_server':
       return <AiField />
     case 'ai_auto_overview':
+      if (!canUsePersonal) {
+        return <Button size="sm" onClick={() => openSignInPrompt('Sign in with Google to enable automatic AI overview generation.')}>Sign in</Button>
+      }
       return <Switch id="set-ai_auto_overview" aria-label="Auto-generate AI overview" checked={settings.ai_auto_overview} onCheckedChange={set('ai_auto_overview')} />
     case 'version':
       return <UpdateField />
@@ -566,12 +631,13 @@ function SettingRow({ row, highlight, children }: { row: Row; highlight: boolean
 export function SettingsPage() {
   const [params] = useSearchParams()
   const about = useAbout()
-  const isCloud = isCloudMode(about.data)
+  const auth = useAuth()
+  const isCloud = auth.isCloud || isCloudMode(about.data)
   const find = params.get('find')
   const [filter, setFilter] = useState('')
   const [flash, setFlash] = useState<string | null>(null)
   const low = filter.trim().toLowerCase()
-  const availableRows = ROWS.filter((r) => !isCloud || !r.localOnly)
+  const availableRows = ROWS.filter((r) => (!isCloud || !r.localOnly) && (isCloud || !r.cloudOnly))
   const visible = availableRows.filter((r) => !low || `${r.name} ${r.desc}`.toLowerCase().includes(low))
   const shownSections = SECTIONS.filter((s) => availableRows.some((r) => r.section === s.id))
   const broken = useQuery({

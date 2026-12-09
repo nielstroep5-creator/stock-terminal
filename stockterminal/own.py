@@ -562,7 +562,7 @@ def active(conn):
 def rebuild(conn=None, refresh=True, say=lambda *_: None, download=None, div_download=None):
     """Make the portfolio tables from your own trades. Does nothing while Trading 212 is connected."""
     own = conn is None
-    conn = conn or db.connect()
+    conn = conn or db.personal_conn()
     try:
         with _lock:
             return _rebuild(conn, refresh, say, download or pf_history._download, div_download or _download_divs)

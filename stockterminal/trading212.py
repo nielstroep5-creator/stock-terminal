@@ -38,18 +38,70 @@ class T212Error(Exception):
     """A message that can be shown to the user as is."""
 
 
-def _read():
+def _scope_uid(user_id=None, required=True):
+    """None in local mode; authenticated user_id in cloud mode."""
+    from . import auth, config
+    if not config.is_cloud():
+        return None
+    uid = user_id or auth.current_user_id()
+    if not uid and required:
+        raise T212Error("Sign in required to access Trading 212.")
+    return uid
+
+
+def _scope_key(uid):
+    return uid or "_local"
+
+
+def _path_for(uid):
+    if uid is None:
+        return PATH
+    from . import auth
+    return auth.user_dir(uid) / "trading212.enc.json"
+
+
+def _read(uid=None):
+    p = _path_for(uid)
     try:
-        return json.loads(PATH.read_text(encoding="utf-8"))
+        raw = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if uid is None:
+        return raw if isinstance(raw, dict) else {}
+    from . import auth
+    try:
+        return auth.decrypt_json(raw, aad=f"t212:{uid}", purpose="t212")
+    except auth.CryptoError as e:
+        raise T212Error(str(e)) from e
 
 
-def _write(data):
-    PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = PATH.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    tmp.replace(PATH)
+def _write(data, uid=None):
+    p = _path_for(uid)
+    payload = data
+    if uid is not None:
+        from . import auth
+        try:
+            payload = auth.encrypt_json(data, aad=f"t212:{uid}", purpose="t212")
+        except auth.CryptoError as e:
+            raise T212Error(str(e)) from e
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    text = json.dumps(payload, indent=2)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(p)
 
 
 def _auth(key, secret):
@@ -93,43 +145,61 @@ def _summary(key, secret):
     return _get("/api/v0/equity/account/summary", key, secret)
 
 
-def status():
+def status(user_id=None):
     """What the screen may know: connected or not, account number, currency, last 4 of the key."""
-    d = _read()
+    uid = _scope_uid(user_id, required=False)
+    from . import config
+    if config.is_cloud() and not uid:
+        return dict(connected=False)
+    try:
+        d = _read(uid)
+    except T212Error as e:
+        return dict(connected=False, error=str(e))
     if not d.get("key"):
         return dict(connected=False)
     return dict(connected=True, account_id=d.get("account_id"), currency=d.get("currency"),
                 key_hint=d["key"][-4:], connected_at=d.get("connected_at"))
 
 
-def connect(key, secret):
+def connect(key, secret, user_id=None):
     """Check the key with one request; saved only when Trading 212 accepts it."""
+    uid = _scope_uid(user_id, required=True)
+    if uid is not None:
+        from . import auth
+        if not auth.secret_key_configured():
+            raise T212Error("Trading 212 encryption key (STOCKTERMINAL_SECRET_KEY) is not configured on the server.")
     key, secret = (key or "").strip(), (secret or "").strip()
     if not key or not secret:
         raise T212Error("Fill in both the API key and the API secret.")
     if len(key) > 200 or len(secret) > 200 or any(c.isspace() for c in key + secret):
         raise T212Error("That doesn't look like a Trading 212 key and secret.")
     s = _summary(key, secret)
+    sk = _scope_key(uid)
     with _lock:
-        _cache.clear()
+        _cache.pop((sk, "summary"), None)
+        _cache.pop((sk, "positions"), None)
         _write(dict(key=key, secret=secret, account_id=s.get("id"), currency=s.get("currency"),
-                    connected_at=time.strftime("%Y-%m-%d")))
-    return dict(status(), summary=s)
+                    connected_at=time.strftime("%Y-%m-%d")), uid=uid)
+    return dict(status(user_id=uid), summary=s)
 
 
-def disconnect():
-    """Removes the key. The synced portfolio stays in the database (it is yours, on this PC)."""
+def disconnect(user_id=None):
+    """Removes the key. The synced portfolio stays in the database."""
+    uid = _scope_uid(user_id, required=True)
+    sk = _scope_key(uid)
     with _lock:
-        _cache.clear()
+        _cache.pop((sk, "summary"), None)
+        _cache.pop((sk, "positions"), None)
         try:
-            PATH.unlink()
+            _path_for(uid).unlink()
         except FileNotFoundError:
             pass
-    return status()
+    return status(user_id=uid)
 
 
-def credentials():
-    d = _read()
+def credentials(user_id=None):
+    uid = _scope_uid(user_id, required=True)
+    d = _read(uid)
     if not d.get("key"):
         raise T212Error("Trading 212 is not connected. Connect it in Settings.")
     return d["key"], d["secret"]
@@ -138,24 +208,28 @@ def credentials():
 _cache = {}
 
 
-def summary():
-    """Live account summary, cached 10 s (Trading 212 allows 1 request per 5 s)."""
-    hit = _cache.get("summary")
+def summary(user_id=None):
+    """Live account summary, cached 10 s per user (Trading 212 allows 1 request per 5 s)."""
+    uid = _scope_uid(user_id, required=True)
+    ck = (_scope_key(uid), "summary")
+    hit = _cache.get(ck)
     if hit and time.time() - hit[0] < 10:
         return hit[1]
-    s = _summary(*credentials())
-    _cache["summary"] = (time.time(), s)
+    s = _summary(*credentials(user_id=uid))
+    _cache[ck] = (time.time(), s)
     return s
 
 
-def positions_live(conn):
-    """Open positions straight from Trading 212 (cached 10 s; 1 request per second allowed), also saved as
+def positions_live(conn, user_id=None):
+    """Open positions straight from Trading 212 (cached 10 s per user; 1 request per second allowed), also saved as
     the stored snapshot. Raises T212Error when Trading 212 cannot be reached: the caller falls back."""
-    hit = _cache.get("positions")
+    uid = _scope_uid(user_id, required=True)
+    ck = (_scope_key(uid), "positions")
+    hit = _cache.get(ck)
     if not (hit and time.time() - hit[0] < 10):
-        rows = [_position_row(p, None) for p in _get("/api/v0/equity/positions", *credentials())]
+        rows = [_position_row(p, None) for p in _get("/api/v0/equity/positions", *credentials(user_id=uid))]
         hit = (time.time(), rows)
-        _cache["positions"] = hit
+        _cache[ck] = hit
         conn.execute("DELETE FROM pf_positions")
         conn.executemany(f"INSERT OR REPLACE INTO pf_positions VALUES ({','.join('?' * 14)})", rows)
         conn.commit()
@@ -222,14 +296,16 @@ def meta(conn):
     return {k: json.loads(v) for k, v in conn.execute("SELECT key, value FROM pf_meta")}
 
 
-def sync(conn=None, say=print):
+def sync(conn=None, say=print, user_id=None):
     """Copy the account into the database. Returns counts of new items."""
     from . import db
+    uid = _scope_uid(user_id, required=True)
+    state = _sync_state_for(uid)
     own = conn is None
-    conn = conn or db.connect()
+    conn = conn or db.personal_conn(uid)
     try:
-        key, secret = credentials()
-        _sync_state.update(step="account")
+        key, secret = credentials(user_id=uid)
+        state.update(step="account")
         s = _summary(key, secret)
         m = meta(conn)
         stored = m.get("account_id")
@@ -244,7 +320,7 @@ def sync(conn=None, say=print):
         _set_meta(conn, source="t212", account_id=s.get("id"), currency=s.get("currency"), summary=s)
 
         time.sleep(1.1)
-        _sync_state.update(step="positions")
+        state.update(step="positions")
         now = time.strftime("%Y-%m-%dT%H:%M:%S")
         rows = [_position_row(p, now) for p in _get("/api/v0/equity/positions", key, secret, wait_on_limit=True)]
         conn.execute("DELETE FROM pf_positions")
@@ -264,7 +340,7 @@ def sync(conn=None, say=print):
         ]
         for name, path, table, ncols, to_row, exists in lists:
             time.sleep(PAGE_PAUSE)
-            _sync_state.update(step=name)
+            state.update(step=name)
             known = lambda item, to_row=to_row, exists=exists: exists(to_row(item)[0])
             count = 0
             for items in _pages(path, key, secret, known, say):
@@ -288,36 +364,52 @@ def sync(conn=None, say=print):
             conn.close()
 
 
-_sync_state = {"running": False, "step": None, "error": None, "new": None}
+_sync_states: dict[str, dict] = {}
 
 
-def sync_in_background():
-    """Start a sync unless one is running; the screen polls sync_status()."""
+def _sync_state_for(uid=None) -> dict:
+    sk = _scope_key(uid)
+    st = _sync_states.get(sk)
+    if st is None:
+        st = {"running": False, "step": None, "error": None, "new": None}
+        _sync_states[sk] = st
+    return st
+
+
+def sync_in_background(user_id=None):
+    """Start a sync unless one is running for this user; the screen polls sync_status()."""
+    uid = _scope_uid(user_id, required=True)
     with _lock:
-        if _sync_state["running"]:
-            return sync_status()
-        _sync_state.update(running=True, step="starting", error=None, new=None)
+        state = _sync_state_for(uid)
+        if state["running"]:
+            return sync_status(user_id=uid)
+        state.update(running=True, step="starting", error=None, new=None)
 
     def run():
-        try:
-            _sync_state["new"] = sync(say=lambda *_: None)
-        except T212Error as e:
-            _sync_state["error"] = str(e)
-        except Exception as e:  # noqa: BLE001  shown in Settings instead of failing silently
-            _sync_state["error"] = f"Sync failed: {type(e).__name__}: {e}"
-        finally:
-            _sync_state.update(running=False, step=None)
+        from . import auth
+        with auth.as_user(uid):
+            try:
+                state["new"] = sync(say=lambda *_: None, user_id=uid)
+            except T212Error as e:
+                state["error"] = str(e)
+            except Exception as e:  # noqa: BLE001  shown in Settings instead of failing silently
+                state["error"] = f"Sync failed: {type(e).__name__}: {e}"
+            finally:
+                state.update(running=False, step=None)
 
     threading.Thread(target=run, daemon=True).start()
-    return sync_status()
+    return sync_status(user_id=uid)
 
 
-def sync_status():
+def sync_status(user_id=None):
     """For the screen: running / step / error, plus last sync and stored totals (no internet)."""
-    from . import db
-    out = dict(_sync_state)
+    from . import config, db
+    uid = _scope_uid(user_id, required=False)
+    if config.is_cloud() and not uid:
+        return {"running": False, "step": None, "error": None, "new": None}
+    out = dict(_sync_state_for(uid))
     try:
-        conn = db.connect()
+        conn = db.personal_conn(uid)
         try:
             m = meta(conn)
         finally:

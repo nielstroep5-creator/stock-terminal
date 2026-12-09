@@ -10,6 +10,7 @@ import { useWatchlists } from '@/components/app/WatchStar'
 import { EChart, useChartColors } from '@/components/chart/EChart'
 import { ChangePill } from '@/components/ui/pill'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { useSettings } from '@/lib/settings'
@@ -192,9 +193,11 @@ const EV_LABEL = { earnings: 'Earnings', ex_dividend: 'Ex-dividend', dividend: '
 
 /** Earnings and dividend dates of everything you watch or hold, the coming 30 days. */
 function ComingUp({ inWeek = false }: { inWeek?: boolean }) {
+  const { canUsePersonal } = useAuth()
   const nav = useNavigate()
-  const stored = useQuery({ queryKey: ['coming-up'], queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up') })
-  const fresh = useQuery({ queryKey: ['coming-up', 'fresh'], queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up?refresh=1'), retry: false, staleTime: 3600e3 })
+  const stored = useQuery({ queryKey: ['coming-up'], queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up'), enabled: canUsePersonal })
+  const fresh = useQuery({ queryKey: ['coming-up', 'fresh'], queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up?refresh=1'), enabled: canUsePersonal, retry: false, staleTime: 3600e3 })
+  if (!canUsePersonal) return inWeek ? null : <EditHint title="Coming up">Sign in to see earnings and dividend dates for your holdings and watchlists.</EditHint>
   const ev = (fresh.data ?? stored.data)?.events ?? []
   const card = (
     <Card className={cn('min-w-0', inWeek ? 'py-1' : 'py-2')}>
@@ -228,10 +231,12 @@ function ComingUp({ inWeek = false }: { inWeek?: boolean }) {
 
 /** The latest alerts (prices, results, dividends, analysts) with the unread count; hidden until there is one. */
 function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
+  const { canUsePersonal } = useAuth()
   const nav = useNavigate()
   const markRead = useMarkRead()
   const q = useLatestAlerts(5)
   const d = q.data
+  if (!canUsePersonal) return inWeek ? null : <EditHint title="Alerts">Sign in to view your latest alerts.</EditHint>
   if (!d || !d.items.length) return inWeek ? null : <EditHint title="Alerts">Your latest alerts show here as soon as there is one. Set them up on the Alerts page or with the bell on a stock.</EditHint>
   const card = (
     <Card className={cn('min-w-0', inWeek ? 'py-1' : 'py-2')}>
@@ -257,7 +262,9 @@ function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
 
 /** Your portfolio in one card (Trading 212 connected, or your own trades). */
 function PortfolioBriefCard({ inWeek = false }: { inWeek?: boolean }) {
-  const q = useQuery({ queryKey: ['portfolio', 'brief'], queryFn: () => api.get<PortfolioBrief>('/api/portfolio'), retry: false })
+  const { canUsePersonal } = useAuth()
+  const q = useQuery({ queryKey: ['portfolio', 'brief'], queryFn: () => api.get<PortfolioBrief>('/api/portfolio'), enabled: canUsePersonal, retry: false })
+  if (!canUsePersonal) return inWeek ? null : <EditHint title="Portfolio">Sign in to see your portfolio summary here.</EditHint>
   const p = q.data
   // a grey card while it loads: a block that appears late makes the blocks around it jump (with Fill gaps even swap)
   if (q.isLoading) return inWeek ? null : <Section title="Portfolio"><Bone className="h-[78px] w-full rounded-xl" /></Section>
@@ -334,6 +341,7 @@ function RecentRow({ changes }: { changes?: CompanyRow[] }) {
 
 /** One watchlist as a short table: the list you picked for this block, else the one last open on the Watchlist page. */
 function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean }) {
+  const { canUsePersonal } = useAuth()
   const nav = useNavigate()
   const { pref } = useSettings()
   const { data: lists } = useWatchlists()
@@ -341,10 +349,11 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
   const wl = useQuery({
     queryKey: ['watchlist-rows', list?.id, 'home'],
     queryFn: () => api.get<{ rows: WlRow[] }>(`/api/watchlists/${list?.id}/rows?live=1`),
-    enabled: !!list?.tickers.length,
+    enabled: canUsePersonal && !!list?.tickers.length,
     refetchInterval: 60_000,
     retry: false,
   })
+  if (!canUsePersonal) return editing ? <EditHint title="Watchlist">Sign in to see your watchlists on Home.</EditHint> : null
   if (lists && listId !== undefined && !list) return editing ? <GoneBlock text="This watchlist no longer exists. Remove the block, or add another list." /> : null
   // rows on their way: grey rows of about the right height instead of "This list is empty"
   if (!lists || (list?.tickers.length && wl.isLoading))
@@ -442,6 +451,7 @@ function EditFrame({ b, i, n, layout, children, drag, onMove, onRemove }: { b: B
 }
 
 export function HomePage() {
+  const { isCloud, canUsePersonal } = useAuth()
   const { settings, pref, setPref } = useSettings()
   // a small block moves up into a gap the row above left (a half-width block next to a full-width one)
   const dense = pref('ui2', 'home_dense', true)
@@ -532,6 +542,7 @@ export function HomePage() {
       case 'watchlist':
         return <WatchlistBlock listId={b.list} editing={editing} />
       case 'week':
+        if (!canUsePersonal && !editing) return null
         return (
           <Section title="Your week">
             <div className="flex flex-col gap-4">
@@ -624,7 +635,7 @@ export function HomePage() {
         </div>
       </header>
 
-      {empty && <GetStarted />}
+      {empty && !isCloud && <GetStarted />}
 
       {editing && <p className="-mt-3 text-[13px] text-muted-foreground">Drag a block by its bar (or focus the handle and use the arrow keys), pick its size, or remove it. Esc or Done when you are finished.</p>}
       <div aria-live="polite" className="sr-only">{said}</div>

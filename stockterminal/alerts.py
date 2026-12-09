@@ -662,7 +662,7 @@ def check(refresh=False, now=None, say=print):
     rules, per = config()
     now = now or dt.datetime.now()
     today = now.date().isoformat()
-    conn = db.connect()
+    conn = db.personal_conn()
     new, problems = [], []
     try:
         watch, page = targets(conn, refresh, rules, per)
@@ -737,7 +737,7 @@ def check_live(now=None, say=print, force=False):
     if not force and not live_due(utc):
         return 0
     local = now.astimezone().replace(tzinfo=None) if now.tzinfo else now
-    conn = db.connect()
+    conn = db.personal_conn()
     new, problems = [], []
     try:
         last = _state(conn, "last_live") or {}
@@ -834,7 +834,7 @@ def send_pending(conn, rules, now, problems):
 def test_message():
     """(title, body, tags) of the "Send test" message: the latest daily move of your biggest holding, written exactly
     like a real alert, marked as a test. Without portfolio prices: an example."""
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         from .quote import yahoo_symbol
         known = dict(conn.execute("SELECT t212_ticker, yahoo FROM pf_symbols"))
@@ -923,7 +923,7 @@ def _where(ticker=None, q=None, kind=None, origin=None, unread=False):
 
 def listing(limit=300, offset=0, ticker=None, q=None, kind=None, origin=None, unread=False, light=False):
     """The stored alerts, newest first, for the Alerts page, the bell, Home and the stock pages."""
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         where, args = _where(ticker, q, kind, origin, unread)
         rows = conn.execute(f"SELECT {', '.join(COLS)} FROM pf_alerts{where} ORDER BY created DESC, id DESC LIMIT ? OFFSET ?",
@@ -990,7 +990,7 @@ def stocks():
     """Every stock alerts know about, for "Your stocks" on the Rules page and the stock pages' bell: holdings,
     watched stocks and other stocks with settings of their own. No network."""
     rules, per = config()
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         try:
             watch, _ = targets(conn, False, dict(rules, wl_on=True), per)
@@ -1026,7 +1026,7 @@ def stock(ticker):
     rows = stocks()
     hit = next((s for s in rows["stocks"] if s["sid"] == sid or (s.get("ticker") or "") == sid), None)
     if not hit:
-        conn = db.connect()
+        conn = db.personal_conn()
         try:
             t = _as_targets(conn, False, [dict(ticker=sid)], "other")[0]
             hit = dict(sid=sid, ticker=sid, t212_ticker=f"st:{sid}", name=t["name"], origin="none", etf=t["etf"], currency=t["currency"],
@@ -1039,7 +1039,7 @@ def stock(ticker):
 
 
 def mark_read(ids=None, ticker=None):
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         if ids:
             conn.execute(f"UPDATE pf_alerts SET read=1 WHERE id IN ({','.join('?' * len(ids))})", [int(i) for i in ids])

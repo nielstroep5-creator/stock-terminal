@@ -28,25 +28,32 @@ def _surprise(est, act):
 
 
 def _stored(conn, syms):
-    """{symbol: (data, fresh)} from pf_events."""
+    """{symbol: (data, fresh)} from pf_events in batched SQL."""
     out = {}
-    for s in set(syms):
-        row = conn.execute("SELECT data, fetched FROM pf_events WHERE symbol=?", (s,)).fetchone()
-        if row:
-            d = json.loads(row[0])
-            out[s] = (d, d.get("version") == events.VERSION and time.time() - row[1] < events.CACHE_HOURS * 3600)
+    uniq = list(dict.fromkeys(syms))
+    if not uniq:
+        return out
+    now = time.time()
+    for i in range(0, len(uniq), 500):
+        chunk = uniq[i:i + 500]
+        ph = ",".join("?" * len(chunk))
+        for s, raw, fetched in conn.execute(f"SELECT symbol, data, fetched FROM pf_events WHERE symbol IN ({ph})", chunk):
+            d = json.loads(raw)
+            out[s] = (d, d.get("version") == events.VERSION and now - fetched < events.CACHE_HOURS * 3600)
     return out
 
 
-def load(conn, syms, refresh, info=None):
+def load(conn, syms, refresh, info=None, refresh_syms=None):
     """events.fetch data per Yahoo symbol: stored, and with refresh=True fetched again when older than
-    CACHE_HOURS (six at a time). Offline or unknown symbols keep what is stored."""
+    CACHE_HOURS (six at a time). When `refresh_syms` is provided, only those symbols are refreshed from Yahoo
+    so an all-database calendar stays instant."""
     have = _stored(conn, syms)
-    if info is not None:                   # how many are older than CACHE_HOURS or not stored at all
-        info["stale"] = sum(1 for s in dict.fromkeys(syms) if s not in have or not have[s][1])
-    if refresh:
+    refresh_pool = list(dict.fromkeys(syms if refresh_syms is None else refresh_syms))
+    if info is not None:                   # how many eligible symbols are older than CACHE_HOURS or not stored yet
+        info["stale"] = sum(1 for s in refresh_pool if s not in have or not have[s][1])
+    if refresh and refresh_pool:
         from concurrent.futures import ThreadPoolExecutor
-        need = [s for s in dict.fromkeys(syms) if s not in have or not have[s][1]]
+        need = [s for s in refresh_pool if s not in have or not have[s][1]]
 
         def get(s):
             try:
@@ -68,21 +75,24 @@ def _times(conn, tickers):
     Yahoo says the date is not an estimate and gives a real time."""
     from .earnings_watch import NY
     out = {}
-    if not tickers:
-        return out
-    marks = ",".join("?" * len(tickers))
-    try:
-        rows = conn.execute(f"""SELECT ticker, snapshot_date, field, value, text FROM analyst_estimates
-                                WHERE section='summary' AND field IN ('earningsTimestamp','isEarningsDateEstimate')
-                                AND ticker IN ({marks}) ORDER BY snapshot_date""", list(tickers)).fetchall()
-    except Exception:  # noqa: BLE001  no analyst table yet
+    uniq = list(dict.fromkeys(tickers))
+    if not uniq:
         return out
     snap = {}
-    for t, d, field, v, txt in rows:
-        cur = snap.get(t)
-        if not cur or cur[0] != d:
-            snap[t] = cur = (d, {})
-        cur[1][field] = v if v is not None else txt
+    try:
+        for i in range(0, len(uniq), 500):
+            chunk = uniq[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            rows = conn.execute(f"""SELECT ticker, snapshot_date, field, value, text FROM analyst_estimates
+                                    WHERE section='summary' AND field IN ('earningsTimestamp','isEarningsDateEstimate')
+                                    AND ticker IN ({marks}) ORDER BY snapshot_date""", chunk).fetchall()
+            for t, d, field, v, txt in rows:
+                cur = snap.get(t)
+                if not cur or cur[0] != d:
+                    snap[t] = cur = (d, {})
+                cur[1][field] = v if v is not None else txt
+    except Exception:  # noqa: BLE001  no analyst table yet
+        return out
     for t, (_, f) in snap.items():
         ts, est = f.get("earningsTimestamp"), f.get("isEarningsDateEstimate")
         if not isinstance(ts, (int, float)) or est in (1, 1.0, True, "True", "true"):
@@ -189,38 +199,75 @@ def company(conn, ticker, symbol, e, today, times, watched):
                               max(1, sum(r["surprise"] is not None for r in last4))) if last4 else None)
 
 
-def _from_stored(conn, ticker):
-    """Offline, before the first Yahoo calendar download (a starter pack): the next date and its estimates from the
-    stored analyst snapshot, and the reported results from earnings_surprises (by quarter end), so the page shows
-    what the stock pages already know instead of calling every company missing. None when nothing is stored."""
-    snap = conn.execute("SELECT MAX(snapshot_date) FROM analyst_estimates WHERE ticker=? AND section='calendar'",
-                        (ticker,)).fetchone()[0]
-    cal = {f: (v, t) for f, v, t in conn.execute(
-        "SELECT field, value, text FROM analyst_estimates WHERE ticker=? AND section='calendar' AND snapshot_date=?",
-        (ticker, snap))} if snap else {}
-    res = [dict(date=q, eps_est=e, eps_act=a, quarter_end=True) for q, e, a in conn.execute(
-        "SELECT quarter_end, eps_estimate, eps_actual FROM earnings_surprises WHERE ticker=? AND eps_actual IS NOT NULL "
-        "ORDER BY quarter_end DESC LIMIT ?", (ticker, RESULTS))]
-    if not cal and not res:
-        return None
-    dates = sorted(d.strip() for d in ((cal.get("Earnings Date") or (None, ""))[1] or "").split(",") if d.strip())
-    num = lambda f: (cal.get(f) or (None, None))[0]  # noqa: E731
-    return dict(earnings=dates, results=res, eps_avg=num("Earnings Average"), eps_low=num("Earnings Low"),
-                eps_high=num("Earnings High"), revenue_avg=num("Revenue Average"), stored_only=True)
+def _from_stored_bulk(conn, tickers):
+    """Batched fallback for tickers without pf_events: reads latest calendar snapshot from analyst_estimates
+    and past surprises from earnings_surprises in 2 SQL queries per chunk instead of N+1."""
+    out = {}
+    uniq = list(dict.fromkeys(tickers))
+    if not uniq:
+        return out
+    cal_by_t = {}
+    res_by_t = {}
+    for i in range(0, len(uniq), 500):
+        chunk = uniq[i:i + 500]
+        ph = ",".join("?" * len(chunk))
+        try:
+            for t, snap, field, v, txt in conn.execute(
+                f"""SELECT a.ticker, a.snapshot_date, a.field, a.value, a.text
+                    FROM analyst_estimates a
+                    JOIN (
+                        SELECT ticker, MAX(snapshot_date) AS mx
+                        FROM analyst_estimates
+                        WHERE section='calendar' AND ticker IN ({ph})
+                        GROUP BY ticker
+                    ) m ON m.ticker=a.ticker AND m.mx=a.snapshot_date
+                    WHERE a.section='calendar'""",
+                chunk,
+            ):
+                cal_by_t.setdefault(t, {})[field] = (v, txt)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            for t, q, e, a in conn.execute(
+                f"""SELECT ticker, quarter_end, eps_estimate, eps_actual
+                    FROM earnings_surprises
+                    WHERE ticker IN ({ph}) AND eps_actual IS NOT NULL
+                    ORDER BY ticker, quarter_end DESC""",
+                chunk,
+            ):
+                lst = res_by_t.setdefault(t, [])
+                if len(lst) < RESULTS:
+                    lst.append(dict(date=q, eps_est=e, eps_act=a, quarter_end=True))
+        except Exception:  # noqa: BLE001
+            pass
+
+    for t in uniq:
+        cal = cal_by_t.get(t) or {}
+        res = res_by_t.get(t) or []
+        if not cal and not res:
+            continue
+        dates = sorted(d.strip() for d in ((cal.get("Earnings Date") or (None, ""))[1] or "").split(",") if d.strip())
+        num = lambda f, _cal=cal: (_cal.get(f) or (None, None))[0]  # noqa: E731
+        out[t] = dict(earnings=dates, results=res, eps_avg=num("Earnings Average"), eps_low=num("Earnings Low"),
+                      eps_high=num("Earnings High"), revenue_avg=num("Revenue Average"), stored_only=True)
+    return out
 
 
-def build(conn, tickers, refresh=False, today=None):
+def build(conn, tickers, refresh=False, today=None, refresh_tickers=None):
     """{today, companies: {ticker: company(...)}, missing: [tickers without calendar data]} for stock tickers."""
     from .quote import yahoo_symbol
     today = today or dt.date.today()
     syms = {t: yahoo_symbol(t) for t in tickers}
+    refresh_syms = None if refresh_tickers is None else [syms[t] for t in refresh_tickers if t in syms]
     info = {}
-    data = load(conn, list(syms.values()), refresh, info)
+    data = load(conn, list(syms.values()), refresh, info, refresh_syms=refresh_syms)
     times = _times(conn, tickers)
     watched = _watched(conn, tickers, (today - dt.timedelta(days=2 * 366)).isoformat())
+    need_fallback = [t for t in tickers if syms[t] not in data]
+    fallback = _from_stored_bulk(conn, need_fallback) if need_fallback else {}
     out, missing = {}, []
     for t in tickers:
-        e = data.get(syms[t]) or _from_stored(conn, t)
+        e = data.get(syms[t]) or fallback.get(t)
         if not e:
             missing.append(t)
             continue

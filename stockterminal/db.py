@@ -9,6 +9,145 @@ from .config import DATA_DIR, DB_PATH, RAW_DB_PATH
 
 RAW_TABLES = ("xbrl_facts", "segment_facts", "parsed_filings")
 
+# Personal tables isolated per signed-in user in `data/users/<user_id>/personal.db` in cloud mode.
+# Shared market caches (`pf_prices`, `pf_info`, `pf_fund`, `pf_fund_holdings`, `pf_events`, `pf_symbols`)
+# stay in `data/terminal.db` so Yahoo / ETF lookups are shared across all users.
+PERSONAL_TABLES = (
+    "pf_watchlists",
+    "pf_watch",
+    "pf_trades",
+    "pf_dividends",
+    "pf_cash",
+    "pf_positions",
+    "pf_meta",
+    "pf_alerts",
+    "pf_alert_state",
+    "pf_own_trades",
+    "pf_own_divs",
+)
+
+PERSONAL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS pf_trades (
+    id                  TEXT PRIMARY KEY,
+    order_id            INTEGER,
+    fill_id             INTEGER,
+    t212_ticker         TEXT,
+    isin                TEXT,
+    name                TEXT,
+    instrument_currency TEXT,
+    side                TEXT,
+    order_type          TEXT,
+    status              TEXT,
+    fill_type           TEXT,
+    quantity            REAL,
+    price               REAL,
+    filled_at           TEXT,
+    created_at          TEXT,
+    account_currency    TEXT,
+    net_value           REAL,
+    fx_rate             REAL,
+    realised_pl         REAL,
+    fees                REAL,
+    initiated_from      TEXT,
+    raw                 TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_pf_trades_isin ON pf_trades(isin);
+CREATE TABLE IF NOT EXISTS pf_dividends (
+    reference       TEXT PRIMARY KEY,
+    t212_ticker     TEXT,
+    isin            TEXT,
+    name            TEXT,
+    ticker_currency TEXT,
+    quantity        REAL,
+    amount          REAL,
+    currency        TEXT,
+    amount_eur      REAL,
+    gross_per_share REAL,
+    paid_on         TEXT,
+    type            TEXT,
+    raw             TEXT
+);
+CREATE TABLE IF NOT EXISTS pf_cash (
+    reference TEXT PRIMARY KEY,
+    type      TEXT,
+    amount    REAL,
+    currency  TEXT,
+    date_time TEXT,
+    raw       TEXT
+);
+CREATE TABLE IF NOT EXISTS pf_positions (
+    t212_ticker         TEXT PRIMARY KEY,
+    isin                TEXT,
+    name                TEXT,
+    instrument_currency TEXT,
+    quantity            REAL,
+    avg_price           REAL,
+    current_price       REAL,
+    account_currency    TEXT,
+    current_value       REAL,
+    total_cost          REAL,
+    unrealized_pl       REAL,
+    fx_impact           REAL,
+    opened_at           TEXT,
+    raw                 TEXT
+);
+CREATE TABLE IF NOT EXISTS pf_meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS pf_alerts (
+    id          INTEGER PRIMARY KEY,
+    key         TEXT UNIQUE,
+    created     TEXT,
+    kind        TEXT,
+    t212_ticker TEXT,
+    name        TEXT,
+    title       TEXT,
+    body        TEXT,
+    level       INTEGER,
+    push        INTEGER,
+    pushed      TEXT,
+    read        INTEGER DEFAULT 0,
+    ticker      TEXT
+);
+CREATE TABLE IF NOT EXISTS pf_alert_state (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS pf_own_trades (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    date     TEXT NOT NULL,
+    symbol   TEXT NOT NULL,
+    name     TEXT,
+    currency TEXT,
+    side     TEXT NOT NULL,
+    quantity REAL NOT NULL,
+    price    REAL NOT NULL,
+    fees     REAL,
+    note     TEXT,
+    added    TEXT
+);
+CREATE TABLE IF NOT EXISTS pf_own_divs (
+    symbol TEXT NOT NULL,
+    date   TEXT NOT NULL,
+    amount REAL,
+    PRIMARY KEY (symbol, date)
+);
+CREATE TABLE IF NOT EXISTS pf_watchlists (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    name     TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created  TEXT
+);
+CREATE TABLE IF NOT EXISTS pf_watch (
+    list_id     INTEGER NOT NULL REFERENCES pf_watchlists(id) ON DELETE CASCADE,
+    ticker      TEXT NOT NULL,
+    position    INTEGER NOT NULL DEFAULT 0,
+    added       TEXT,
+    added_price REAL,
+    buy_below   REAL,
+    note        TEXT,
+    PRIMARY KEY (list_id, ticker)
+);
+"""
+
 
 def raw_schema(prefix: str = "") -> str:
     """Schema for cold raw SEC tables (`xbrl_facts`, `segment_facts`, `parsed_filings`).
@@ -899,6 +1038,69 @@ def connect(with_raw: bool = True) -> sqlite3.Connection:
         attach_raw(conn, raw_path=RAW_DB_PATH, readonly=False)
     _migrate(conn)
     return conn
+
+
+def user_conn(user_id: str, users_dir: Path | None = None, market_path: Path | None = None) -> sqlite3.Connection:
+    """Open a signed-in user's isolated `data/users/<user_id>/personal.db` as `main`, with shared
+    `data/terminal.db` attached as `market`.
+
+    Personal `pf_*` tables exist in `main` (shadowing any legacy tables in `market`), while shared
+    market tables and Yahoo/ETF caches (`companies`, `prices`, `pf_prices`, `pf_symbols`, `pf_info`,
+    `pf_fund`, `pf_fund_holdings`, `pf_events`, ...) exist only in `market`, so existing SQL queries
+    stay isolated by construction.
+    """
+    import os
+    from . import auth, config
+
+    base = Path(users_dir) if users_dir is not None else auth.USERS_DIR
+    udir = config.user_dir(user_id, base=base)
+    udir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(udir, 0o700)
+    except OSError:
+        pass
+    personal_path = udir / "personal.db"
+
+    mp = Path(market_path) if market_path is not None else DB_PATH
+    if not mp.exists():
+        # Ensure shared market DB exists with serving tables before attaching it
+        mp.parent.mkdir(parents=True, exist_ok=True)
+        mc = sqlite3.connect(mp, timeout=60)
+        try:
+            mc.execute("PRAGMA journal_mode=WAL")
+            mc.executescript(SERVING_SCHEMA)
+            mc.commit()
+        finally:
+            mc.close()
+
+    conn = sqlite3.connect(personal_path, timeout=60)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=60000")
+    conn.executescript(PERSONAL_SCHEMA)
+    # Ensure migrated older personal DBs have pf_alerts.ticker
+    have = {r[1] for r in conn.execute("PRAGMA table_info(pf_alerts)")}
+    if "ticker" not in have:
+        conn.execute("ALTER TABLE pf_alerts ADD COLUMN ticker TEXT")
+        conn.commit()
+    try:
+        os.chmod(personal_path, 0o600)
+    except OSError:
+        pass
+    conn.execute("ATTACH DATABASE ? AS market", (str(mp),))
+    return conn
+
+
+def personal_conn(user_id: str | None = None) -> sqlite3.Connection:
+    """Connection for personal data: `db.connect()` in local mode, or `user_conn(uid)` in cloud mode."""
+    from . import auth, config
+
+    if not config.is_cloud():
+        return connect()
+    uid = user_id or auth.current_user_id()
+    if not uid:
+        raise PermissionError("Sign in required to access personal data.")
+    return user_conn(uid)
 
 
 # Columns added after the first version: (table, column, type). Existing databases get them here.

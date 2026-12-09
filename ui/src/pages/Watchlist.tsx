@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
+import { SignInCard } from '@/components/app/SignInCard'
 import { useWatchlists } from '@/components/app/WatchStar'
 import type { WatchList } from '@/components/app/WatchStar'
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { useStockPrefs } from '@/lib/alerts'
 import { api, downloadExport } from '@/lib/api'
 import type { SearchHit } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { big, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
@@ -231,6 +233,22 @@ function Ago({ at }: { at: number }) {
 }
 
 export function WatchlistPage() {
+  const { canUsePersonal } = useAuth()
+  if (!canUsePersonal) {
+    return (
+      <Page title="Watchlist">
+        <SignInCard
+          icon={Star}
+          title="Sign in to manage your watchlists"
+          description="Sign in with Google to create watchlists, set buy-below price targets, and keep notes synced across devices."
+        />
+      </Page>
+    )
+  }
+  return <WatchlistBody />
+}
+
+function WatchlistBody() {
   const { id: idArg } = useParams()
   const nav = useNavigate()
   const qc = useQueryClient()

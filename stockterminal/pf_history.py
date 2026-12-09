@@ -124,7 +124,7 @@ def build(refresh=True, download=_download, snapshots=()):
     """snapshots: dates (YYYY-MM-DD) for which to also return what you held at that day's close (holdings_on)."""
     import pandas as pd
     with _lock:
-        conn = db.connect()
+        conn = db.personal_conn()
         try:
             return _build(conn, refresh, download, pd, snapshots)
         finally:

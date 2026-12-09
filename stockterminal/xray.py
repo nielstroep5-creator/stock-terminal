@@ -86,7 +86,7 @@ def _positions(conn, refresh):
 
 
 def build(refresh=False):
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         page, positions = _positions(conn, refresh)
         if not positions:

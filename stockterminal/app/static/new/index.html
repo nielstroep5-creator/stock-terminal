@@ -5,9 +5,22 @@
     <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Stock Terminal</title>
-    <script type="module" crossorigin src="/static/new/assets/index-xDBXfe85.js"></script>
-    <link rel="modulepreload" crossorigin href="/static/new/assets/segmented-CrOrSMGt.js">
-    <link rel="stylesheet" crossorigin href="/static/new/assets/index-02vSi41s.css">
+    <script>
+      try {
+        if (document.documentElement.dataset.theme === 'light') {
+          var raw = localStorage.getItem('st_guest_settings_v1');
+          if (raw) {
+            var g = JSON.parse(raw);
+            if (g && (g.theme === 'dark' || (g.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
+              document.documentElement.dataset.theme = 'dark';
+            }
+          }
+        }
+      } catch (e) {}
+    </script>
+    <script type="module" crossorigin src="/static/new/assets/index-BUZV7bg0.js"></script>
+    <link rel="modulepreload" crossorigin href="/static/new/assets/segmented-DwKZf2hQ.js">
+    <link rel="stylesheet" crossorigin href="/static/new/assets/index-v6JzDGmj.css">
   </head>
   <body>
     <div id="root"></div>

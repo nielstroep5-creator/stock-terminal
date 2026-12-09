@@ -240,7 +240,7 @@ def build(refresh=False):
     if not positions:
         return dict(empty=True)
     acc = page.get("account_currency") or "EUR"
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         if refresh:
             portfolio.resolve_symbols(conn, positions)

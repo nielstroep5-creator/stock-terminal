@@ -1,10 +1,12 @@
 import { ArrowDown, ArrowUp, Briefcase, Landmark, ListPlus, RefreshCw } from 'lucide-react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
+import { SignInCard } from '@/components/app/SignInCard'
 import { Empty, Stat } from '@/components/app/bits'
 import { Button } from '@/components/ui/button'
 import { TabLinks } from '@/components/ui/tabs'
 import { Hint } from '@/components/ui/tooltip'
+import { useAuth } from '@/lib/auth'
 import { fmt, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
@@ -32,8 +34,20 @@ const TABS = [
 
 /** /portfolio, /portfolio/<tab> or /portfolio/<Trading 212 code> (one holding, as in the old screen). */
 export function PortfolioRoute() {
+  const { canUsePersonal } = useAuth()
   const { sub } = useParams()
   const { pref } = useSettings()
+  if (!canUsePersonal) {
+    return (
+      <Page title="Portfolio">
+        <SignInCard
+          icon={Briefcase}
+          title="Sign in to track your portfolio"
+          description="Sign in with Google to enter your own trades, import broker CSV exports, or connect Trading 212 with encrypted credentials."
+        />
+      </Page>
+    )
+  }
   if (!sub) {
     const last = TABS.find((t) => t.old === pref<string>('state', 'pfTab', 'holdings')) ?? TABS[0]
     return <Navigate to={`/portfolio/${last.id}`} replace />

@@ -6,6 +6,7 @@ import { focusPanel, Popover, PopoverAnchor, PopoverContent } from '@/components
 import { Hint } from '@/components/ui/tooltip'
 import { alertLink, kindIcon, useLatestAlerts, useMarkRead, when } from '@/lib/alerts'
 import type { AlertItem } from '@/lib/alerts'
+import { useAuth } from '@/lib/auth'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
@@ -31,6 +32,7 @@ export function AlertRow({ i, onOpen, compact }: { i: AlertItem; onOpen: (i: Ale
 /** The bell in the top bar: the unread count, a menu with the latest alerts, and a pop-up when a new one
  *  comes in while the app is open (asked every minute). */
 export function AlertMenu() {
+  const { canUsePersonal } = useAuth()
   const navigate = useNavigate()
   const toast = useToast()
   const markRead = useMarkRead()
@@ -53,6 +55,8 @@ export function AlertMenu() {
     }
     seen.current = d.newest
   }, [d, toast])
+
+  if (!canUsePersonal) return null
 
   const go = (i: AlertItem) => {
     setOpen(false)

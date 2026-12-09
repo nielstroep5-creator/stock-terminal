@@ -137,7 +137,7 @@ def _history(conn):
 def build(conn=None):
     """The page's data. conn: a database to read instead of the app's own (the self-test's)."""
     own_conn = conn is None
-    conn = conn or db.connect()
+    conn = conn or db.personal_conn()
     try:
         m = trading212.meta(conn)
         acc = m.get("currency") or "EUR"
@@ -253,7 +253,7 @@ def export(year, fmt, page, conn=None):
     acc = d["account_currency"]
     own = d["source"] == "own"
     peil = f"{y - 1}-12-31"
-    c = conn or db.connect()
+    c = conn or db.personal_conn()
     try:
         if Y:
             if conn is None:

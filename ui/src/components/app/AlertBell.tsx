@@ -10,6 +10,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { STOCK_KINDS, alertLink, kindIcon, limitDistance, useMarkRead, useStockPrefs, when } from '@/lib/alerts'
 import type { StockAlertDetail } from '@/lib/alerts'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { sharePrice } from '@/pages/portfolio/common'
 
@@ -41,19 +42,31 @@ function NumField({ value, onSave, label, placeholder, className }: {
 /** The bell next to the star on a stock, ETF or holding page: this stock's own alerts.
  *  sid = the ticker, or Trading 212's code for a holding without one. */
 export function AlertBell({ sid, withLabel, etf }: { sid: string; withLabel?: boolean; etf?: boolean }) {
+  const { canUsePersonal, openSignInPrompt } = useAuth()
   const what = etf ? 'ETF' : 'stock'
   const [open, setOpen] = useState(false)
   const sp = useStockPrefs()
-  const limit = sp.hasLimit(sid)
-  const muted = sp.muted(sid)
+  const limit = canUsePersonal && sp.hasLimit(sid)
+  const muted = canUsePersonal && sp.muted(sid)
   const Icon = muted ? BellOff : limit ? BellRing : Bell
-  const label = muted ? `Alerts for this ${what} are muted` : limit ? `Your price limits and alerts for this ${what}` : `Set an alert for this ${what}`
+  const label = !canUsePersonal ? `Sign in to set an alert for this ${what}` : muted ? `Alerts for this ${what} are muted` : limit ? `Your price limits and alerts for this ${what}` : `Set an alert for this ${what}`
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>
         <span>
           <Hint label={label}>
-            <Button size={withLabel ? 'default' : 'icon'} aria-label={label} aria-pressed={limit} onClick={() => setOpen((o) => !o)}>
+            <Button
+              size={withLabel ? 'default' : 'icon'}
+              aria-label={label}
+              aria-pressed={limit}
+              onClick={() => {
+                if (!canUsePersonal) {
+                  openSignInPrompt(`Sign in with Google to set price limits and alerts for ${sid}.`)
+                  return
+                }
+                setOpen((o) => !o)
+              }}
+            >
               <Icon className={cn(limit && !muted && 'text-primary')} />
               {withLabel && (limit ? <LimitText sid={sid} /> : 'Alert')}
             </Button>
@@ -61,7 +74,7 @@ export function AlertBell({ sid, withLabel, etf }: { sid: string; withLabel?: bo
         </span>
       </PopoverAnchor>
       <PopoverContent className="w-[360px] p-0 outline-none" onOpenAutoFocus={focusPanel}>
-        {open && <Panel sid={sid} close={() => setOpen(false)} />}
+        {open && canUsePersonal && <Panel sid={sid} close={() => setOpen(false)} />}
       </PopoverContent>
     </Popover>
   )

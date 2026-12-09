@@ -54,7 +54,7 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   const groups = low.length >= 3 ? (groupNames.data ?? []).filter((g) => (g.industry ?? g.sector).toLowerCase().includes(low)).slice(0, 4) : []
   const about = useAbout()
   const isCloud = isCloudMode(about.data)
-  const settings = low.length >= 2 ? SETTING_INDEX.filter((s) => (!isCloud || !s.localOnly) && s.text.toLowerCase().includes(low)).slice(0, 5) : []
+  const settings = low.length >= 2 ? SETTING_INDEX.filter((s) => (!isCloud || !s.localOnly) && (isCloud || !s.cloudOnly) && s.text.toLowerCase().includes(low)).slice(0, 5) : []
   const recent = useRecent()
   // a number ("p/e", "dividend yield", "roic"): the Screener sorted by it
   const fieldList = useQuery({ queryKey: ['screener-fields'], queryFn: () => api.get<{ key: string; label: string; group: string; tip: string }[]>('/api/screener/fields'), enabled: open, staleTime: Infinity, retry: false })

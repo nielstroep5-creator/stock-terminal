@@ -6,6 +6,8 @@ import { Bone } from '@/components/app/Skeleton'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
+import type { AiQuota } from '@/lib/auth'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
@@ -27,6 +29,7 @@ type OverviewResponse = {
   overview: StructuredOverview | null
   created_at?: number | null
   data_changed?: boolean
+  quota?: AiQuota
 }
 
 function relativeTime(unixSec?: number | null): string {
@@ -44,6 +47,7 @@ const autoTried = new Set<string>()
 
 export function AiOverview({ ticker }: { ticker: string }) {
   const qc = useQueryClient()
+  const { isCloud, canUsePersonal, aiQuota, setAiQuota, openSignInPrompt } = useAuth()
   const { settings, pref, setPref } = useSettings()
   const open = pref('ui2', 'ai_overview_open', true)
 
@@ -64,11 +68,16 @@ export function AiOverview({ ticker }: { ticker: string }) {
   }, [ticker])
 
   const generate = useCallback(async () => {
+    if (!canUsePersonal) {
+      openSignInPrompt(`Sign in with Google to generate a fresh AI overview for ${ticker}. Cached overviews are always free to read.`)
+      return
+    }
     const t = ticker
     setBusy(true)
     setError(null)
     try {
       const res = await api.post<OverviewResponse>(`/api/ai/overview/${t}`)
+      if (res.quota) setAiQuota(res.quota)
       if (activeTicker.current === t) {
         qc.setQueryData(['ai', 'overview', t], res)
       }
@@ -81,20 +90,22 @@ export function AiOverview({ ticker }: { ticker: string }) {
         setBusy(false)
       }
     }
-  }, [ticker, qc])
+  }, [ticker, qc, canUsePersonal, openSignInPrompt, setAiQuota])
 
   const d = q.data
   useEffect(() => {
-    if (!settings.ai_auto_overview || !d?.connected || d.cached || busy || autoTried.has(ticker)) return
+    if (!canUsePersonal || !settings.ai_auto_overview || !d?.connected || d.cached || busy || autoTried.has(ticker)) return
+    if (isCloud && aiQuota && aiQuota.remaining <= 0) return
     autoTried.add(ticker)
     void generate()
-  }, [settings.ai_auto_overview, d?.connected, d?.cached, busy, ticker, generate])
+  }, [canUsePersonal, isCloud, aiQuota, settings.ai_auto_overview, d?.connected, d?.cached, busy, ticker, generate])
 
   // Stay completely quiet on stock pages when AI is not enabled and no cached summary exists.
   if (!d || (!d.connected && !d.overview)) return null
 
   const ov = d.overview
   const hasStructured = !!ov && !ov.raw && (ov.headline || ov.snapshot || ov.valuation || ov.strengths.length > 0 || ov.risks.length > 0)
+  const limitReached = isCloud && canUsePersonal && aiQuota !== null && aiQuota.remaining <= 0
 
   return (
     <Card className="flex flex-col gap-3 p-4">
@@ -118,11 +129,18 @@ export function AiOverview({ ticker }: { ticker: string }) {
           <Button
             size="sm"
             variant={ov ? 'outline' : 'default'}
-            disabled={busy}
+            disabled={busy || limitReached}
+            title={limitReached ? `Daily AI limit reached (${aiQuota?.limit}/day)` : undefined}
             onClick={() => void generate()}
           >
             {ov ? <RefreshCw className={cn(busy && 'animate-spin')} /> : <Sparkles />}
-            {busy ? 'Generating…' : ov ? 'Regenerate' : 'Generate AI overview'}
+            {busy
+              ? 'Generating…'
+              : !canUsePersonal
+                ? ov ? 'Sign in to regenerate' : 'Sign in to generate'
+                : limitReached
+                  ? 'Daily limit reached'
+                  : ov ? 'Regenerate' : 'Generate AI overview'}
           </Button>
         )}
         {ov && (

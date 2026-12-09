@@ -6,6 +6,7 @@ import { Sidebar } from '@/components/app/Sidebar'
 import { Topbar } from '@/components/app/Topbar'
 import { UpdatePrompt } from '@/components/app/AppUpdate'
 import { DataPrompt } from '@/components/app/DataSetup'
+import { AuthErrorBanner, SignInDialog } from '@/components/app/SignInCard'
 import { Welcome } from '@/components/app/Welcome'
 import { useApplyTheme, useSettings } from '@/lib/settings'
 import { ComingSoon } from '@/pages/ComingSoon'
@@ -88,6 +89,7 @@ export default function App() {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onSearch={openSearch} />
+        <AuthErrorBanner />
         <PageError>
         <Suspense fallback={<TableSkeleton label="Loading…" />}>
         <Routes>
@@ -113,6 +115,7 @@ export default function App() {
         </PageError>
       </div>
       <SearchPalette open={searching} onOpenChange={setSearching} />
+      <SignInDialog />
       <Welcome />
       <DataPrompt />
       <UpdatePrompt />

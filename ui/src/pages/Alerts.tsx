@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  BellOff, Briefcase, ChartColumn, CheckCheck, ChevronDown, CircleDollarSign, ExternalLink, Loader2, MoveVertical, Search,
+  Bell, BellOff, Briefcase, ChartColumn, CheckCheck, ChevronDown, CircleDollarSign, ExternalLink, Loader2, MoveVertical, Search,
   Send, Smartphone, Sparkles, Star, Sunrise, Target, TriangleAlert, UserCheck, X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -9,6 +9,7 @@ import type { ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AlertBell } from '@/components/app/AlertBell'
 import { Card, Page } from '@/components/app/Page'
+import { SignInCard } from '@/components/app/SignInCard'
 import { Empty, H2 } from '@/components/app/bits'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,6 +20,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { alertLink, kindIcon, limitDistance, useMarkRead, when } from '@/lib/alerts'
 import type { AlertItem, AlertList, LastCheck, StockAlert } from '@/lib/alerts'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
 import { big } from '@/lib/format'
@@ -41,7 +43,19 @@ const FROM_FILTER = [
 const PAGE = 100
 
 export function AlertsPage() {
+  const { canUsePersonal } = useAuth()
   const { tab } = useParams()
+  if (!canUsePersonal) {
+    return (
+      <Page title="Alerts">
+        <SignInCard
+          icon={Bell}
+          title="Sign in to manage your alerts"
+          description="Sign in with Google to configure price limits, daily move thresholds, earnings alerts, and phone notifications."
+        />
+      </Page>
+    )
+  }
   if (tab !== 'list' && tab !== 'rules') return <Navigate to="/alerts/list" replace />
   return (
     <Page title="Alerts">

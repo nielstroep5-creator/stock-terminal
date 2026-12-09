@@ -12,11 +12,11 @@ import time
 from pathlib import Path
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import ai, alerts, allocation, analysis, config, costs, db, quality, dividends, etf, events, intraday, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
+from .. import ai, alerts, allocation, analysis, auth, config, costs, db, quality, dividends, etf, events, intraday, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
 from ..config import DATA_DIR, DB_PATH, ROOT, module_cmd
 from ..mapping import INDUSTRY_SIC, ITEMS
 from ..metrics import NEEDS_POSITIVE_BASE
@@ -61,6 +61,35 @@ def _require_local() -> None:
         raise HTTPException(404, "Not available in cloud mode.")
 
 
+def _require_cloud() -> None:
+    if not config.is_cloud():
+        raise HTTPException(404, "Only available in cloud mode.")
+
+
+def _current_user(request: Request) -> dict | None:
+    return getattr(request.state, "user", None)
+
+
+def _require_user(request: Request) -> dict | None:
+    """In local mode: no-op (returns None). In cloud mode: requires an authenticated session."""
+    if not config.is_cloud():
+        return None
+    user = _current_user(request)
+    if not user:
+        raise HTTPException(401, "Sign in with Google to use this feature.")
+    return user
+
+
+def _require_admin(request: Request) -> dict | None:
+    """In local mode: no-op (returns None). In cloud mode: requires an authenticated admin."""
+    if not config.is_cloud():
+        return None
+    user = _require_user(request)
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Admin access is required for this action.")
+    return user
+
+
 def _client_ip(request: Request) -> str:
     for hdr in ("cf-connecting-ip", "x-forwarded-for"):
         val = request.headers.get(hdr, "").strip()
@@ -94,25 +123,154 @@ def _download_response(filename: str, raw: bytes, media_type: str) -> Response:
     )
 
 
+_STATE_CHANGING = {"POST", "PUT", "DELETE", "PATCH"}
+
+
 @app.middleware("http")
-async def only_this_app(request, call_next):
+async def only_this_app(request: Request, call_next):
     """The server answers only the app itself (and explicitly allowed cloud hostnames): a web page elsewhere that
-    calls this server gets nothing, so it cannot read your portfolio or change it."""
+    calls this server gets nothing, so it cannot read your portfolio or change it.
+    In cloud mode, also enforces strict same-origin CSRF checks on state-changing requests and binds the
+    authenticated user's ID into the request context."""
     allowed = _allowed_hosts()
     host = request.headers.get("host")
     origin = request.headers.get("origin")
     if (host and _host_of(host) not in allowed) or (origin and origin != "null" and _host_of(origin) not in allowed):
         return Response("Only the Stock Terminal app itself can use this server.", status_code=403)
-    resp = await call_next(request)
+
+    cloud = config.is_cloud()
+    if cloud and request.method in _STATE_CHANGING:
+        sfs = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sfs == "cross-site":
+            return Response("Cross-site state-changing request refused.", status_code=403)
+        if origin == "null":
+            return Response("Missing origin for state-changing request.", status_code=403)
+        host_h = _host_of(host) if host else ""
+        if origin:
+            if host_h and _host_of(origin) != host_h:
+                return Response("Origin mismatch.", status_code=403)
+        else:
+            ref = request.headers.get("referer")
+            if ref:
+                ref_h = _host_of(ref)
+                if ref_h not in allowed or (host_h and ref_h != host_h):
+                    return Response("Referer mismatch.", status_code=403)
+
+    user = None
+    if cloud:
+        raw_tok = request.cookies.get(auth.SESSION_COOKIE)
+        if raw_tok:
+            try:
+                user = auth.get_session_user(raw_tok)
+            except Exception:  # noqa: BLE001
+                user = None
+    request.state.user = user
+    tok = auth.set_current_user_id(user["id"] if user else None)
+    try:
+        resp = await call_next(request)
+    finally:
+        auth.reset_current_user_id(tok)
+
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     return resp
+
+
 db.connect().close()  # apply schema migrations / name cleanup once at startup
-try:
-    alerts.migrate_settings()  # per-stock alert settings of before 2026-11-18 -> one key per stock (alerts.py)
-except Exception:  # noqa: BLE001  the old keys are still read as they are
-    pass
+if not config.is_cloud():
+    try:
+        alerts.migrate_settings()  # per-stock alert settings of before 2026-11-18 -> one key per stock (alerts.py)
+    except Exception:  # noqa: BLE001  the old keys are still read as they are
+        pass
+
+
+# --------------------------------------------------------------------------- authentication (cloud mode)
+def _oauth_redirect_uri(request: Request) -> str:
+    origin = auth.public_origin(
+        request.url.scheme,
+        request.headers.get("host", "127.0.0.1"),
+        request.headers.get("x-forwarded-proto", ""),
+        request.headers.get("cf-visitor", ""),
+    )
+    return f"{origin}/api/auth/google/callback"
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    """Current authentication state (always 200; user=null for guests or local mode)."""
+    from fastapi.responses import JSONResponse
+    cloud = config.is_cloud()
+    user = _current_user(request) if cloud else None
+    quota = auth.ai_quota_status(user["id"], user["role"]) if (cloud and user) else None
+    payload = {
+        "mode": config.app_mode(),
+        "oauth_enabled": auth.oauth_configured() if cloud else False,
+        "invite_only": auth.invite_only() if cloud else False,
+        "user": user,
+        "ai_quota": quota,
+    }
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/auth/google/start")
+def auth_google_start(request: Request, next: str = "/"):
+    _require_cloud()
+    try:
+        url = auth.start_google_oauth(redirect_uri=_oauth_redirect_uri(request), next_path=next)
+    except auth.AuthError as e:
+        raise HTTPException(e.status_code, str(e))
+    return RedirectResponse(url, status_code=302, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/auth/google/callback")
+def auth_google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    import urllib.parse
+    _require_cloud()
+    if error:
+        code_q = urllib.parse.quote("cancelled" if error == "access_denied" else "oauth_failed")
+        return RedirectResponse(f"/?auth_error={code_q}", status_code=302, headers={"Cache-Control": "no-store"})
+    try:
+        _, raw_token, next_path = auth.complete_google_oauth(
+            code=code,
+            state=state,
+            redirect_uri=_oauth_redirect_uri(request),
+            user_agent=request.headers.get("user-agent", ""),
+        )
+    except auth.AuthError as e:
+        code_q = urllib.parse.quote(e.code or "auth_error")
+        return RedirectResponse(f"/?auth_error={code_q}", status_code=302, headers={"Cache-Control": "no-store"})
+
+    resp = RedirectResponse(next_path, status_code=302, headers={"Cache-Control": "no-store"})
+    secure = auth.is_https_request(
+        request.url.scheme,
+        request.headers.get("x-forwarded-proto", ""),
+        request.headers.get("cf-visitor", ""),
+    )
+    resp.set_cookie(
+        key=auth.SESSION_COOKIE,
+        value=raw_token,
+        max_age=auth.SESSION_TTL_DAYS * 86400,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    from fastapi.responses import JSONResponse
+    raw_tok = request.cookies.get(auth.SESSION_COOKIE)
+    if raw_tok:
+        try:
+            auth.delete_session(raw_tok)
+        except Exception:  # noqa: BLE001
+            pass
+    resp = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+    resp.delete_cookie(auth.SESSION_COOKIE, path="/")
+    return resp
 
 
 def _catch_up():
@@ -599,9 +757,9 @@ def problem_report(page: str = "", note: str = ""):
 
 
 @app.post("/api/load/{ticker}")
-def load(ticker: str, request: Request):
+def load(ticker: str, request: Request, _admin: dict | None = Depends(_require_admin)):
     if config.is_cloud():
-        _rate_limit("load", _client_ip(request), limit=6, window_sec=600)
+        _rate_limit("load", (_admin or {}).get("id") or _client_ip(request), limit=12, window_sec=600)
     t = _norm_ticker(ticker)
     if _jobs.get(t, {}).get("state") == "running":
         return _jobs[t]
@@ -658,8 +816,15 @@ def update_one(ticker: str, request: Request, force: int = 0):
     """force=1 (refresh button): live quote (cache bypassed), prices + daily valuation, analyst snapshot.
     force=0 (opening a page): only what is stale - prices older than the last trading day, analyst data
     older than 6 h. Both start the SEC check in the background when a new filing is due."""
-    if config.is_cloud() and force:
-        _rate_limit("update_force", _client_ip(request), limit=12, window_sec=600)
+    if config.is_cloud():
+        if force:
+            admin = _require_admin(request)
+            _rate_limit("update_force", (admin or {}).get("id") or _client_ip(request), limit=20, window_sec=600)
+        else:
+            user = _current_user(request)
+            if not user or user.get("role") != "admin":
+                return dict(ticker=ticker.upper(), steps={}, seconds=0.0,
+                            sec=dict(due=False, running=False, rules=False))
     from concurrent.futures import ThreadPoolExecutor
     from .. import update as up
     t = ticker.upper()
@@ -1900,7 +2065,7 @@ def export_file(payload: dict):
 
 
 @app.post("/api/tax/export")
-def tax_export(payload: dict):
+def tax_export(payload: dict, _user: dict | None = Depends(_require_user)):
     """Box 3 overview of one year as CSV (Excel) or PDF, written to Downloads locally or downloaded in cloud mode."""
     fmt = payload.get("format")
     if fmt not in ("csv", "pdf"):
@@ -2190,13 +2355,15 @@ def settings_broken():
 
 
 @app.put("/api/settings")
-def put_settings(changes: dict):
+def put_settings(changes: dict, _user: dict | None = Depends(_require_user)):
     if config.is_cloud():
         changes = {k: v for k, v in (changes or {}).items() if k not in _CLOUD_LOCKED_SETTINGS}
         if not changes:
             return settings.read()
     try:
         out = settings.update(changes)
+    except PermissionError as e:
+        raise HTTPException(401, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
     if changes.get("sec_email"):         # the SEC may have refused the company list without an email: try again
@@ -2207,12 +2374,12 @@ def put_settings(changes: dict):
 # ---------------------------------------------------------------- Trading 212 link (see stockterminal/trading212.py)
 # The key and secret stay on the server side: the screen only gets status() (account, currency, last 4 of the key).
 @app.get("/api/t212/status")
-def t212_status():
+def t212_status(_user: dict | None = Depends(_require_user)):
     return trading212.status()
 
 
 @app.put("/api/t212/connect")
-def t212_connect(body: dict):
+def t212_connect(body: dict, _user: dict | None = Depends(_require_user)):
     try:
         out = trading212.connect(body.get("key"), body.get("secret"))
     except trading212.T212Error as e:
@@ -2222,18 +2389,18 @@ def t212_connect(body: dict):
 
 
 @app.delete("/api/t212/connect")
-def t212_disconnect():
+def t212_disconnect(_user: dict | None = Depends(_require_user)):
     return trading212.disconnect()
 
 
 @app.get("/api/portfolio")
-def portfolio_page(live: int = 0):
+def portfolio_page(live: int = 0, _user: dict | None = Depends(_require_user)):
     """Portfolio page; live=1 asks Trading 212 (and Yahoo) for current numbers, else the last sync."""
     return portfolio.build(live=bool(live))
 
 
 @app.get("/api/portfolio/holding/{t212_ticker}")
-def portfolio_holding(t212_ticker: str, live: int = 0):
+def portfolio_holding(t212_ticker: str, live: int = 0, _user: dict | None = Depends(_require_user)):
     """One holding's page: position, trades, dividends, price history (Yahoo) and profile."""
     out = portfolio.holding(t212_ticker, live=bool(live))
     if not out.get("found"):
@@ -2242,9 +2409,9 @@ def portfolio_holding(t212_ticker: str, live: int = 0):
 
 
 @app.put("/api/portfolio/holding/{t212_ticker}/symbol")
-def portfolio_symbol(t212_ticker: str, body: dict):
+def portfolio_symbol(t212_ticker: str, body: dict, _user: dict | None = Depends(_require_user)):
     """Choose a holding's Yahoo symbol by hand ({symbol: "VUSA.L"}, empty = automatic again)."""
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         row = conn.execute("SELECT instrument_currency FROM pf_positions WHERE t212_ticker=?", (t212_ticker,)).fetchone()
         info = portfolio.set_symbol(conn, t212_ticker, body.get("symbol"), row[0] if row else None)
@@ -2256,33 +2423,33 @@ def portfolio_symbol(t212_ticker: str, body: dict):
 
 
 @app.get("/api/portfolio/allocation")
-def portfolio_allocation(refresh: int = 0):
+def portfolio_allocation(refresh: int = 0, _user: dict | None = Depends(_require_user)):
     """Sector / country / region / currency split, ETFs looked through, next to the FTSE All-World."""
     return allocation.build(refresh=bool(refresh))
 
 
 @app.get("/api/portfolio/xray")
-def portfolio_xray(refresh: int = 0):
+def portfolio_xray(refresh: int = 0, _user: dict | None = Depends(_require_user)):
     """ETF X-ray: the companies you really own, your own shares plus what is inside your ETFs."""
     return xray.build(refresh=bool(refresh))
 
 
 @app.get("/api/portfolio/calendar")
-def portfolio_calendar(refresh: int = 0):
+def portfolio_calendar(refresh: int = 0, _user: dict | None = Depends(_require_user)):
     """Earnings and dividend dates of your holdings (Yahoo) and dividends received lately (Trading 212)."""
     return events.portfolio_calendar(refresh=bool(refresh))
 
 
 @app.get("/api/portfolio/costs")
-def portfolio_costs(refresh: int = 0):
+def portfolio_costs(refresh: int = 0, _user: dict | None = Depends(_require_user)):
     """Trade costs from Trading 212 (by kind, year and holding) and the yearly cost (TER) of your ETFs."""
     return costs.build(refresh=bool(refresh))
 
 
 @app.get("/api/portfolio/trades")
-def portfolio_trades():
+def portfolio_trades(_user: dict | None = Depends(_require_user)):
     """Every filled trade of the synced Trading 212 account, newest first (the Trades tab)."""
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         hide = portfolio.hidden()
         cols = ("t212_ticker", "name", "side", "fill_type", "quantity", "price", "instrument_currency", "filled_at",
@@ -2300,62 +2467,75 @@ def portfolio_trades():
 
 
 @app.get("/api/portfolio/analysis")
-def portfolio_analysis(refresh: int = 0):
+def portfolio_analysis(refresh: int = 0, _user: dict | None = Depends(_require_user)):
     """Your portfolio as one company (P/E, yield, growth, margins vs the world) and its risk."""
     return analysis.build(refresh=bool(refresh))
 
 
 # ---------------------------------------------------------------- alerts (see stockterminal/alerts.py)
-_alert_run = {"running": False}
+_alert_runs: dict[str, bool] = {}
+_alert_lock = threading.Lock()
+
+
+def _alert_key(user: dict | None) -> str:
+    return (user or {}).get("id") or "_local"
 
 
 @app.get("/api/alerts")
 def alerts_list(limit: int = 300, offset: int = 0, ticker: str = "", q: str = "", kind: str = "", origin: str = "",
-                unread: int = 0, light: int = 0):
+                unread: int = 0, light: int = 0, user: dict | None = Depends(_require_user)):
     """Stored alerts (newest first, filtered), the unread count for the bell, and whether a check is running.
     light=1: without the rules and the watched list (the bell, Home and the stock pages ask every minute)."""
+    running = bool(_alert_runs.get(_alert_key(user)))
     return dict(alerts.listing(limit=max(1, min(limit, 1000)), offset=max(0, offset), ticker=ticker.strip() or None,
                                q=q.strip() or None, kind=kind or None, origin=origin or None, unread=bool(unread),
-                               light=bool(light)), running=_alert_run["running"])
+                               light=bool(light)), running=running)
 
 
 @app.get("/api/alerts/stocks")
-def alerts_stocks():
+def alerts_stocks(_user: dict | None = Depends(_require_user)):
     """Every stock with alerts (holdings, watched, others with their own settings): the Rules page's "Your stocks"."""
     return alerts.stocks()
 
 
 @app.get("/api/alerts/stock/{ticker}")
-def alerts_stock(ticker: str):
+def alerts_stock(ticker: str, _user: dict | None = Depends(_require_user)):
     """One stock for the bell on its page: its own settings, where it comes from, its latest alerts."""
     return alerts.stock(ticker)
 
 
 @app.post("/api/alerts/read")
-def alerts_read(payload: dict):
+def alerts_read(payload: dict, _user: dict | None = Depends(_require_user)):
     """Mark alerts read: {ids: [...]}, {ticker: "NVDA"} (all of one stock) or {} (all)."""
     alerts.mark_read(payload.get("ids") or None, ticker=payload.get("ticker") or None)
     return dict(ok=True)
 
 
 @app.post("/api/alerts/check")
-def alerts_check():
+def alerts_check(user: dict | None = Depends(_require_user)):
     """Check now (in the background: Yahoo per holding can take a minute); the page polls /api/alerts."""
-    if not _alert_run["running"]:
+    ak = _alert_key(user)
+    uid = (user or {}).get("id")
+    with _alert_lock:
+        already = bool(_alert_runs.get(ak))
+        if not already:
+            _alert_runs[ak] = True
+    if not already:
         def run():
-            _alert_run["running"] = True
-            try:
-                alerts.check(refresh=True, say=lambda m: None)
-            except Exception:  # noqa: BLE001  stored as the last check's problem, shown on the page
-                pass
-            finally:
-                _alert_run["running"] = False
+            with auth.as_user(uid):
+                try:
+                    alerts.check(refresh=True, say=lambda m: None)
+                except Exception:  # noqa: BLE001  stored as the last check's problem, shown on the page
+                    pass
+                finally:
+                    with _alert_lock:
+                        _alert_runs[ak] = False
         threading.Thread(target=run, daemon=True).start()
     return dict(running=True)
 
 
 @app.post("/api/alerts/test")
-def alerts_test():
+def alerts_test(_user: dict | None = Depends(_require_user)):
     """A test message to the phone (ntfy), with the topic saved in Settings."""
     rules, _ = alerts.config()
     try:
@@ -2382,8 +2562,12 @@ def news_list(ticker: str = "", symbol: str = "", refresh: int = 0):
 # The Google AI Studio API key stays in data/ai.json on this machine only;
 # the browser only sees status() (connected, model, models, last 4 chars of the key).
 @app.get("/api/ai/status")
-def ai_status():
-    return ai.status()
+def ai_status(request: Request):
+    st = ai.status()
+    if config.is_cloud():
+        user = _current_user(request)
+        st["quota"] = auth.ai_quota_status(user["id"], user["role"]) if user else None
+    return st
 
 
 @app.put("/api/ai/connect")
@@ -2434,23 +2618,37 @@ def ai_overview_get(ticker: str):
 
 
 @app.post("/api/ai/overview/{ticker}")
-def ai_overview_generate(ticker: str, request: Request):
+def ai_overview_generate(ticker: str, request: Request, user: dict | None = Depends(_require_user)):
     """Generate (or regenerate) an AI overview for one stock via Google AI Studio."""
-    if config.is_cloud():
-        _rate_limit("ai_overview", _client_ip(request), limit=12, window_sec=600)
+    quota = None
+    if config.is_cloud() and user:
+        _rate_limit("ai_overview", user["id"], limit=12, window_sec=600)
+        try:
+            quota = auth.consume_ai_quota(user["id"], user["role"])
+        except auth.QuotaExceededError as e:
+            raise HTTPException(429, str(e))
     try:
-        return ai.generate_overview(ticker)
+        res = ai.generate_overview(ticker)
     except ai.AIError as e:
+        if config.is_cloud() and user:
+            auth.refund_ai_quota(user["id"])
         raise HTTPException(400, str(e))
+    except Exception:
+        if config.is_cloud() and user:
+            auth.refund_ai_quota(user["id"])
+        raise
+    if quota is not None:
+        res = {**res, "quota": quota}
+    return res
 
 
 @app.post("/api/alerts/summary")
-def alerts_summary(payload: dict):
+def alerts_summary(payload: dict, _user: dict | None = Depends(_require_user)):
     """The morning summary as it would look now ({weekly: true} for the weekly one), and sent to the phone when
     {send: true} and a topic is set (stockterminal/summary.py)."""
     from .. import summary
     rules, _ = alerts.config()
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         msg = summary.build(conn, weekly=bool(payload.get("weekly")))
     finally:
@@ -2478,13 +2676,13 @@ def earnings_latest(ticker: str):
 
 
 @app.get("/api/tax")
-def tax_overview():
+def tax_overview(_user: dict | None = Depends(_require_user)):
     """Box 3 rules per year and your Trading 212 numbers per year (see stockterminal/tax.py)."""
     return tax.build()
 
 
 @app.get("/api/portfolio/history")
-def portfolio_history(refresh: int = 1):
+def portfolio_history(refresh: int = 1, _user: dict | None = Depends(_require_user)):
     """Value and time-weighted return over time plus benchmarks; refresh=1 updates Yahoo history first."""
     return pf_history.build(refresh=bool(refresh))
 
@@ -2492,7 +2690,7 @@ def portfolio_history(refresh: int = 1):
 # ---------------------------------------------------------------- your own trades, without Trading 212 (stockterminal/own.py)
 # Every change rebuilds the portfolio tables from your trades, so the Portfolio page (and its chart) shows it at once.
 def _own(fn):
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         return fn(conn)
     except own.OwnError as e:
@@ -2510,48 +2708,48 @@ def _own_done(conn, extra=None):
 
 
 @app.get("/api/portfolio/own")
-def own_trades():
+def own_trades(_user: dict | None = Depends(_require_user)):
     return _own(own.state)
 
 
 @app.post("/api/portfolio/own/trades")
-def own_add(body: dict):
+def own_add(body: dict, _user: dict | None = Depends(_require_user)):
     return _own(lambda c: _own_done(c, dict(added=own.add(c, body.get("date"), body.get("symbol"), body.get("side"),
                                                           body.get("quantity"), body.get("price"), body.get("fees"),
                                                           body.get("note")))))
 
 
 @app.put("/api/portfolio/own/trades/{trade_id}")
-def own_update(trade_id: int, body: dict):
+def own_update(trade_id: int, body: dict, _user: dict | None = Depends(_require_user)):
     return _own(lambda c: _own_done(c, dict(updated=own.update(c, trade_id, body.get("date"), body.get("symbol"),
                                                                body.get("side"), body.get("quantity"), body.get("price"),
                                                                body.get("fees"), body.get("note")))))
 
 
 @app.delete("/api/portfolio/own/trades/{trade_id}")
-def own_delete(trade_id: int):
+def own_delete(trade_id: int, _user: dict | None = Depends(_require_user)):
     return _own(lambda c: (own.delete(c, trade_id), _own_done(c))[1])
 
 
 @app.post("/api/portfolio/own/import")
-def own_import(body: dict):
+def own_import(body: dict, _user: dict | None = Depends(_require_user)):
     """body: {"csv": the file's text}. Returns how many trades were added and which lines were skipped and why."""
     return _own(lambda c: (lambda r: _own_done(c, dict(imported=r)))(own.import_csv(c, body.get("csv"))))
 
 
 @app.put("/api/portfolio/own/currency")
-def own_currency(body: dict):
+def own_currency(body: dict, _user: dict | None = Depends(_require_user)):
     return _own(lambda c: (own.set_currency(c, body.get("currency")), _own_done(c))[1])
 
 
 @app.post("/api/portfolio/own/rebuild")
-def own_rebuild():
+def own_rebuild(_user: dict | None = Depends(_require_user)):
     """Use your own trades again (after Trading 212 was disconnected), with fresh Yahoo prices."""
     return _own(_own_done)
 
 
 @app.get("/api/portfolio/own/lookup")
-def own_lookup(q: str):
+def own_lookup(q: str, _user: dict | None = Depends(_require_user)):
     """What a ticker you type is on Yahoo (name, currency, price), for the trade form."""
     try:
         return own.lookup(q)
@@ -2560,19 +2758,19 @@ def own_lookup(q: str):
 
 
 @app.get("/api/t212/sync")
-def t212_sync_status():
+def t212_sync_status(_user: dict | None = Depends(_require_user)):
     return trading212.sync_status()
 
 
 @app.post("/api/t212/sync")
-def t212_sync():
+def t212_sync(_user: dict | None = Depends(_require_user)):
     if not trading212.status()["connected"]:
         raise HTTPException(400, "Trading 212 is not connected. Connect it in Settings.")
     return trading212.sync_in_background()
 
 
 @app.get("/api/t212/summary")
-def t212_summary():
+def t212_summary(_user: dict | None = Depends(_require_user)):
     try:
         return trading212.summary()
     except trading212.T212Error as e:
@@ -2581,7 +2779,7 @@ def t212_summary():
 
 # ---------------------------------------------------------------- watchlists (see stockterminal/watchlist.py)
 def _wl(fn, *args):
-    conn = db.connect()
+    conn = db.personal_conn()
     try:
         return fn(conn, *args)
     except KeyError as e:
@@ -2602,12 +2800,12 @@ def _last_price(t):
 
 
 @app.get("/api/watchlists")
-def wl_lists():
+def wl_lists(_user: dict | None = Depends(_require_user)):
     return dict(lists=_wl(watchlist.lists))
 
 
 @app.post("/api/watchlists")
-def wl_create(payload: dict):
+def wl_create(payload: dict, _user: dict | None = Depends(_require_user)):
     """New list; with `ticker` that ticker goes straight onto it."""
     def go(conn):
         lid = watchlist.create(conn, payload.get("name") or watchlist.DEFAULT_NAME)
@@ -2619,25 +2817,25 @@ def wl_create(payload: dict):
 
 
 @app.put("/api/watchlists/order")
-def wl_order(payload: dict):
+def wl_order(payload: dict, _user: dict | None = Depends(_require_user)):
     _wl(watchlist.reorder_lists, [int(i) for i in payload.get("ids") or [] if str(i).isdigit()])
-    return wl_lists()
+    return dict(lists=_wl(watchlist.lists))
 
 
 @app.put("/api/watchlists/{list_id}")
-def wl_rename(list_id: int, payload: dict):
+def wl_rename(list_id: int, payload: dict, _user: dict | None = Depends(_require_user)):
     _wl(watchlist.rename, list_id, payload.get("name"))
-    return wl_lists()
+    return dict(lists=_wl(watchlist.lists))
 
 
 @app.delete("/api/watchlists/{list_id}")
-def wl_delete(list_id: int):
+def wl_delete(list_id: int, _user: dict | None = Depends(_require_user)):
     _wl(watchlist.delete, list_id)
-    return wl_lists()
+    return dict(lists=_wl(watchlist.lists))
 
 
 @app.post("/api/watchlists/{list_id}/items")
-def wl_add(list_id: int, payload: dict):
+def wl_add(list_id: int, payload: dict, _user: dict | None = Depends(_require_user)):
     def go(conn):
         t = _norm_ticker(watchlist.clean_ticker(payload.get("ticker")))
         watchlist.add(conn, list_id, t, _last_price(t))
@@ -2646,19 +2844,19 @@ def wl_add(list_id: int, payload: dict):
 
 
 @app.delete("/api/watchlists/{list_id}/items/{ticker}")
-def wl_remove(list_id: int, ticker: str):
+def wl_remove(list_id: int, ticker: str, _user: dict | None = Depends(_require_user)):
     _wl(watchlist.remove, list_id, ticker)
-    return wl_lists()
+    return dict(lists=_wl(watchlist.lists))
 
 
 @app.put("/api/watchlists/{list_id}/items/{ticker}")
-def wl_update(list_id: int, ticker: str, payload: dict):
+def wl_update(list_id: int, ticker: str, payload: dict, _user: dict | None = Depends(_require_user)):
     _wl(watchlist.update_item, list_id, ticker, {k: v for k, v in payload.items() if k in ("buy_below", "note")})
     return dict(ok=True)
 
 
 @app.put("/api/watchlists/{list_id}/order")
-def wl_reorder(list_id: int, payload: dict):
+def wl_reorder(list_id: int, payload: dict, _user: dict | None = Depends(_require_user)):
     _wl(watchlist.reorder, list_id, payload.get("tickers") or [])
     return dict(ok=True)
 
@@ -2737,7 +2935,7 @@ def _wl_row(t, item, info, hist, etf_row, name_of):
 
 
 @app.get("/api/watchlists/{list_id}/rows")
-def wl_rows(list_id: int, live: int = 0):
+def wl_rows(list_id: int, live: int = 0, _user: dict | None = Depends(_require_user)):
     """Every ticker on a list with price, returns, valuation and analyst numbers. live=1: live prices (one batched
     quote request) and the price-based numbers recalculated with them."""
     its = _wl(watchlist.items, list_id)
@@ -2782,7 +2980,7 @@ WL_EVENT_DAYS = 90
 
 
 @app.get("/api/watchlists/{list_id}/events")
-def wl_events(list_id: int, refresh: int = 0):
+def wl_events(list_id: int, refresh: int = 0, _user: dict | None = Depends(_require_user)):
     """Coming earnings, ex-dividend and dividend payment dates of a list (Yahoo, kept 20 h like the Portfolio
     calendar; refresh=0 answers from what is stored)."""
     ts = [i["ticker"] for i in _wl(watchlist.items, list_id)]
@@ -2793,6 +2991,13 @@ def _ticker_events(ts, refresh, days):
     from concurrent.futures import ThreadPoolExecutor
     syms = {t: quote.yahoo_symbol(t) for t in ts}
 
+    def _market(fn):
+        conn = db.connect(with_raw=False)
+        try:
+            return fn(conn)
+        finally:
+            conn.close()
+
     def stored(conn):
         out = {}
         for t, s in syms.items():
@@ -2801,7 +3006,7 @@ def _ticker_events(ts, refresh, days):
                 d = json.loads(row[0])
                 out[t] = (d, d.get("version") == events.VERSION and time.time() - row[1] < events.CACHE_HOURS * 3600)
         return out
-    have = _wl(stored)
+    have = _market(stored)
     if refresh:
         need = [t for t in ts if t not in have or not have[t][1]]
 
@@ -2818,7 +3023,7 @@ def _ticker_events(ts, refresh, days):
                              [(syms[t], json.dumps(d), time.time()) for t, d in got])
             conn.commit()
         if got:
-            _wl(save)
+            _market(save)
             have.update({t: (d, True) for t, d in got})
     today = dt.date.today().isoformat()
     hi = (dt.date.today() + dt.timedelta(days=days)).isoformat()
@@ -2842,8 +3047,16 @@ def _ticker_events(ts, refresh, days):
 def _held_tickers():
     """Tickers of your holdings (Trading 212 or your own trades; US listings only), for the Home calendar and
     the Earnings page. US shares have no pf_symbols row (AAPL_US_EQ is AAPL without a lookup)."""
+    if config.is_cloud() and not auth.current_user_id():
+        return []
     try:
-        rows = q("SELECT DISTINCT p.t212_ticker, s.yahoo FROM pf_positions p LEFT JOIN pf_symbols s ON s.t212_ticker=p.t212_ticker")
+        conn = db.personal_conn()
+        try:
+            rows = [dict(t212_ticker=r[0], yahoo=r[1]) for r in conn.execute(
+                "SELECT DISTINCT p.t212_ticker, s.yahoo FROM pf_positions p LEFT JOIN pf_symbols s ON s.t212_ticker=p.t212_ticker"
+            )]
+        finally:
+            conn.close()
     except Exception:  # noqa: BLE001  no portfolio tables yet
         return []
     out = []
@@ -2856,7 +3069,7 @@ def _held_tickers():
 
 
 @app.get("/api/coming-up")
-def coming_up(refresh: int = 0, days: int = 30):
+def coming_up(refresh: int = 0, days: int = 30, _user: dict | None = Depends(_require_user)):
     """Home: earnings and dividend dates of everything you watch or hold, the next `days` days."""
     watched = [w["ticker"] for w in _wl(watchlist.tickers)]
     held = _held_tickers()
@@ -2870,12 +3083,20 @@ def coming_up(refresh: int = 0, days: int = 30):
 
 
 @app.get("/api/earnings-calendar")
-def earnings_calendar(scope: str = "all", refresh: int = 0):
-    """The Earnings page (stockterminal/earnings_cal.py): next results and past surprises of the companies on your
-    watchlists and in your portfolio. scope: all | watch (every list) | held | a list id. ETFs are left out."""
+def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0):
+    """The Earnings page (stockterminal/earnings_cal.py): always covers all companies in the database by default,
+    with a subtle watchlist/held badge when signed in (or in local mode). Optional scope filters:
+    all (every company in DB) | watch (every watchlist) | held (portfolio) | <list_id>."""
     from .. import earnings_cal
-    lists = _wl(watchlist.lists)
-    held = set(_held_tickers())
+    has_personal = (not config.is_cloud()) or bool(_current_user(request))
+    lists = _wl(watchlist.lists) if has_personal else []
+    held = set(_held_tickers()) if has_personal else set()
+    watched_set = {t for x in lists for t in x["tickers"]}
+
+    etf_all = {r["ticker"] for r in q("SELECT ticker FROM etfs")}
+    db_stocks = [r["ticker"] for r in q("SELECT ticker FROM companies WHERE ticker IS NOT NULL ORDER BY ticker")
+                 if r["ticker"] not in etf_all]
+
     if scope == "held":
         ts = sorted(held)
     elif scope == "watch":
@@ -2883,15 +3104,23 @@ def earnings_calendar(scope: str = "all", refresh: int = 0):
     elif scope.isdigit():
         ts = next((x["tickers"] for x in lists if x["id"] == int(scope)), None)
         if ts is None:
-            raise HTTPException(404, "That watchlist no longer exists")
+            if not has_personal:
+                scope = "all"
+                ts = db_stocks
+            else:
+                raise HTTPException(404, "That watchlist no longer exists")
     else:
-        ts = [t for x in lists for t in x["tickers"]] + sorted(held)
+        scope = "all"
+        ts = db_stocks + [t for x in lists for t in x["tickers"]] + sorted(held)
+
     ts = list(dict.fromkeys(ts))
-    etfs = {r["ticker"] for r in q(f"SELECT ticker FROM etfs WHERE ticker IN ({','.join('?' * len(ts))})", ts)} if ts else set()
+    etfs = {t for t in ts if t in etf_all}
     stocks = [t for t in ts if t not in etfs]
-    conn = db.connect()
+    # In the all-database view, only live-refresh Yahoo for watched/held tickers so 500+ companies load instantly.
+    refresh_targets = sorted((watched_set | held) & set(stocks)) if scope == "all" else None
+    conn = db.connect(with_raw=False)
     try:
-        out = earnings_cal.build(conn, stocks, refresh=bool(refresh))
+        out = earnings_cal.build(conn, stocks, refresh=bool(refresh), refresh_tickers=refresh_targets)
     finally:
         conn.close()
     names = {r["ticker"]: r["name"] for r in _ticker_rows()}
@@ -2899,15 +3128,23 @@ def earnings_calendar(scope: str = "all", refresh: int = 0):
     for x in lists:
         for t in x["tickers"]:
             on.setdefault(t, []).append(x["name"])
-    out["companies"] = [dict(c, ticker=t, name=names.get(t) or t, held=t in held, lists=on.get(t, []))
-                        for t, c in out["companies"].items()]
-    out.update(scope=scope, etfs=sorted(etfs), held_count=len(held),
-               lists=[dict(id=x["id"], name=x["name"], count=len(x["tickers"])) for x in lists])
+    out["companies"] = [
+        dict(c, ticker=t, name=names.get(t) or t, held=t in held, watched=t in watched_set, lists=on.get(t, []))
+        for t, c in out["companies"].items()
+    ]
+    out.update(
+        scope=scope,
+        etfs=sorted(etfs),
+        held_count=len(held),
+        watched_count=len(watched_set),
+        total_companies=len(db_stocks),
+        lists=[dict(id=x["id"], name=x["name"], count=len(x["tickers"])) for x in lists],
+    )
     return out
 
 
 @app.post("/api/watchlists/{list_id}/export")
-def wl_export(list_id: int):
+def wl_export(list_id: int, _user: dict | None = Depends(_require_user)):
     """The list as a CSV file (Excel) in the Downloads folder."""
     name_of = {r["ticker"]: niceish(r["name"]) for r in _ticker_rows()}
     lists = {x["id"]: x["name"] for x in _wl(watchlist.lists)}
@@ -2932,7 +3169,7 @@ def niceish(n):
 
 
 @app.post("/api/watchlists/{list_id}/import")
-def wl_import(list_id: int, payload: dict):
+def wl_import(list_id: int, payload: dict, _user: dict | None = Depends(_require_user)):
     """Tickers from a CSV file or pasted text onto a list. Returns how many were new and which were skipped."""
     rows = watchlist.parse_import(str(payload.get("text") or "")[:500_000])
     if not rows:
@@ -2950,9 +3187,10 @@ NEW_UI = STATIC / "new" / "index.html"     # the new design: built from ui/ (npm
 
 def _page(html):
     from fastapi.responses import HTMLResponse
-    theme = settings.read()["theme"]
-    if theme in ("light", "dark"):           # set the saved theme before the page draws, so it never flashes
-        html = html.replace('data-theme="light"', f'data-theme="{theme}"', 1)
+    if not config.is_cloud() or auth.current_user_id():
+        theme = settings.read()["theme"]
+        if theme in ("light", "dark"):           # set the saved theme before the page draws, so it never flashes
+            html = html.replace('data-theme="light"', f'data-theme="{theme}"', 1)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
