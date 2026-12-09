@@ -211,6 +211,12 @@ def _update(changes, user_id=None):
     changes = dict(changes)
     if "prefs_changes" in changes:
         cur["prefs"] = _apply_pref_changes(cur.get("prefs"), changes.pop("prefs_changes"))
+    from . import config as _cfg
+    if _cfg.is_cloud():
+        al = (cur.get("prefs") or {}).get("alerts")
+        if isinstance(al, dict) and al.get("ntfy_server"):
+            from . import alerts as _al
+            al["ntfy_server"] = _al.validate_ntfy_server(str(al["ntfy_server"]))
     for k, v in changes.items():
         if k not in DEFAULTS:
             raise ValueError(f"unknown setting: {k}")

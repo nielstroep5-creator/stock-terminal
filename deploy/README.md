@@ -198,3 +198,78 @@ sudo systemctl enable --now stockterminal-backup.timer
 - [ ] `ntfy` test alert arrives on your phone
 - [ ] Weekly `rclone` backup appears in `Google Drive/StockTerminal-Backups/`
 - [ ] RAM & swap look healthy (`free -h`) and GCP Billing projection is on target → enable **1-year CUD** for `e2-small`
+
+---
+
+## 10. Cloud-First Multi-User Web Deployment (Cloudflare Tunnel + Google OAuth)
+
+When you are ready to serve Stock Terminal over a real HTTPS domain (kept private while building via `STOCKTERMINAL_INVITE_ONLY=1` and/or Cloudflare Access, with zero open firewall ports and \$0 external IPv4):
+
+### A. Update code & server packages
+
+```bash
+sudo -u stockterminal git -C /opt/stock-terminal pull
+sudo -u stockterminal /opt/stock-terminal/.venv/bin/pip install -r /opt/stock-terminal/deploy/requirements-server.txt
+```
+
+### B. Create a Google OAuth 2.0 Web Client
+
+1. Open **Google Cloud Console → APIs & Services → Credentials → Create Credentials → OAuth client ID** (`Web application`).
+2. Only basic `openid`, `email`, and `profile` scopes are used (no sensitive scopes or Google app verification needed).
+3. Add **Authorized redirect URI**: `https://<your-domain>/api/auth/google/callback` (replace `<your-domain>` with your hostname).
+
+### C. Configure `/etc/stockterminal.env`
+
+Generate a 32-byte encryption key (`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`), store a recovery copy in your password manager (**never upload `/etc/stockterminal.env` to Google Drive**), and set in `/etc/stockterminal.env` (`chmod 640`, `root:stockterminal`):
+
+```bash
+STOCKTERMINAL_MODE=cloud
+STOCKTERMINAL_DATA=/var/lib/stockterminal/data
+STOCKTERMINAL_ALLOWED_HOSTS=app.example.com
+STOCKTERMINAL_PUBLIC_ORIGIN=https://app.example.com
+STOCKTERMINAL_CONTACT=you@example.com
+STOCKTERMINAL_AI_KEY=<your-google-ai-studio-key>
+
+STOCKTERMINAL_SECRET_KEY=<generated-32-byte-secret>
+STOCKTERMINAL_GOOGLE_CLIENT_ID=<client-id>.apps.googleusercontent.com
+STOCKTERMINAL_GOOGLE_CLIENT_SECRET=<client-secret>
+
+STOCKTERMINAL_INVITE_ONLY=1
+STOCKTERMINAL_ADMIN_EMAILS=you@example.com
+STOCKTERMINAL_ALLOWED_EMAILS=friend@example.com
+STOCKTERMINAL_AI_DAILY_LIMIT=20
+STOCKTERMINAL_AI_ADMIN_DAILY_LIMIT=100
+STOCKTERMINAL_BACKUP_ENCRYPT=1
+```
+
+### D. Migrate your existing portfolio, watchlists, settings & Trading 212 key
+
+Run once on the server so your existing personal tables, settings, and Trading 212 credentials move into your isolated encrypted user folder (`data/users/<user_id>/`) and link automatically on your first Google sign-in:
+
+```bash
+sudo -u stockterminal bash -c 'set -a; source /etc/stockterminal.env; set +a; \
+  /opt/stock-terminal/.venv/bin/python -m stockterminal.migrate_user --email you@example.com --admin'
+```
+
+### E. Connect Cloudflare Tunnel (`cloudflared`)
+
+1. Install `cloudflared` on the VM and create a tunnel (`cloudflared tunnel login`, `cloudflared tunnel create stock-terminal`, `cloudflared tunnel route dns stock-terminal app.example.com`).
+2. Copy `deploy/cloudflared-config.yml.example` to `/etc/cloudflared/config.yml`, fill in your tunnel UUID and hostname, and install the service (`sudo cloudflared service install && sudo systemctl enable --now cloudflared`).
+3. Keep Uvicorn bound strictly to `127.0.0.1:8765` (never `0.0.0.0`) and GCP firewall HTTP/HTTPS ports closed.
+4. *(Optional extra private gate while building)* Add a **Cloudflare Zero Trust Access** self-hosted app for your hostname allowing only your invited emails. To open the site publicly later: disable the Access app and flip `STOCKTERMINAL_INVITE_ONLY=0`.
+
+### F. Restart & Verify
+
+```bash
+sudo systemctl restart stockterminal.service
+curl -s http://127.0.0.1:8765/api/health
+```
+
+- Open `https://<your-domain>` as a guest: verify Stock pages, Screener, Compare, Sectors, ETFs, Earnings, and cached AI overviews load cleanly with zero login.
+- Click **Continue with Google**: verify your migrated watchlists, portfolio, Trading 212 connection, and settings appear immediately.
+- Test an encrypted multi-user backup:
+  ```bash
+  sudo -u stockterminal bash -c 'set -a; source /etc/stockterminal.env; set +a; \
+    /opt/stock-terminal/.venv/bin/python /opt/stock-terminal/deploy/backup_to_gdrive.py --mode personal --encrypt --local-only --out /tmp'
+  ```
+  Verify decrypting it works with `--decrypt /tmp/stock-terminal-personal-*.tar.gz.enc --out /tmp/test.tar.gz`, then delete the test files in `/tmp`.

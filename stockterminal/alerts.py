@@ -107,8 +107,27 @@ def _off(cfg):
     return off
 
 
+CLOUD_NTFY_SERVER = "https://ntfy.sh"
+
+
+def validate_ntfy_server(url):
+    """Validate ntfy_server URL. In cloud mode, locked strictly to https://ntfy.sh to prevent SSRF."""
+    from . import config as cfg
+    s = (url or "").strip().rstrip("/") or CLOUD_NTFY_SERVER
+    if cfg.is_cloud():
+        if s.lower() != CLOUD_NTFY_SERVER:
+            raise ValueError(f"Custom ntfy servers are disabled in cloud mode; use {CLOUD_NTFY_SERVER}.")
+        return CLOUD_NTFY_SERVER
+    from urllib.parse import urlsplit
+    u = urlsplit(s)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ValueError("ntfy_server must be a valid http:// or https:// URL.")
+    return s
+
+
 def config():
     """(rules, per-stock settings {id: {below, above, move, off, on, mute}}): the defaults with your own choices on top."""
+    from . import config as cfg
     prefs = settings.read().get("prefs") or {}
     rules = dict(DEFAULTS)
     for k, v in (prefs.get("alerts") or {}).items():
@@ -117,6 +136,8 @@ def config():
                 rules[k] = type(DEFAULTS[k])(v) if not isinstance(DEFAULTS[k], bool) else bool(v)
             except (TypeError, ValueError):
                 pass
+    if cfg.is_cloud():
+        rules["ntfy_server"] = CLOUD_NTFY_SERVER
     per = {}
     for k, v in normalize_stock_prefs(prefs.get("alerts_stock") or {}).items():
         t, _, what = k.rpartition("|")
@@ -882,7 +903,7 @@ def push(rules, title, body, priority=3, tags=(), click=None):
     topic = (rules["ntfy_topic"] or "").strip()
     if not topic:
         raise ValueError("no ntfy topic set")
-    server = (rules["ntfy_server"] or DEFAULTS["ntfy_server"]).rstrip("/")
+    server = validate_ntfy_server(rules.get("ntfy_server") or DEFAULTS["ntfy_server"])
     msg = dict(topic=topic, title=title[:250], message=body[:3500], priority=priority, tags=list(tags))
     if click:
         msg["click"] = click

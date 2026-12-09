@@ -319,6 +319,18 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     return conn
 
 
+def list_user_ids(path: Path | None = None) -> list[str]:
+    """Return all registered user IDs in `users.db` (ordered by creation time)."""
+    p = Path(path) if path is not None else USERS_DB_PATH
+    if not p.exists():
+        return []
+    conn = connect(p)
+    try:
+        return [r["id"] for r in conn.execute("SELECT id FROM users ORDER BY created_at")]
+    finally:
+        conn.close()
+
+
 def _public_user(row: sqlite3.Row | dict) -> dict:
     return {
         "id": row["id"],

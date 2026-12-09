@@ -84,13 +84,43 @@ def _write_alerts(alerts):
                       encoding="utf-8")
 
 
+def _run_user_daily(conn, say):
+    """Sync one user's Trading 212 / own-trades portfolio and run their personal alert checks."""
+    from . import own, trading212, watchlist
+    has_t212 = bool(trading212.status().get("connected"))
+    if has_t212:
+        s = time.time()
+        try:
+            r = trading212.sync(conn, say)
+            say(f"Trading 212: {r} ({time.time() - s:.1f}s)")
+            from . import pf_history
+            h = pf_history.build()                   # price history for the Portfolio chart, ready at start
+            say(f"portfolio history: {len(h.get('dates') or [])} days, {len(h.get('warnings') or [])} warnings")
+        except Exception as e:  # noqa: BLE001  never stops the rest of the daily update
+            say(f"Trading 212: sync failed: {e}")
+    elif own.active(conn):                           # or your own trades (own.py): fresh prices and dividends
+        try:
+            own.rebuild(conn, say=say)
+            from . import pf_history
+            pf_history.build()
+        except Exception as e:  # noqa: BLE001
+            say(f"own trades: update failed: {e}")
+    has_watch = bool(watchlist.tickers(conn))
+    if has_t212 or own.active(conn) or has_watch:
+        try:                                         # alerts (Alerts page, phone): after the sync, with fresh prices
+            from . import alerts
+            alerts.check(refresh=True, say=say)
+        except Exception as e:  # noqa: BLE001
+            say(f"alerts: failed: {e}")
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     force = "--force" in argv
     argv = [a for a in argv if not a.startswith("--")]
     if not argv and not force:
-        from . import settings
-        if not settings.read().get("daily_update", True):
+        from . import config, settings
+        if not config.is_cloud() and not settings.read().get("daily_update", True):
             print("The daily update is switched off (Settings, Data & accounts). Nothing to do.")
             return
     if not argv and not force and last_run() == dt.date.today().isoformat():
@@ -223,31 +253,21 @@ def _run(argv):
         say(f"market cap check: failed: {e}")
 
     from . import config
-    if not argv and not config.is_cloud():           # your own Trading 212 portfolio, when connected (local mode)
-        from . import own, trading212
-        if trading212.status()["connected"]:
-            s = time.time()
-            try:
-                r = trading212.sync(conn, say)
-                say(f"Trading 212: {r} ({time.time() - s:.1f}s)")
-                from . import pf_history
-                h = pf_history.build()                   # price history for the Portfolio chart, ready at start
-                say(f"portfolio history: {len(h.get('dates') or [])} days, {len(h.get('warnings') or [])} warnings")
-            except Exception as e:  # noqa: BLE001  never stops the rest of the daily update
-                say(f"Trading 212: sync failed: {e}")
-        elif own.active(conn):                       # or your own trades (own.py): fresh prices and dividends
-            try:
-                own.rebuild(conn, say=say)
-                from . import pf_history
-                pf_history.build()
-            except Exception as e:  # noqa: BLE001
-                say(f"own trades: update failed: {e}")
-        if trading212.status()["connected"] or own.active(conn):
-            try:                                     # alerts (Alerts page, phone): after the sync, with fresh prices
-                from . import alerts
-                alerts.check(refresh=True, say=say)
-            except Exception as e:  # noqa: BLE001
-                say(f"alerts: failed: {e}")
+    if not argv:
+        if not config.is_cloud():                    # local mode: single-tenant Trading 212 / own trades / alerts
+            _run_user_daily(conn, say)
+        else:                                        # cloud mode: isolated per-user sync & alerts
+            from . import auth, db
+            uids = auth.list_user_ids()
+            for uid in uids:
+                with auth.as_user(uid):
+                    uconn = db.personal_conn(uid)
+                    try:
+                        _run_user_daily(uconn, lambda m, u=uid: say(f"[{u}] {m}"))
+                    except Exception as e:  # noqa: BLE001  one user never stops the others
+                        say(f"[{uid}] user daily update failed: {e}")
+                    finally:
+                        uconn.close()
 
     # Refresh persisted Screener/Sectors snapshot so pages open immediately after the daily update
     s = time.time()

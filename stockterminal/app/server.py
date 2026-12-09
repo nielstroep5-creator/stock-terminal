@@ -90,11 +90,20 @@ def _require_admin(request: Request) -> dict | None:
     return user
 
 
+_TRUSTED_PROXIES = {"127.0.0.1", "::1", "testclient"}
+
+
+def _is_trusted_proxy(request: Request) -> bool:
+    peer = (request.client.host if request.client else "") or ""
+    return peer in _TRUSTED_PROXIES
+
+
 def _client_ip(request: Request) -> str:
-    for hdr in ("cf-connecting-ip", "x-forwarded-for"):
-        val = request.headers.get(hdr, "").strip()
-        if val:
-            return val.split(",")[0].strip()[:64]
+    if _is_trusted_proxy(request):
+        for hdr in ("cf-connecting-ip", "x-forwarded-for"):
+            val = request.headers.get(hdr, "").strip()
+            if val:
+                return val.split(",")[0].strip()[:64]
     return (request.client.host if request.client else "") or "unknown"
 
 
@@ -174,6 +183,18 @@ async def only_this_app(request: Request, call_next):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
+    path = request.url.path
+    if path.startswith("/static/new/assets/"):
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif path == "/static/logo.svg":
+        resp.headers.setdefault("Cache-Control", "public, max-age=86400")
+    elif cloud and (path.startswith("/api/") or path in ("/", "/new")):
+        cc = (resp.headers.get("cache-control") or "").lower()
+        if "public" not in cc:
+            resp.headers["Cache-Control"] = "private, no-store"
+            vary = resp.headers.get("vary") or ""
+            if "cookie" not in vary.lower():
+                resp.headers["Vary"] = f"{vary}, Cookie".lstrip(", ")
     return resp
 
 
@@ -187,13 +208,29 @@ if not config.is_cloud():
 
 # --------------------------------------------------------------------------- authentication (cloud mode)
 def _oauth_redirect_uri(request: Request) -> str:
+    trusted = _is_trusted_proxy(request)
     origin = auth.public_origin(
         request.url.scheme,
         request.headers.get("host", "127.0.0.1"),
-        request.headers.get("x-forwarded-proto", ""),
-        request.headers.get("cf-visitor", ""),
+        request.headers.get("x-forwarded-proto", "") if trusted else "",
+        request.headers.get("cf-visitor", "") if trusted else "",
     )
     return f"{origin}/api/auth/google/callback"
+
+
+@app.get("/api/health")
+def health_check():
+    """Lightweight liveness check for Cloudflare Tunnel / systemd / uptime monitors."""
+    from fastapi.responses import JSONResponse
+    from .. import __version__
+    try:
+        with db.read_conn(DB_PATH) as conn:
+            conn.execute("SELECT 1").fetchone()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "mode": config.app_mode()}, status_code=503,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, "mode": config.app_mode(), "version": __version__},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/auth/me")
@@ -242,10 +279,11 @@ def auth_google_callback(request: Request, code: str = "", state: str = "", erro
         return RedirectResponse(f"/?auth_error={code_q}", status_code=302, headers={"Cache-Control": "no-store"})
 
     resp = RedirectResponse(next_path, status_code=302, headers={"Cache-Control": "no-store"})
+    trusted = _is_trusted_proxy(request)
     secure = auth.is_https_request(
         request.url.scheme,
-        request.headers.get("x-forwarded-proto", ""),
-        request.headers.get("cf-visitor", ""),
+        request.headers.get("x-forwarded-proto", "") if trusted else "",
+        request.headers.get("cf-visitor", "") if trusted else "",
     )
     resp.set_cookie(
         key=auth.SESSION_COOKIE,
@@ -314,9 +352,11 @@ def _start_catch_up():
         # the self-test failed, the app update rolled back, and the next update tried again, without end
         return
     threading.Thread(target=_ensure_ticker_list, daemon=True).start()
-    threading.Thread(target=_catch_up, daemon=True).start()
     threading.Thread(target=_ratios_upgrade, daemon=True).start()
-    threading.Thread(target=_earnings_watch_loop, daemon=True).start()
+    if not config.is_cloud():
+        # In cloud mode, systemd timers (stockterminal-daily.timer & stockterminal-earnings.timer) own background jobs.
+        threading.Thread(target=_catch_up, daemon=True).start()
+        threading.Thread(target=_earnings_watch_loop, daemon=True).start()
 
 
 def _earnings_watch_loop():
@@ -722,9 +762,11 @@ def _run_job(ticker, module="stockterminal.fetch"):
 
 
 @app.post("/api/client-error")
-def client_error(body: dict):
+def client_error(body: dict, request: Request):
     """An error on a page of the screen (it shows "Something went wrong" instead of a blank window):
     kept in data/logs/app_errors.log, newest at the bottom, so it can be looked up afterwards."""
+    if config.is_cloud():
+        _rate_limit("client_error", _client_ip(request), limit=10, window_sec=60)
     log = DATA_DIR / "logs" / "app_errors.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     if log.exists() and log.stat().st_size > 1_000_000:          # keep it small: start again after ~1 MB
@@ -1322,10 +1364,14 @@ def dividend_info(ticker: str, live: int = 0):
 
 
 @app.get("/api/insiders/{ticker}")
-def insider_trades(ticker: str, refresh: int = 0):
+def insider_trades(ticker: str, request: Request, refresh: int = 0):
     """Ownership tab: insider trades from the SEC's Form 4 filings (stockterminal/insiders.py). refresh=1 downloads
     the Form 4s not stored yet (at most insiders.MAX_NEW per call; `left` says how many are still to come)."""
     from .. import insiders
+    if config.is_cloud() and refresh:
+        user = _current_user(request)
+        if not user or user.get("role") != "admin":
+            refresh = 0
     t = ticker.upper()
     c = company(t) or {}
     if not c.get("cik"):
@@ -1346,11 +1392,15 @@ def insider_trades(ticker: str, refresh: int = 0):
 
 
 @app.get("/api/investors/{ticker}")
-def big_investors(ticker: str, refresh: int = 0):
+def big_investors(ticker: str, request: Request, refresh: int = 0):
     """Ownership tab: the largest holders (Yahoo) and the famous investors that hold this stock (their 13F filings
     at the SEC, stockterminal/investors.py; downloaded in the background once a week)."""
     from .. import investors
     from ..quote import yahoo_symbol
+    if config.is_cloud() and refresh:
+        user = _current_user(request)
+        if not user or user.get("role") != "admin":
+            refresh = 0
     t = ticker.upper()
     c = company(t) or {}
     conn = db.connect()
@@ -1389,26 +1439,34 @@ def analyst(ticker: str, live: int = 0):
 
 
 @app.get("/api/quote/{ticker}")
-def live_quote(ticker: str):
+def live_quote(ticker: str, request: Request):
     """Live regular + extended-hours (pre / post / overnight) price. Display only, may be null."""
+    if config.is_cloud():
+        _rate_limit("quote", _client_ip(request), limit=60, window_sec=60)
     return dict(ticker=ticker.upper(), quote=quote.get_quote(ticker))
 
 
 @app.get("/api/quotes")
-def live_quotes(tickers: str = ""):
+def live_quotes(request: Request, tickers: str = ""):
+    if config.is_cloud():
+        _rate_limit("quotes", _client_ip(request), limit=30, window_sec=60)
     return quote.get_quotes([t for t in tickers.split(",") if t][:100])
 
 
 @app.get("/api/market")
-def market_overview(range: str = "1D"):
+def market_overview(request: Request, range: str = "1D"):
     """SPY, QQQ and DIA (S&P 500, Nasdaq 100, Dow) with a live quote and a small chart."""
+    if config.is_cloud():
+        _rate_limit("market", _client_ip(request), limit=30, window_sec=60)
     return market.overview(range)
 
 
 @app.get("/api/intraday")
-def intraday_compare(tickers: str, range: str = "1D"):
+def intraday_compare(tickers: str, request: Request, range: str = "1D"):
     """Intraday prices for Compare (1D: 5-minute bars, 5D: 30-minute bars), straight from Yahoo and only
     kept in memory for a few minutes (see market.py). {ticker: {t: [unix seconds], close: [...]} or null}."""
+    if config.is_cloud():
+        _rate_limit("intraday", _client_ip(request), limit=30, window_sec=60)
     if range not in ("1D", "5D"):
         raise HTTPException(400, "range must be 1D or 5D")
     return {t: market._history(t, range) for t in [x for x in tickers.upper().split(",") if x][:10]}
@@ -1419,12 +1477,12 @@ def logo(ticker: str, bg: str = "light"):
     """A company's or ETF's logo (logos.py), downloaded the first time it is asked for. None: an empty 1x1
     picture, and the screen shows the ticker on its own. bg: the version for a light or a dark background."""
     from .. import logos
-    if not settings.read().get("show_logos", True):
+    if not config.is_cloud() and not settings.read().get("show_logos", True):
         raise HTTPException(404, "logos are off")
     p = logos.get(ticker, bg if bg in ("light", "dark") else "light")
     if not p:      # an empty 1x1 picture instead of a 404, so the browser console stays clean; the screen sees the size
-        return Response(_NO_LOGO, media_type="image/png", headers={"Cache-Control": "max-age=3600", "X-No-Logo": "1"})
-    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+        return Response(_NO_LOGO, media_type="image/png", headers={"Cache-Control": "public, max-age=3600", "X-No-Logo": "1"})
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 _NO_LOGO = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944"
@@ -1574,9 +1632,11 @@ def prices(ticker: str, ohlc: int = 0, since: str = ""):
 
 
 @app.get("/api/intraday/{symbol}")
-def intraday_chart(symbol: str, range: str = "1D", raw: int = 0):
+def intraday_chart(symbol: str, request: Request, range: str = "1D", raw: int = 0):
     """The 1D / 5D price chart, live from Yahoo (minute prices incl. pre-market and after hours). raw=1: the symbol is
     already a Yahoo symbol (a holding such as VUSA.L), else a ticker of the app (BRK.B -> BRK-B)."""
+    if config.is_cloud():
+        _rate_limit("intraday", _client_ip(request), limit=30, window_sec=60)
     if not re.fullmatch(r"[\w.\-^=]{1,20}", symbol):
         raise HTTPException(400, "bad symbol")
     sym = symbol.upper() if raw else quote.yahoo_symbol(symbol)
@@ -2547,9 +2607,11 @@ def alerts_test(_user: dict | None = Depends(_require_user)):
 
 
 @app.get("/api/news")
-def news_list(ticker: str = "", symbol: str = "", refresh: int = 0):
+def news_list(request: Request, ticker: str = "", symbol: str = "", refresh: int = 0):
     """News of one stock (stockterminal/news.py): ?ticker=BRK.B (the app's ticker) or ?symbol=ASML.AS (Yahoo);
     refresh=0 answers from what is stored, refresh=1 asks Yahoo when it is older than half an hour."""
+    if config.is_cloud() and refresh:
+        _rate_limit("news", _client_ip(request), limit=20, window_sec=60)
     from .. import news
     from ..quote import yahoo_symbol
     sym = symbol.strip() or (yahoo_symbol(ticker.strip()) if ticker.strip() else "")

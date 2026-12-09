@@ -1951,6 +1951,211 @@ def cloud_auth_isolation():
     return "OAuth PKCE/JWKS, invite-only, SHA-256 sessions, CSRF, 2-user isolation, AES-GCM T212, AI quotas, earnings & migration ok"
 
 
+def cloud_phase3_hardening():
+    """Offline check of Cloud-first Phase 3: ntfy_server SSRF lock, Cache-Control / Vary headers,
+    /api/health, loopback-only trusted proxy IP & rate limiting, single-flight quote coalescing,
+    and chunked AES-256-GCM multi-user backups (scrubbing sessions/oauth_states)."""
+    import asyncio
+    import importlib.util
+    import sqlite3
+    import tarfile
+    import tempfile
+    from unittest.mock import patch
+
+    from . import alerts, auth, db, quote
+    from .app import server as srv
+
+    def _asgi(method: str, path: str, body=None, cookie: str | None = None, extra_headers=None, client_ip="127.0.0.1"):
+        raw_body = json.dumps(body).encode("utf-8") if body is not None else b""
+        p_part, _, qs_part = path.partition("?")
+        hdrs = [(b"host", b"127.0.0.1")]
+        if body is not None:
+            hdrs.append((b"content-type", b"application/json"))
+        if cookie:
+            hdrs.append((b"cookie", f"{auth.SESSION_COOKIE}={cookie}".encode("ascii")))
+        for k, v in (extra_headers or {}).items():
+            hdrs.append((k.lower().encode("latin-1"), v.encode("latin-1")))
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+            "scheme": "http", "path": p_part, "raw_path": p_part.encode("ascii"),
+            "query_string": qs_part.encode("ascii"), "headers": hdrs,
+            "client": (client_ip, 12345), "server": ("127.0.0.1", 8765),
+        }
+        sent = {"done": False}
+        out = {"status": 0, "headers": {}, "body": bytearray()}
+
+        async def receive():
+            if not sent["done"]:
+                sent["done"] = True
+                return {"type": "http.request", "body": raw_body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(msg):
+            if msg["type"] == "http.response.start":
+                out["status"] = msg["status"]
+                out["headers"] = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in msg.get("headers", [])}
+            elif msg["type"] == "http.response.body":
+                out["body"].extend(msg.get("body", b""))
+
+        asyncio.run(srv.app(scope, receive, send))
+        return out["status"], out["headers"], bytes(out["body"])
+
+    old_mode = os.environ.get("STOCKTERMINAL_MODE")
+    old_users_db, old_users_dir = auth.USERS_DB_PATH, auth.USERS_DIR
+    old_quote_cache = dict(quote._cache)
+    old_health = dict(quote._health)
+    old_rate_hits = dict(srv._RATE_HITS)
+
+    try:
+        os.environ["STOCKTERMINAL_MODE"] = "cloud"
+        srv._RATE_HITS.clear()
+
+        # 1. ntfy_server SSRF lockdown in cloud mode
+        assert alerts.validate_ntfy_server("https://ntfy.sh") == "https://ntfy.sh"
+        assert alerts.validate_ntfy_server("") == "https://ntfy.sh"
+        for bad_url in ("http://169.254.169.254/latest/meta-data/", "http://127.0.0.1:8765/api/health", "https://evil.example"):
+            try:
+                alerts.validate_ntfy_server(bad_url)
+                raise AssertionError(f"SSRF url allowed: {bad_url}")
+            except ValueError:
+                pass
+        try:
+            alerts.push({"ntfy_topic": "t", "ntfy_server": "http://169.254.169.254/"}, "hi", "body")
+            raise AssertionError("alerts.push accepted non-ntfy.sh URL in cloud mode")
+        except ValueError:
+            pass
+
+        # 2. /api/health, private/no-store + Vary: Cookie defaults, and immutable static asset headers
+        code, hdrs, raw = _asgi("GET", "/api/health")
+        assert code == 200 and json.loads(raw)["ok"] is True and json.loads(raw)["mode"] == "cloud"
+        assert "private" in (hdrs.get("cache-control") or "") and "no-store" in (hdrs.get("cache-control") or "")
+        assert "cookie" in (hdrs.get("vary") or "").lower()
+
+        assets = sorted((NEW_UI / "assets").glob("*.js"))
+        assert assets, "no built JS asset found"
+        code, hdrs, _ = _asgi("GET", f"/static/new/assets/{assets[0].name}")
+        assert code == 200 and "immutable" in (hdrs.get("cache-control") or "") and "public" in (hdrs.get("cache-control") or "")
+
+        # 3. Trusted proxy IP spoofing protection + client-error rate limit (10/min)
+        # Non-loopback peer trying to spoof CF-Connecting-IP still hits the real peer's rate bucket
+        for i in range(10):
+            c, _, _ = _asgi("POST", "/api/client-error", {"page": "/test", "message": "m"},
+                            extra_headers={"CF-Connecting-IP": f"203.0.113.{i}"}, client_ip="198.51.100.7")
+            assert c == 200, f"expected 200 on attempt {i}, got {c}"
+        c11, _, _ = _asgi("POST", "/api/client-error", {"page": "/test", "message": "m"},
+                          extra_headers={"CF-Connecting-IP": "203.0.113.99"}, client_ip="198.51.100.7")
+        assert c11 == 429, f"expected 429 after 10 client-error calls despite spoofed CF header, got {c11}"
+
+        # 4. Settings rejects custom ntfy_server in cloud mode (400)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            auth.USERS_DB_PATH = tmp_p / "users.db"
+            auth.USERS_DIR = tmp_p / "users"
+            u = auth.ensure_user("phase3@example.com", name="Phase3")
+            tok = auth.create_session(u["id"])
+            code, _, _ = _asgi("PUT", "/api/settings",
+                               {"prefs_changes": [{"group": "alerts", "key": "ntfy_server", "value": "http://169.254.169.254"}]},
+                               cookie=tok)
+            assert code == 400, f"expected 400 rejecting custom ntfy_server, got {code}"
+
+            # 5. Encrypted multi-user backup (scrubs sessions & oauth_states, encrypts archive with AES-256-GCM)
+            data_dir = tmp_p / "data"
+            data_dir.mkdir()
+            tdb = sqlite3.connect(data_dir / "terminal.db")
+            tdb.executescript(db.SERVING_SCHEMA)
+            db._migrate(tdb)
+            tdb.execute("INSERT INTO companies (cik, ticker, name) VALUES (1, 'TEST', 'Test Co')")
+            tdb.commit()
+            tdb.close()
+
+            # Copy users.db + create an active session & oauth_state + per-user folder
+            auth.USERS_DB_PATH = data_dir / "users.db"
+            auth.USERS_DIR = data_dir / "users"
+            u2 = auth.ensure_user("backup@example.com", name="Backup User")
+            auth.create_session(u2["id"])
+            uc = auth.connect()
+            uc.execute("INSERT INTO oauth_states VALUES ('sh', 'cv', 'nn', '/', 1.0, 9999999999.0)")
+            uc.commit()
+            uc.close()
+            pconn = db.user_conn(u2["id"], users_dir=data_dir / "users", market_path=data_dir / "terminal.db")
+            pconn.execute("INSERT INTO pf_watchlists (id, name, position, created) VALUES (1, 'Saved', 0, '2026-01-01')")
+            pconn.commit()
+            pconn.close()
+            (data_dir / "users" / u2["id"] / "settings.json").write_text('{"theme":"dark"}', encoding="utf-8")
+            (data_dir / "users" / u2["id"] / "trading212.enc.json").write_text('{"v":1,"ct":"cipher"}', encoding="utf-8")
+
+            spec = importlib.util.spec_from_file_location("backup_to_gdrive", ROOT / "deploy" / "backup_to_gdrive.py")
+            bkp = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(bkp)
+
+            enc_arc = tmp_p / "personal.tar.gz.enc"
+            bkp.snapshot(data_dir, enc_arc, mode="personal", encrypt_key="backup-secret-key-xyz")
+            raw_enc = enc_arc.read_bytes()
+            assert raw_enc.startswith(b"STBK1") and b"backup@example.com" not in raw_enc
+
+            # Wrong key fails decryption
+            try:
+                bkp.decrypt_file(enc_arc, tmp_p / "wrong.tar.gz", "wrong-key")
+                raise AssertionError("wrong backup key decrypted archive")
+            except Exception:
+                pass
+
+            # Right key decrypts cleanly and contains user DB without sessions/oauth_states
+            dec_arc = bkp.decrypt_file(enc_arc, tmp_p / "restored.tar.gz", "backup-secret-key-xyz")
+            with tarfile.open(dec_arc, "r:gz") as tf:
+                names = set(tf.getnames())
+                assert {"personal.db", "users.db", f"users/{u2['id']}/personal.db",
+                        f"users/{u2['id']}/settings.json", f"users/{u2['id']}/trading212.enc.json"} <= names, names
+                tf.extract("users.db", tmp_p / "check_u", filter="data")
+            chk = sqlite3.connect(tmp_p / "check_u" / "users.db")
+            try:
+                assert chk.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
+                assert chk.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+                assert chk.execute("SELECT COUNT(*) FROM oauth_states").fetchone()[0] == 0
+            finally:
+                chk.close()
+
+        # 6. Single-flight quote coalescing & 60s cloud TTL
+        assert quote._ttl() == quote.CLOUD_TTL == 60
+        quote._cache.clear()
+        quote._health.update(ok=time.time(), fail=0.0)
+        fetch_calls = {"n": 0}
+        fetch_lock = threading.Lock()
+
+        def _fake_fetch_ex(syms, overnight, chunk=100):
+            with fetch_lock:
+                fetch_calls["n"] += 1
+            time.sleep(0.08)
+            return ({s: {"symbol": s, "marketState": "REGULAR", "regularMarketPrice": 123.45,
+                         "regularMarketChange": 1.0, "regularMarketChangePercent": 0.8,
+                         "regularMarketTime": int(time.time())} for s in syms}, True)
+
+        results_q = []
+        with patch.object(quote, "_fetch_many_ex", side_effect=_fake_fetch_ex):
+            threads = [threading.Thread(target=lambda: results_q.append(quote.get_quote("COAL"))) for _ in range(5)]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join(timeout=5)
+        assert fetch_calls["n"] == 1, f"expected 1 coalesced Yahoo call, got {fetch_calls['n']}"
+        assert len(results_q) == 5 and all(r and r["regular"]["price"] == 123.45 for r in results_q)
+    finally:
+        quote._cache.clear()
+        quote._cache.update(old_quote_cache)
+        quote._health.clear()
+        quote._health.update(old_health)
+        srv._RATE_HITS.clear()
+        srv._RATE_HITS.update(old_rate_hits)
+        auth.USERS_DB_PATH = old_users_db
+        auth.USERS_DIR = old_users_dir
+        if old_mode is None:
+            os.environ.pop("STOCKTERMINAL_MODE", None)
+        else:
+            os.environ["STOCKTERMINAL_MODE"] = old_mode
+
+    return "ntfy SSRF lock, Cache-Control/Vary, /api/health, trusted proxy rate limits, encrypted user backups & quote coalescing ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -1980,6 +2185,7 @@ def main():
     check("split hot/cold database (offline)", split_raw_db)
     check("AI overview via Google AI Studio (offline)", ai_overview_checks)
     check("cloud auth, per-user isolation & earnings calendar (offline)", cloud_auth_isolation)
+    check("cloud Phase 3 hardening, coalescing & encrypted backups (offline)", cloud_phase3_hardening)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0
