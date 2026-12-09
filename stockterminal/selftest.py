@@ -1069,7 +1069,90 @@ def cloud_mode():
                     assert tbls == {"pf_watchlists"}, f"personal included non-pf tables: {tbls}"
             finally:
                 chk.close()
-    return "server_url validation and full / slim / personal online SQLite backups ok"
+    # Cloud mode lockdown: STOCKTERMINAL_MODE=cloud + STOCKTERMINAL_AI_KEY (pure ASGI, zero extra deps)
+    import asyncio
+    from . import ai, config
+    from .app import server as srv
+
+    def _asgi(method: str, path: str, body: dict | None = None):
+        raw_body = json.dumps(body).encode("utf-8") if body is not None else b""
+        hdrs = [(b"host", b"127.0.0.1:8765")]
+        if body is not None:
+            hdrs.append((b"content-type", b"application/json"))
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+                 "scheme": "http", "path": path, "raw_path": path.encode("ascii"), "query_string": b"",
+                 "headers": hdrs, "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8765)}
+        sent = {"done": False}
+        out = {"status": 0, "headers": {}, "body": bytearray()}
+
+        async def receive():
+            if not sent["done"]:
+                sent["done"] = True
+                return {"type": "http.request", "body": raw_body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(msg):
+            if msg["type"] == "http.response.start":
+                out["status"] = msg["status"]
+                out["headers"] = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in msg.get("headers", [])}
+            elif msg["type"] == "http.response.body":
+                out["body"].extend(msg.get("body", b""))
+
+        asyncio.run(srv.app(scope, receive, send))
+        return out["status"], out["headers"], bytes(out["body"])
+
+    old_mode = os.environ.get("STOCKTERMINAL_MODE")
+    old_ai_key = os.environ.get("STOCKTERMINAL_AI_KEY")
+    try:
+        os.environ["STOCKTERMINAL_MODE"] = "cloud"
+        os.environ["STOCKTERMINAL_AI_KEY"] = "AIzaSyCloudManagedEnvKey1234"
+        assert config.app_mode() == "cloud" and config.is_cloud()
+        ai_st = ai.status()
+        assert ai_st["connected"] and ai_st["managed"] and ai_st["key_last4"] == "" and ai_st["model"] == "auto"
+
+        st_code, hdrs, raw = _asgi("GET", "/api/about")
+        assert st_code == 200
+        assert hdrs.get("x-content-type-options") == "nosniff"
+        assert hdrs.get("x-frame-options") == "DENY"
+        ab = json.loads(raw.decode("utf-8"))
+        assert ab["mode"] == "cloud" and ab["kind"] == "cloud server" and ab["data_dir"] == ""
+
+        # Local-only endpoints are disabled in cloud mode
+        for method, path, body in (
+            ("POST", "/api/data/open-folder", None),
+            ("POST", "/api/reveal", {"path": "x"}),
+            ("GET", "/api/app/update", None),
+            ("POST", "/api/app/update", None),
+            ("GET", "/api/data/setup", None),
+            ("POST", "/api/load-index/popular", None),
+            ("GET", "/api/report", None),
+            ("PUT", "/api/ai/connect", {"api_key": "x"}),
+            ("PUT", "/api/ai/model", {"model": "gemini-4-hydrogen"}),
+        ):
+            code, _, _ = _asgi(method, path, body)
+            assert code == 404, f"expected 404 in cloud mode for {method} {path}, got {code}"
+
+        # Cloud export streams a direct browser download instead of writing to server disk
+        code, hdrs, raw = _asgi("POST", "/api/export", {"kind": "csv", "name": "Test Export", "data": "a,b\n1,2"})
+        assert code == 200
+        assert "attachment" in (hdrs.get("content-disposition") or "")
+        assert b"a,b" in raw
+
+        # Server-only settings cannot be overwritten in cloud mode
+        before_sec = st.read()["sec_email"]
+        code, _, _ = _asgi("PUT", "/api/settings", {"sec_email": "attacker@example.com"})
+        assert code == 200 and st.read()["sec_email"] == before_sec
+    finally:
+        if old_mode is None:
+            os.environ.pop("STOCKTERMINAL_MODE", None)
+        else:
+            os.environ["STOCKTERMINAL_MODE"] = old_mode
+        if old_ai_key is None:
+            os.environ.pop("STOCKTERMINAL_AI_KEY", None)
+        else:
+            os.environ["STOCKTERMINAL_AI_KEY"] = old_ai_key
+
+    return "server_url validation, cloud-mode lockdown/exports/env AI key, and online SQLite backups ok"
 
 
 def fast_read_snapshots():

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
+import { isCloudMode, useAbout } from '@/lib/about'
 import { useSettings } from '@/lib/settings'
 import { useDataSetup } from '@/components/app/DataSetup'
 
@@ -105,8 +106,8 @@ export function UpdateBody({ info, onDone }: { info: UpdateInfo; onDone?: () => 
 /** Settings > About: the version, a check button and, when there is one, the newer version. */
 export function UpdateField() {
   const qc = useQueryClient()
-  const about = useQuery({ queryKey: ['about'], queryFn: () => api.get<{ version: string; commit: string | null; kind?: string }>('/api/about'), staleTime: Infinity })
-  const isCloud = about.data?.kind === 'cloud server'
+  const about = useAbout()
+  const isCloud = isCloudMode(about.data)
   const check = useUpdateCheck(about.data !== undefined && !isCloud)
   const [checking, setChecking] = useState(false)
   const recheck = async () => {
@@ -153,8 +154,8 @@ export function UpdateField() {
     "Check for updates at start" in Settings > About turns it off. Waits until the welcome screen is done. */
 export function UpdatePrompt() {
   const { settings, pref, setPref } = useSettings()
-  const about = useQuery({ queryKey: ['about'], queryFn: () => api.get<{ kind?: string }>('/api/about'), staleTime: Infinity })
-  const ready = settings.update_check && !!settings.sec_email && about.data !== undefined && about.data.kind !== 'cloud server'
+  const about = useAbout()
+  const ready = settings.update_check && !!settings.sec_email && about.data !== undefined && !isCloudMode(about.data)
   const check = useUpdateCheck(ready)
   const data = useDataSetup(ready)
   const [closed, setClosed] = useState(false)

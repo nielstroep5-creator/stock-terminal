@@ -6,7 +6,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 ## 1.7.0 (coming)
 
 ### Highlights
-- AI overview on the stock page (under the price chart), powered by Google AI Studio (free, unbilled API key under Settings > AI) using task-based model routing (`gemini-3.5-flash-lite` for stock overviews with automatic fallback to high-quota Gemma 4 models if rate-limited, or a manual model override). Synthesizes Stock Terminal's stored financials, valuation, segments, analyst estimates and news into a structured brief cached locally in `data/terminal.db`.
+- AI overview on the stock page (under the price chart), powered by Google AI Studio with automatic task-based model routing (`gemini-3.5-flash-lite` for stock overviews with automatic fallback on rate limits, 5xx, timeouts, or empty replies) and local/shared caching in `ai_cache`.
+- Cloud-first mode (`STOCKTERMINAL_MODE=cloud` + `STOCKTERMINAL_AI_KEY`): locks down local-only desktop endpoints, adds security headers and rate limits, streams CSV/PNG/PDF exports directly as browser downloads, hides local-PC settings and API key plumbing, and keeps local mode intact.
 
 ### Improved
 - Split hot serving data (`data/terminal.db`) from cold raw SEC filings (`data/raw_facts.db`, attached automatically by ingest/CLI tools via `ATTACH DATABASE`) with a verifiable `python -m stockterminal.splitdb` migration command, keeping the live serving database small enough to stay warm in OS RAM cache while remaining fully backward-compatible with existing single-file databases.

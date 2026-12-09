@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
+import { isCloudMode, useAbout } from '@/lib/about'
 import { useSettings } from '@/lib/settings'
 import { day } from '@/lib/format'
 import { useLocation } from 'react-router-dom'
@@ -34,10 +35,12 @@ function folderExample() {
 const mb = (n: number) => `${Math.round(n / 1e6).toLocaleString()} MB`
 
 export function useDataSetup(enabled = true) {
+  const about = useAbout()
+  const allow = enabled && about.data !== undefined && !isCloudMode(about.data)
   return useQuery({
     queryKey: ['data-setup'],
     queryFn: () => api.get<DataInfo>('/api/data/setup'),
-    enabled,
+    enabled: allow,
     refetchInterval: (q) => (q.state.data?.job?.state === 'running' ? 1000 : false),
     retry: false,
   })

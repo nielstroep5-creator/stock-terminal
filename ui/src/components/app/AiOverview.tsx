@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, RefreshCw, Settings2, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronUp, RefreshCw, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
 import { Bone } from '@/components/app/Skeleton'
 import { Button } from '@/components/ui/button'
@@ -47,7 +46,6 @@ export function AiOverview({ ticker }: { ticker: string }) {
   const qc = useQueryClient()
   const { settings, pref, setPref } = useSettings()
   const open = pref('ui2', 'ai_overview_open', true)
-  const setupHidden = pref('ui2', 'ai_setup_hidden', false)
 
   const q = useQuery({
     queryKey: ['ai', 'overview', ticker],
@@ -92,33 +90,8 @@ export function AiOverview({ ticker }: { ticker: string }) {
     void generate()
   }, [settings.ai_auto_overview, d?.connected, d?.cached, busy, ticker, generate])
 
-  if (!d) return null
-
-  // Not connected and no cached overview: show a quiet setup bar unless the user dismissed it.
-  if (!d.connected && !d.overview) {
-    if (setupHidden) return null
-    return (
-      <Card className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-primary" />
-          <h2 className="text-[15px] font-semibold">AI overview</h2>
-        </div>
-        <p className="min-w-[200px] flex-1 text-[13px] text-muted-foreground">
-          Connect a free Google AI Studio key in Settings to generate an AI summary grounded in this stock&apos;s stored financials, valuation and news.
-        </p>
-        <div className="flex items-center gap-2">
-          <Button asChild size="sm">
-            <Link to="/settings?find=ai_server">
-              <Settings2 /> Set up in Settings
-            </Link>
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setPref('ui2', 'ai_setup_hidden', true)}>
-            Hide
-          </Button>
-        </div>
-      </Card>
-    )
-  }
+  // Stay completely quiet on stock pages when AI is not enabled and no cached summary exists.
+  if (!d || (!d.connected && !d.overview)) return null
 
   const ov = d.overview
   const hasStructured = !!ov && !ov.raw && (ov.headline || ov.snapshot || ov.valuation || ov.strengths.length > 0 || ov.risks.length > 0)
@@ -130,14 +103,9 @@ export function AiOverview({ ticker }: { ticker: string }) {
           <Sparkles className="size-4 text-primary" />
           <h2 className="text-[15px] font-semibold">AI overview</h2>
         </div>
-        {d.model && (
-          <span className="rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-            {d.model}
-          </span>
-        )}
         {d.created_at && (
           <span className="text-xs text-muted-foreground">
-            Generated {relativeTime(d.created_at)}
+            Updated {relativeTime(d.created_at)}
           </span>
         )}
         {d.data_changed && (
@@ -146,7 +114,7 @@ export function AiOverview({ ticker }: { ticker: string }) {
           </span>
         )}
         <div className="grow" />
-        {d.connected ? (
+        {d.connected && (
           <Button
             size="sm"
             variant={ov ? 'outline' : 'default'}
@@ -155,12 +123,6 @@ export function AiOverview({ ticker }: { ticker: string }) {
           >
             {ov ? <RefreshCw className={cn(busy && 'animate-spin')} /> : <Sparkles />}
             {busy ? 'Generating…' : ov ? 'Regenerate' : 'Generate AI overview'}
-          </Button>
-        ) : (
-          <Button asChild size="sm">
-            <Link to="/settings?find=ai_server">
-              <Settings2 /> Reconnect AI
-            </Link>
           </Button>
         )}
         {ov && (
@@ -180,9 +142,6 @@ export function AiOverview({ ticker }: { ticker: string }) {
       {error && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-down/30 bg-down-bg px-3 py-2 text-[13px] text-down">
           <span className="flex-1">{error}</span>
-          <Link to="/settings?find=ai_server" className="font-medium underline">
-            Check Settings
-          </Link>
         </div>
       )}
 
@@ -202,7 +161,7 @@ export function AiOverview({ ticker }: { ticker: string }) {
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            Synthesizing {ticker}&apos;s stored financials, valuation and news{d.model ? ` with ${d.model}` : ''}…
+            Synthesizing {ticker}&apos;s stored financials, valuation and news…
           </p>
         </div>
       )}
@@ -286,7 +245,7 @@ export function AiOverview({ ticker }: { ticker: string }) {
           )}
 
           <p className="border-t pt-2 text-xs text-muted-foreground">
-            Generated from Stock Terminal&apos;s stored financials, valuation, analyst estimates and news. Cached locally; not investment advice.
+            Generated from Stock Terminal&apos;s stored financials, valuation, analyst estimates and news. Not investment advice.
           </p>
         </div>
       )}

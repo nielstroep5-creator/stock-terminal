@@ -55,11 +55,10 @@ Every AI feature in Stock Terminal maps to a task ID in `stockterminal/ai.py` (`
 
 ---
 
-## How Routing, Fallback & User Overrides Work
+## How Routing, Fallback & Server-Managed Keys Work
 
-- **Default (`Auto` / `"auto"`):** Each feature uses its assigned `TASK_ROUTES[task]["model"]`. If a model fails with `HTTP 429` (rate limit), `HTTP 404` (unavailable/retired), `HTTP 5xx` (overloaded/server error), a per-model timeout (`45s`), or an empty/malformed reply, `ai.chat()` automatically steps down the task's `fallbacks` list until one succeeds.
+- **Always automatic under the hood (`"auto"`):** Users never pick models in the UI. Each feature uses its assigned `TASK_ROUTES[task]["model"]`. If a model fails with `HTTP 429` (rate limit), `HTTP 404` (unavailable/retired), `HTTP 5xx` (overloaded/server error), a per-model timeout (`45s`), or an empty/malformed reply, `ai.chat()` automatically steps down the task's `fallbacks` list until one succeeds.
+- **Server-managed key in cloud mode (`STOCKTERMINAL_AI_KEY`):** On the cloud server, set `STOCKTERMINAL_AI_KEY` in `/etc/stockterminal.env`. It takes precedence over `data/ai.json`, hides all API key setup UI in the browser, and serves shared cached AI overviews from `ai_cache` to every visitor.
 - **Short in-memory cooldowns:** A failed model gets a brief cooldown (`5m` for `429`, `15m` for `404`, `60s` for `5xx`/timeout, `30s` for empty reply) so consecutive stock clicks go straight to the healthy fallback instead of re-waiting on the same failing model. If every model in the chain is cooling down, the earliest-expiring models are still retried so recovery is never blocked.
 - **Fail-fast errors:** Bad API keys (`401`/`403`) and offline/DNS connection errors fail immediately without walking the fallback chain.
-- **Manual override (`Settings > AI > AI model`):** If a user explicitly selects a specific model (for example `gemini-4-hydrogen`), that model is tried first for all tasks, with the task's fallback chain still available if it fails.
-- **Transparency:** Every cached/rendered AI output records the exact `model` string returned by Google AI Studio and displays it in the UI badge so the user always knows which model generated the result.
-- **Caching:** Results are cached locally in `ai_cache` (`data/terminal.db`) keyed by `(ticker, kind)` with a `data_hash` so revisiting a stock uses zero API requests.
+- **Caching:** Results are cached locally/centrally in `ai_cache` (`data/terminal.db`) keyed by `(ticker, kind)` with a `data_hash` so revisiting a stock uses zero API requests.

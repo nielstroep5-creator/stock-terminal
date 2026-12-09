@@ -1,4 +1,4 @@
-import { Bell, ChartLine, Database, Info, Monitor, Moon, RefreshCw, Search, Sparkles, Sun, Table2 } from 'lucide-react'
+import { Bell, ChartLine, Database, Info, Monitor, Moon, Search, Sparkles, Sun, Table2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -13,14 +13,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
-import { Hint } from '@/components/ui/tooltip'
-import { DISCLAIMER } from '@/lib/about'
+import { DISCLAIMER, isCloudMode, useAbout } from '@/lib/about'
 import { api } from '@/lib/api'
 import { useSettings } from '@/lib/settings'
 import type { Settings as S } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
-type Row = { id: string; section: string; name: string; desc: string }
+type Row = { id: string; section: string; name: string; desc: string; localOnly?: boolean }
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'appearance', label: 'Appearance', icon: Sun },
@@ -44,23 +43,22 @@ const ROWS: Row[] = [
   { id: 'range_change', section: 'charts', name: 'Change over the chosen range', desc: 'Show the percentage next to the range buttons always, or only while you point at them.' },
   { id: 'default_period', section: 'financials', name: 'Period shown first', desc: 'On Financials, Ratios and Segments.' },
   { id: 'compare_years', section: 'financials', name: 'Years in Compare', desc: "Each company's own fiscal year, or January to December for all." },
-  { id: 'daily_update', section: 'data', name: 'Daily update at 07:00', desc: 'New prices, filings and analyst data every morning. Off: the scheduled update skips its run.' },
-  { id: 'earnings_watch', section: 'data', name: 'Watch for new results', desc: "On a company's results day, look every 5 minutes for its results and load the official numbers as soon as they are filed. Works with the app closed; the computer has to be on." },
-  { id: 'data_folder', section: 'data', name: 'Data folder', desc: 'Where this copy keeps your companies, portfolio, watchlists and settings. Another copy on this computer (installed app or test copy) has its own folder.' },
-  { id: 'company_data', section: 'data', name: 'Company data', desc: 'Get the S&P 500 in one go (starter pack), or use the data of another Stock Terminal copy on this computer.' },
-  { id: 'server_url', section: 'data', name: 'Cloud server', desc: 'Open a remote Stock Terminal server in this window instead of running one on this computer. Leave blank for local mode; restart to apply.' },
-  { id: 'sec_email', section: 'data', name: 'Contact email for the SEC', desc: 'The SEC asks for one on every download. It stays on this computer.' },
+  { id: 'daily_update', section: 'data', name: 'Daily update at 07:00', desc: 'New prices, filings and analyst data every morning. Off: the scheduled update skips its run.', localOnly: true },
+  { id: 'earnings_watch', section: 'data', name: 'Watch for new results', desc: "On a company's results day, look every 5 minutes for its results and load the official numbers as soon as they are filed. Works with the app closed; the computer has to be on.", localOnly: true },
+  { id: 'data_folder', section: 'data', name: 'Data folder', desc: 'Where this copy keeps your companies, portfolio, watchlists and settings. Another copy on this computer (installed app or test copy) has its own folder.', localOnly: true },
+  { id: 'company_data', section: 'data', name: 'Company data', desc: 'Get the S&P 500 in one go (starter pack), or use the data of another Stock Terminal copy on this computer.', localOnly: true },
+  { id: 'server_url', section: 'data', name: 'Cloud server', desc: 'Open a remote Stock Terminal server in this window instead of running one on this computer. Leave blank for local mode; restart to apply.', localOnly: true },
+  { id: 'sec_email', section: 'data', name: 'Contact email for the SEC', desc: 'The SEC asks for one on every download. It stays on this computer.', localOnly: true },
   { id: 't212', section: 'data', name: 'Trading 212', desc: 'Connect your account to see your portfolio.' },
   { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.' },
-  { id: 'ai_server', section: 'ai', name: 'Google AI Studio', desc: 'Connect a free, unbilled Google AI Studio API key (aistudio.google.com) to power AI features.' },
-  { id: 'ai_model', section: 'ai', name: 'AI model', desc: 'Auto picks the best free model per task (for example, gemini-3.5-flash-lite for stock overviews) and falls back automatically if rate-limited. Or choose one model to override.' },
+  { id: 'ai_server', section: 'ai', name: 'AI analysis', desc: 'Generates structured stock overviews grounded in stored financials, valuation, segments and news.' },
   { id: 'ai_auto_overview', section: 'ai', name: 'Auto-generate AI overview', desc: 'Generate an AI overview automatically when you open a stock that does not have one cached yet. Off: click Generate on each stock.' },
   { id: 'alerts_rules', section: 'alerts', name: 'Alert rules', desc: 'What you hear about: price limits, big daily moves, results, dividend cuts, analysts. Price limits and moves are checked every 5 minutes while markets are open.' },
   { id: 'alerts_limits', section: 'alerts', name: 'Price limits per stock', desc: 'Every price limit, own daily-move % and muted stock in one table. Or use the bell on a stock page.' },
   { id: 'alerts_phone', section: 'alerts', name: 'Phone messages and quiet hours', desc: 'Alerts on your phone through the free ntfy app, and the hours they wait until the morning.' },
-  { id: 'version', section: 'about', name: 'Version', desc: 'The version of Stock Terminal on this computer. Check for a newer one and update it here.' },
-  { id: 'update_check', section: 'about', name: 'Check for updates at start', desc: 'When a newer version is available, offer it in a pop-up when the app opens.' },
-  { id: 'report', section: 'about', name: 'Report a problem', desc: 'Something broken or a wrong number? Make a short report (version and the last errors) to copy or send on GitHub. Nothing is sent by itself.' },
+  { id: 'version', section: 'about', name: 'Version', desc: 'The version of Stock Terminal currently running.' },
+  { id: 'update_check', section: 'about', name: 'Check for updates at start', desc: 'When a newer version is available, offer it in a pop-up when the app opens.', localOnly: true },
+  { id: 'report', section: 'about', name: 'Report a problem', desc: 'Something broken or a wrong number? Make a short report (version and the last errors) to copy or send on GitHub. Nothing is sent by itself.', localOnly: true },
   { id: 'licence', section: 'about', name: 'Licence', desc: 'Free and open source under the MIT licence: you may use, change and share it.' },
   { id: 'disclaimer', section: 'about', name: 'Not investment advice', desc: DISCLAIMER },
 ]
@@ -70,6 +68,7 @@ export const SETTING_INDEX = ROWS.map((r) => ({
   name: r.name,
   section: SECTIONS.find((s) => s.id === r.section)?.label ?? '',
   text: `${r.name} ${r.desc}`,
+  localOnly: !!r.localOnly,
 }))
 
 function OptionCards<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon: LucideIcon }[]; label: string }) {
@@ -290,35 +289,21 @@ function HiddenField() {
   )
 }
 
-type AiRoute = {
-  label: string
-  model: string
-  default_model: string
-  fallbacks: string[]
-  reason: string
-}
-
 type AiStatus = {
   connected: boolean
-  model: string
-  models?: string[]
-  routes?: Record<string, AiRoute>
+  managed?: boolean
   key_last4: string
-  checked_at?: number | null
 }
 
-function aiModelLabel(model?: string) {
-  return !model || model === 'auto' ? 'Auto (task-based)' : model
-}
-
-/** Google AI Studio API key setup (data/ai.json; key stays strictly on the server). */
+/** AI setup: completely server-managed in cloud mode; quiet one-key activation in local mode. */
 function AiField() {
   const qc = useQueryClient()
+  const about = useAbout()
+  const isCloud = isCloudMode(about.data)
   const status = useQuery({ queryKey: ['ai', 'status'], queryFn: () => api.get<AiStatus>('/api/ai/status') })
   const s = status.data
   const [editing, setEditing] = useState(false)
   const [apiKey, setApiKey] = useState('')
-  const [model, setModel] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
@@ -331,30 +316,13 @@ function AiField() {
     setBusy(true)
     setMsg(null)
     try {
-      const r = await api.put<AiStatus>('/api/ai/connect', {
+      await api.put<AiStatus>('/api/ai/connect', {
         api_key: apiKey,
-        model,
         keep_key: !!s?.connected && !apiKey.trim(),
       })
       setApiKey('')
-      setModel('')
       setEditing(false)
-      setMsg({ ok: true, text: `Connected (${aiModelLabel(r.model)}). Ready to generate AI overviews.` })
-      after()
-    } catch (err) {
-      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const retest = async () => {
-    if (!s?.connected) return
-    setBusy(true)
-    setMsg(null)
-    try {
-      const r = await api.put<AiStatus>('/api/ai/connect', { keep_key: true })
-      setMsg({ ok: true, text: `Connection verified (${aiModelLabel(r.model)}).` })
+      setMsg({ ok: true, text: 'AI analysis enabled.' })
       after()
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
@@ -369,9 +337,8 @@ function AiField() {
     try {
       await api.del('/api/ai/connect')
       setApiKey('')
-      setModel('')
       setEditing(false)
-      setMsg({ ok: true, text: 'Disconnected. Saved API key removed; cached stock overviews stay in your database.' })
+      setMsg({ ok: true, text: 'AI disabled. Cached stock overviews stay available.' })
       after()
     } finally {
       setBusy(false)
@@ -379,146 +346,71 @@ function AiField() {
   }
 
   if (!s) return null
+
+  if (isCloud || s.managed) {
+    return (
+      <div className="flex w-[320px] max-w-full flex-col gap-0.5 text-[13px]">
+        {s.connected ? (
+          <>
+            <span className="font-semibold text-up">Active</span>
+            <span className="text-xs text-muted-foreground">Managed automatically on the server.</span>
+          </>
+        ) : (
+          <span className="text-xs text-muted-foreground">Not enabled on this server.</span>
+        )}
+      </div>
+    )
+  }
+
   if (!s.connected || editing) {
     return (
-      <form onSubmit={submit} autoComplete="off" className="flex w-[340px] max-w-full flex-col gap-2">
+      <form onSubmit={submit} autoComplete="off" className="flex w-[320px] max-w-full flex-col gap-2">
         <Input
           id="set-ai_server"
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
           type="password"
-          placeholder={s.connected ? `API key (blank = keep …${s.key_last4})` : 'Google AI Studio API key'}
+          placeholder={s.connected ? `New API key (blank = keep …${s.key_last4})` : 'Paste Google AI Studio key'}
           spellCheck={false}
           autoComplete="new-password"
           aria-label="Google AI Studio API key"
         />
-        <Input
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          placeholder="Model (blank = Auto, task-based)"
-          spellCheck={false}
-          autoComplete="off"
-          aria-label="AI model name"
-        />
         <div className="flex flex-wrap gap-2">
           <Button type="submit" variant="default" disabled={busy || (!apiKey.trim() && !s.connected)}>
-            {busy ? 'Testing…' : 'Test & save'}
+            {busy ? 'Checking…' : s.connected ? 'Save' : 'Enable AI'}
           </Button>
           {s.connected && (
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setApiKey(''); setModel(''); setMsg(null) }}>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setApiKey(''); setMsg(null) }}>
               Cancel
             </Button>
           )}
         </div>
         {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
         <p className="text-xs text-muted-foreground">
-          Create a free, unbilled API key at <span className="font-mono">aistudio.google.com</span> (no credit card or GCP billing required). Your key stays on this machine in <span className="font-mono">data/ai.json</span>.
+          Free key from{' '}
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">
+            aistudio.google.com
+          </a>
+          . Stored only on this computer.
         </p>
       </form>
     )
   }
 
   return (
-    <div className="flex w-[340px] max-w-full flex-col gap-2 text-[13px]">
+    <div className="flex w-[320px] max-w-full flex-col gap-2 text-[13px]">
       <div>
-        <span className="font-semibold text-up">Connected</span>
-        <> · <span className="font-medium">{aiModelLabel(s.model)}</span></>
-        <div className="text-xs text-muted-foreground">API key …{s.key_last4}</div>
+        <span className="font-semibold text-up">Active</span>
+        {s.key_last4 && <span className="text-xs text-muted-foreground"> · Key …{s.key_last4}</span>}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy} onClick={() => { setApiKey(''); setModel(''); setMsg(null); setEditing(true) }}>
+        <Button size="sm" disabled={busy} onClick={() => { setApiKey(''); setMsg(null); setEditing(true) }}>
           Update key
         </Button>
-        <Button size="sm" disabled={busy} onClick={() => void retest()}>
-          {busy ? 'Testing…' : 'Test'}
-        </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void disconnect()}>
-          Disconnect
+          Disable
         </Button>
       </div>
-      {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
-    </div>
-  )
-}
-
-/** Model picker populated from Google AI Studio's available Gemini models. */
-function AiModelField() {
-  const qc = useQueryClient()
-  const status = useQuery({ queryKey: ['ai', 'status'], queryFn: () => api.get<AiStatus>('/api/ai/status') })
-  const s = status.data
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-
-  if (!s) return null
-  if (!s.connected) return <span className="text-xs text-muted-foreground">Connect Google AI Studio first.</span>
-
-  const models = s.models?.length ? s.models : s.model && s.model !== 'auto' ? [s.model] : []
-  const routes = Object.entries(s.routes ?? {})
-
-  const selectModel = async (next: string) => {
-    if (!next || next === (s.model || 'auto')) return
-    setBusy(true)
-    setMsg(null)
-    try {
-      const r = await api.put<AiStatus>('/api/ai/model', { model: next })
-      qc.setQueryData(['ai', 'status'], r)
-      void qc.invalidateQueries({ queryKey: ['ai', 'overview'] })
-      setMsg({ ok: true, text: `Switched to ${aiModelLabel(r.model)}.` })
-    } catch (err) {
-      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const refresh = async () => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      const r = await api.post<AiStatus>('/api/ai/models/refresh')
-      qc.setQueryData(['ai', 'status'], r)
-      setMsg({ ok: true, text: `Found ${r.models?.length ?? 0} model${(r.models?.length ?? 0) === 1 ? '' : 's'}.` })
-    } catch (err) {
-      setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="flex w-[340px] max-w-full flex-col gap-1.5">
-      <div className="flex items-center gap-2">
-        <select
-          id="set-ai_model"
-          aria-label="AI model"
-          disabled={busy}
-          value={s.model || 'auto'}
-          onChange={(e) => void selectModel(e.target.value)}
-          className="h-8.5 w-full min-w-0 flex-1 rounded-md border bg-card px-2.5 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50"
-        >
-          <option value="auto">Auto (task-based routing)</option>
-          {models.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <Hint label="Refresh available models from Google AI Studio">
-          <Button type="button" size="icon" disabled={busy} aria-label="Refresh available models" onClick={() => void refresh()}>
-            <RefreshCw className={cn(busy && 'animate-spin')} />
-          </Button>
-        </Hint>
-      </div>
-      {routes.length > 0 && (
-        <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-          {routes.map(([id, route]) => (
-            <div key={id}>
-              <span>{route.label}: </span>
-              <span className="font-mono text-foreground">{route.model}</span>
-            </div>
-          ))}
-        </div>
-      )}
       {msg && <span className={cn('text-xs', msg.ok ? 'text-up' : 'text-down')}>{msg.text}</span>}
     </div>
   )
@@ -637,8 +529,6 @@ function Control({ id }: { id: string }) {
       return <HiddenField />
     case 'ai_server':
       return <AiField />
-    case 'ai_model':
-      return <AiModelField />
     case 'ai_auto_overview':
       return <Switch id="set-ai_auto_overview" aria-label="Auto-generate AI overview" checked={settings.ai_auto_overview} onCheckedChange={set('ai_auto_overview')} />
     case 'version':
@@ -675,12 +565,21 @@ function SettingRow({ row, highlight, children }: { row: Row; highlight: boolean
 
 export function SettingsPage() {
   const [params] = useSearchParams()
+  const about = useAbout()
+  const isCloud = isCloudMode(about.data)
   const find = params.get('find')
   const [filter, setFilter] = useState('')
   const [flash, setFlash] = useState<string | null>(null)
   const low = filter.trim().toLowerCase()
-  const visible = ROWS.filter((r) => !low || `${r.name} ${r.desc}`.toLowerCase().includes(low))
-  const broken = useQuery({ queryKey: ['settings', 'broken'], queryFn: () => api.get<{ copy: string | null }>('/api/settings/broken'), retry: false })
+  const availableRows = ROWS.filter((r) => !isCloud || !r.localOnly)
+  const visible = availableRows.filter((r) => !low || `${r.name} ${r.desc}`.toLowerCase().includes(low))
+  const shownSections = SECTIONS.filter((s) => availableRows.some((r) => r.section === s.id))
+  const broken = useQuery({
+    queryKey: ['settings', 'broken'],
+    queryFn: () => api.get<{ copy: string | null }>('/api/settings/broken'),
+    enabled: !isCloud,
+    retry: false,
+  })
 
   // arriving from the search palette: scroll to the setting and light it up briefly
   useEffect(() => {
@@ -708,7 +607,7 @@ export function SettingsPage() {
       <div className="@container">
       <div className="flex flex-col gap-4 @3xl:flex-row @3xl:items-start @3xl:gap-6">
         <nav aria-label="Settings sections" className="flex flex-wrap gap-1 @3xl:sticky @3xl:top-20 @3xl:w-[220px] @3xl:shrink-0 @3xl:flex-col @3xl:flex-nowrap @3xl:gap-0.5">
-          {SECTIONS.map((s) => (
+          {shownSections.map((s) => (
             <a
               key={s.id}
               href={`#sec-${s.id}`}

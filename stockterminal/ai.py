@@ -151,6 +151,14 @@ Respond with a single valid JSON object matching this exact schema (no extra key
 }"""
 
 
+def _env_api_key() -> str:
+    return (os.environ.get("STOCKTERMINAL_AI_KEY") or "").strip()
+
+
+def _effective_api_key(cfg: dict) -> str:
+    return _env_api_key() or (cfg.get("api_key") or "").strip()
+
+
 def _read() -> dict:
     try:
         data = json.loads(PATH.read_text(encoding="utf-8"))
@@ -214,9 +222,10 @@ def resolve_models(task: str = "overview", model: str = "", cfg: dict | None = N
     """Return the ordered [primary, *fallbacks] model chain for a task, honoring any manual override."""
     route = TASK_ROUTES.get(task) or TASK_ROUTES["overview"]
     cfg = cfg if cfg is not None else _read()
+    managed = bool(_env_api_key())
 
     explicit = _clean_model_id(model)
-    saved = _clean_model_id(cfg.get("model") or "")
+    saved = "" if managed else _clean_model_id(cfg.get("model") or "")
     override = explicit if explicit and explicit != AUTO_MODEL else (saved if saved and saved != AUTO_MODEL else "")
 
     raw_chain = ([override] if override else []) + [route["model"], *route.get("fallbacks", [])]
@@ -226,7 +235,7 @@ def resolve_models(task: str = "overview", model: str = "", cfg: dict | None = N
         if cm and cm != AUTO_MODEL and cm not in deduped:
             deduped.append(cm)
 
-    raw_models = cfg.get("models") if isinstance(cfg.get("models"), list) else []
+    raw_models = [] if managed else (cfg.get("models") if isinstance(cfg.get("models"), list) else [])
     available = {_clean_model_id(str(m or "")) for m in raw_models if m}
     available.discard(AUTO_MODEL)
     if available:
@@ -253,19 +262,31 @@ def _routes_summary(cfg: dict) -> dict[str, dict]:
 def status() -> dict:
     """Safe connection summary for the UI (never exposes the API key)."""
     cfg = _read()
-    api_key = (cfg.get("api_key") or "").strip()
+    env_key = _env_api_key()
+    managed = bool(env_key)
+    api_key = env_key or (cfg.get("api_key") or "").strip()
     connected = bool(api_key)
-    model = _clean_model_id(cfg.get("model") or "") or (AUTO_MODEL if connected else "")
-    models = _available_models(cfg) if connected else []
-    routes = _routes_summary(cfg) if connected else {}
+    if managed:
+        model = AUTO_MODEL
+        models = list(GEMINI_STUDIO_MODELS)
+        routes = _routes_summary({"model": AUTO_MODEL, "models": models})
+        key_last4 = ""
+        checked_at = None
+    else:
+        model = _clean_model_id(cfg.get("model") or "") or (AUTO_MODEL if connected else "")
+        models = _available_models(cfg) if connected else []
+        routes = _routes_summary(cfg) if connected else {}
+        key_last4 = api_key[-4:] if len(api_key) >= 4 else ("****" if api_key else "")
+        checked_at = cfg.get("checked_at") if connected else None
 
     return {
         "connected": connected,
+        "managed": managed,
         "model": model if connected else "",
         "models": models,
         "routes": routes,
-        "key_last4": api_key[-4:] if len(api_key) >= 4 else ("****" if api_key else ""),
-        "checked_at": cfg.get("checked_at") if connected else None,
+        "key_last4": key_last4,
+        "checked_at": checked_at,
     }
 
 
@@ -468,9 +489,9 @@ def chat(
 ) -> tuple[str, str]:
     """Call Google AI Studio using task-based routing, automatic fallback, and short per-model cooldowns."""
     cfg = _read()
-    api_key = (cfg.get("api_key") or "").strip()
+    api_key = _effective_api_key(cfg)
     if not api_key:
-        raise AIError("No Google AI Studio API key is saved yet. Add your free key in Settings -> AI.")
+        raise AIError("AI is not enabled yet. Enable it in Settings -> AI.")
 
     route = TASK_ROUTES.get(task) or TASK_ROUTES["overview"]
     temp = route["temperature"] if temperature is None else temperature

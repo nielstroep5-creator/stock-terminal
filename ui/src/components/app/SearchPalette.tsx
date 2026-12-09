@@ -6,6 +6,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import type { SearchHit } from '@/lib/api'
+import { isCloudMode, useAbout } from '@/lib/about'
 import { NAV, SEARCH_PAGES } from '@/lib/nav'
 import { SETTING_INDEX } from '@/pages/Settings'
 import { Logo } from '@/components/app/Logo'
@@ -51,7 +52,9 @@ export function SearchPalette({ open, onOpenChange }: { open: boolean; onOpenCha
   const pages = low ? [...NAV, ...SEARCH_PAGES].filter((n) => `${n.label} ${n.words ?? ''}`.toLowerCase().includes(low)) : NAV
   const groupNames = useQuery({ queryKey: ['sector-names'], queryFn: () => api.get<{ sector: string; industry: string | null; n: number }[]>('/api/sectors/names'), enabled: open, staleTime: 600_000, retry: false })
   const groups = low.length >= 3 ? (groupNames.data ?? []).filter((g) => (g.industry ?? g.sector).toLowerCase().includes(low)).slice(0, 4) : []
-  const settings = low.length >= 2 ? SETTING_INDEX.filter((s) => s.text.toLowerCase().includes(low)).slice(0, 5) : []
+  const about = useAbout()
+  const isCloud = isCloudMode(about.data)
+  const settings = low.length >= 2 ? SETTING_INDEX.filter((s) => (!isCloud || !s.localOnly) && s.text.toLowerCase().includes(low)).slice(0, 5) : []
   const recent = useRecent()
   // a number ("p/e", "dividend yield", "roic"): the Screener sorted by it
   const fieldList = useQuery({ queryKey: ['screener-fields'], queryFn: () => api.get<{ key: string; label: string; group: string; tip: string }[]>('/api/screener/fields'), enabled: open, staleTime: Infinity, retry: false })

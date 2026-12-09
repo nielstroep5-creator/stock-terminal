@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { TabLinks } from '@/components/ui/tabs'
-import { api } from '@/lib/api'
+import { api, downloadExport } from '@/lib/api'
 import { tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
@@ -111,8 +111,9 @@ export function TaxPage() {
   const save = async (format: 'pdf' | 'csv') => {
     setSaving(true)
     try {
-      const j = await api.post<{ path: string }>('/api/tax/export', { year: y, format, page: { blocks } })
-      toast(<>Saved: {j.path} <button type="button" className="font-semibold underline" onClick={() => void api.post('/api/reveal', { path: j.path }).catch(() => {})}>Show in folder</button></>)
+      const j = await downloadExport('/api/tax/export', { year: y, format, page: { blocks } }, `Box3-${y}.${format}`)
+      if (j.downloaded) toast(`Downloaded: ${j.filename}`)
+      else if (j.path) toast(<>Saved: {j.path} <button type="button" className="font-semibold underline" onClick={() => void api.post('/api/reveal', { path: j.path }).catch(() => {})}>Show in folder</button></>)
     } catch (e) {
       toast(`Could not save: ${e instanceof Error ? e.message : e}`)
     } finally {

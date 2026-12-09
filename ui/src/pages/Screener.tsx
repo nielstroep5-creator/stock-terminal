@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
-import { api } from '@/lib/api'
+import { api, downloadExport } from '@/lib/api'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
@@ -323,8 +323,10 @@ export function ScreenerPage() {
     const cell = (f: Field, v: unknown) => (f.fmt === 'text' ? (v ?? '') : !has(v) ? '' : f.fmt === 'pct' ? +(v * 100).toFixed(4) : +v.toFixed(4))
     const text = [['Ticker', 'Company', ...cols.map((c) => c.label + (c.fmt === 'pct' ? ' (%)' : ''))].map(q).join(','), ...hits.map((r) => [r.ticker, niceName(r.name), ...cols.map((c) => cell(c, r[c.key]))].map(q).join(','))].join('\r\n')
     try {
-      const j = await api.post<{ path: string }>('/api/export', { kind: 'csv', name: `Screener ${name || 'results'} ${new Date().toISOString().slice(0, 10)}`, data: text })
-      toast(<>Saved {hits.length} rows: {j.path} <button type="button" className="font-semibold underline" onClick={() => void api.post('/api/reveal', { path: j.path }).catch(() => {})}>Show in folder</button></>)
+      const fileName = `Screener ${name || 'results'} ${new Date().toISOString().slice(0, 10)}`
+      const j = await downloadExport('/api/export', { kind: 'csv', name: fileName, data: text }, `${fileName}.csv`)
+      if (j.downloaded) toast(`Downloaded ${hits.length} rows (${j.filename})`)
+      else if (j.path) toast(<>Saved {hits.length} rows: {j.path} <button type="button" className="font-semibold underline" onClick={() => void api.post('/api/reveal', { path: j.path }).catch(() => {})}>Show in folder</button></>)
     } catch (e) {
       toast('Could not save: ' + (e instanceof Error ? e.message : 'unknown error'))
     }
