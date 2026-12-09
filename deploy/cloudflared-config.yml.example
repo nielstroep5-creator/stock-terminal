@@ -1,0 +1,27 @@
+# Example Cloudflare Tunnel config (`/etc/cloudflared/config.yml`) for Stock Terminal.
+# Zero open inbound firewall ports, free HTTPS/HTTP3, IPv6-only VM friendly ($0 external IPv4).
+#
+# Setup on your VM:
+#   1. Install cloudflared: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
+#   2. Authenticate & create a tunnel:
+#        cloudflared tunnel login
+#        cloudflared tunnel create stock-terminal
+#        cloudflared tunnel route dns stock-terminal app.example.com
+#   3. Copy this file to /etc/cloudflared/config.yml, replace <TUNNEL_UUID> and app.example.com.
+#   4. Install as a service: sudo cloudflared service install && sudo systemctl enable --now cloudflared
+#
+# Optional Cloudflare Zero Trust Access (private gate while building):
+#   In Cloudflare Zero Trust -> Access -> Applications -> Add Self-hosted application -> app.example.com
+#   Add an Allow policy with your email(s). To launch publicly later, disable the Access app and set
+#   STOCKTERMINAL_INVITE_ONLY=0 in /etc/stockterminal.env.
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
+
+ingress:
+  - hostname: app.example.com
+    service: http://127.0.0.1:8765
+    originRequest:
+      noTLSVerify: false
+      connectTimeout: 10s
+  - service: http_status:404

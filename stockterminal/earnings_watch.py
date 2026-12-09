@@ -530,18 +530,28 @@ def _save(conn, row, **changes):
 
 def run(now=None, say=print, fast=FAST_MIN, slow=SLOW_MIN):
     """One pass: plan, ask the SEC / Yahoo for the reports that are due, load filings, alert. Returns what happened."""
-    from . import settings, update
+    from . import auth, config, db, settings, update
     now = now or _now()
+    cloud = config.is_cloud()
     conn = update.connect()
     done = []
+    alert_rows = []
     try:
         plan(conn, now)
         try:                                         # price limits and big moves while markets are open (alerts.py)
             from . import alerts
-            alerts.check_live(now, say=say)
+            if not cloud:
+                alerts.check_live(now, say=say)
+            else:
+                for uid in auth.list_user_ids():
+                    with auth.as_user(uid):
+                        try:
+                            alerts.check_live(now, say=lambda m, u=uid: say(f"[{u}] {m}"))
+                        except Exception as e:  # noqa: BLE001
+                            say(f"[{uid}] prices: failed: {e}")
         except Exception as e:  # noqa: BLE001  never stops the watch
             say(f"prices: failed: {e}")
-        if not settings.read().get("earnings_watch", True):
+        if not cloud and not settings.read().get("earnings_watch", True):
             return done
         today = now.astimezone(NY).date()
         active = [r for r in rows(conn, (today - dt.timedelta(days=2)).isoformat()) if not r["done"]]
@@ -595,20 +605,50 @@ def run(now=None, say=print, fast=FAST_MIN, slow=SLOW_MIN):
                         from . import analyst
                         update.step(conn, t, "analyst", lambda: analyst.load_analyst(conn, t))   # surprises table
             changed = before != (json.dumps(row["result"], sort_keys=True), json.dumps(row.get("official"), sort_keys=True))
-            a = _alert(conn, row, now, say) if summary(row) and (changed or not row["alerted"]) else None
-            if a:
-                say(f"{t}: alert {a}")
-                if a == "new":
-                    _save(conn, row, alerted=_iso(now))
+            if summary(row) and (changed or not row["alerted"]):
+                if not cloud:
+                    a = _alert(conn, row, now, say)
+                    if a:
+                        say(f"{t}: alert {a}")
+                        if a == "new":
+                            _save(conn, row, alerted=_iso(now))
+                else:
+                    alert_rows.append(row)
             if row["filed_at"] and (row["result"] or {}).get("eps_act") is not None:
                 _save(conn, row, done=_iso(now))
         # phone: the new results message, and one that could not go earlier (no internet, quiet hours)
         from . import alerts
-        rules, _ = alerts.config()
-        problems = []
-        n = alerts.send_pending(conn, rules, now.astimezone().replace(tzinfo=None), problems)
-        if n or (problems and done):
-            say(f"phone: {n} sent" + (f", problems: {'; '.join(problems)}" if problems else ""))
+        if not cloud:
+            rules, _ = alerts.config()
+            problems = []
+            n = alerts.send_pending(conn, rules, now.astimezone().replace(tzinfo=None), problems)
+            if n or (problems and done):
+                say(f"phone: {n} sent" + (f", problems: {'; '.join(problems)}" if problems else ""))
+        else:
+            local_now = now.astimezone().replace(tzinfo=None)
+            alerted_any = set()
+            for uid in auth.list_user_ids():
+                with auth.as_user(uid):
+                    uconn = db.personal_conn(uid)
+                    try:
+                        for row in alert_rows:
+                            a = _alert(uconn, row, now, lambda m, u=uid: say(f"[{u}] {m}"))
+                            if a:
+                                say(f"[{uid}] {row['ticker']}: alert {a}")
+                                if a == "new":
+                                    alerted_any.add((row["ticker"], row["date"]))
+                        rules, _ = alerts.config()
+                        problems = []
+                        n = alerts.send_pending(uconn, rules, local_now, problems)
+                        if n or (problems and done):
+                            say(f"[{uid}] phone: {n} sent" + (f", problems: {'; '.join(problems)}" if problems else ""))
+                    except Exception as e:  # noqa: BLE001
+                        say(f"[{uid}] alerts failed: {e}")
+                    finally:
+                        uconn.close()
+            for row in alert_rows:
+                if (row["ticker"], row["date"]) in alerted_any:
+                    _save(conn, row, alerted=_iso(now))
     finally:
         conn.close()
     return done

@@ -9,14 +9,21 @@ import datetime as dt
 import threading
 import time
 
-TTL = 30            # seconds a quote stays cached
+TTL = 30            # seconds a quote stays cached in local mode
+CLOUD_TTL = 60      # seconds a quote stays cached in cloud mode (shared across all visitors)
 URL = "https://query1.finance.yahoo.com/v7/finance/quote"
 SESSIONS = {"PRE": "pre", "PREPRE": "pre", "POST": "post", "POSTPOST": "post", "OVERNIGHT": "overnight"}
 
 _cache = {}         # ticker -> (fetched_at, quote or None)
+_inflight: dict[str, threading.Event] = {}   # single-flight coalescing per ticker
 _lock = threading.Lock()
 _data = None
 _health = {"ok": 0.0, "fail": 0.0}   # when Yahoo last answered / last gave no answer (top bar: live or offline)
+
+
+def _ttl():
+    from . import config
+    return CLOUD_TTL if config.is_cloud() else TTL
 
 
 def status():
@@ -131,32 +138,63 @@ def _pct(v):
 
 
 def get_quotes(tickers, refresh=False):
-    """{ticker: quote or None}. Never raises; cached for TTL seconds (refresh=True bypasses the cache)."""
-    tickers = [t.upper() for t in tickers if t]
+    """{ticker: quote or None}. Never raises; cached for _ttl() seconds with in-flight request coalescing
+    so concurrent visitors asking for the same symbols share one Yahoo call (refresh=True bypasses cache)."""
+    tickers = list(dict.fromkeys(t.upper() for t in tickers if t))
+    if not tickers:
+        return {}
+    ttl = _ttl()
     now = time.time()
+    wait_events = []
+    mine = []
+
     with _lock:
-        need = [t for t in tickers if refresh or t not in _cache or now - _cache[t][0] > TTL]
-    if need and _health["fail"] > _health["ok"] and now - _health["fail"] < 20:
-        need = []                                  # Yahoo gave nothing seconds ago (offline): don't wait again
-    if need:
-        syms = {t: yahoo_symbol(t) for t in need}
-        plain, answered = _fetch_many_ex(list(syms.values()), False)
-        # an unknown ticker (a typo, a delisted company) gets an empty answer: Yahoo is still there, so the
-        # app is not offline (it used to say "Offline" and skip live prices for 20 seconds)
-        _health["ok" if plain or answered else "fail"] = time.time()
-        # the overnight call is only needed outside the day sessions (Yahoo reports POSTPOST/PREPRE/CLOSED
-        # there without the flag); during pre / regular / post one request is enough
-        night = {}
-        if not plain or any(q.get("marketState") not in ("PRE", "REGULAR", "POST") for q in plain.values()):
-            night = _fetch_many(list(syms.values()), True)
-        with _lock:
-            for t, s in syms.items():
-                try:
-                    q = _build(plain.get(s), night.get(s)) if (s in plain or s in night) else None
-                except Exception:
-                    q = None
-                # failures are cached briefly too, so a dead connection does not stall every request
-                _cache[t] = (now if q else now - TTL + 10, q)
+        offline_recent = _health["fail"] > _health["ok"] and now - _health["fail"] < 20
+        if not offline_recent:
+            for t in tickers:
+                stale = refresh or t not in _cache or now - _cache[t][0] > ttl
+                if not stale:
+                    continue
+                if t in _inflight and not refresh:
+                    wait_events.append(_inflight[t])
+                else:
+                    mine.append(t)
+            my_ev = threading.Event() if mine else None
+            if my_ev is not None:
+                for t in mine:
+                    _inflight[t] = my_ev
+
+    if mine:
+        try:
+            syms = {t: yahoo_symbol(t) for t in mine}
+            plain, answered = _fetch_many_ex(list(syms.values()), False)
+            # an unknown ticker (a typo, a delisted company) gets an empty answer: Yahoo is still there, so the
+            # app is not offline (it used to say "Offline" and skip live prices for 20 seconds)
+            _health["ok" if plain or answered else "fail"] = time.time()
+            # the overnight call is only needed outside the day sessions (Yahoo reports POSTPOST/PREPRE/CLOSED
+            # there without the flag); during pre / regular / post one request is enough
+            night = {}
+            if not plain or any(q.get("marketState") not in ("PRE", "REGULAR", "POST") for q in plain.values()):
+                night = _fetch_many(list(syms.values()), True)
+            done_at = time.time()
+            with _lock:
+                for t, s in syms.items():
+                    try:
+                        q = _build(plain.get(s), night.get(s)) if (s in plain or s in night) else None
+                    except Exception:
+                        q = None
+                    # failures are cached briefly too, so a dead connection does not stall every request
+                    _cache[t] = (done_at if q else done_at - ttl + 10, q)
+        finally:
+            with _lock:
+                for t in mine:
+                    if _inflight.get(t) is my_ev:
+                        _inflight.pop(t, None)
+            my_ev.set()
+
+    for ev in wait_events:
+        ev.wait(timeout=15)
+
     with _lock:
         return {t: _cache.get(t, (0, None))[1] for t in tickers}
 
@@ -167,6 +205,7 @@ def get_quote(ticker, refresh=False):
 
 def cached(ticker):
     """Quote from the cache only (no network), or None."""
+    ttl = _ttl()
     with _lock:
         hit = _cache.get(ticker.upper())
-    return hit[1] if hit and time.time() - hit[0] <= TTL * 4 else None
+    return hit[1] if hit and time.time() - hit[0] <= ttl * 4 else None
