@@ -9,4 +9,3 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels: Cloud-first Phase 2: user accounts, Google OAuth & per-user data isolation (stockterminal/auth.py, db.py, settings.py, trading212.py, server.py, ui/) - since 2026-12-09
