@@ -9,4 +9,3 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels: AI overview via Google Colab (stockterminal/ai.py, ai_context.py, colab/, ui/src/components/app/AiOverview.tsx, Settings.tsx) - since 2026-12-08
