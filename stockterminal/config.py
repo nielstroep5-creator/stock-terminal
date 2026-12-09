@@ -15,6 +15,21 @@ FROZEN = bool(getattr(sys, "frozen", False))          # True in the installed ap
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 
 
+def app_mode() -> str:
+    """Runtime mode: 'cloud' when STOCKTERMINAL_MODE=cloud (or STOCKTERMINAL_ALLOWED_HOSTS is set
+    without an explicit STOCKTERMINAL_MODE=local), otherwise 'local'."""
+    explicit = os.environ.get("STOCKTERMINAL_MODE", "").strip().lower()
+    if explicit in ("cloud", "local"):
+        return explicit
+    if not FROZEN and os.environ.get("STOCKTERMINAL_ALLOWED_HOSTS", "").strip():
+        return "cloud"
+    return "local"
+
+
+def is_cloud() -> bool:
+    return app_mode() == "cloud"
+
+
 def _user_data_dir():
     if sys.platform == "win32":
         return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Stock Terminal" / "data"

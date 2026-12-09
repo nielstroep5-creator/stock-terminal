@@ -1069,7 +1069,90 @@ def cloud_mode():
                     assert tbls == {"pf_watchlists"}, f"personal included non-pf tables: {tbls}"
             finally:
                 chk.close()
-    return "server_url validation and full / slim / personal online SQLite backups ok"
+    # Cloud mode lockdown: STOCKTERMINAL_MODE=cloud + STOCKTERMINAL_AI_KEY (pure ASGI, zero extra deps)
+    import asyncio
+    from . import ai, config
+    from .app import server as srv
+
+    def _asgi(method: str, path: str, body: dict | None = None):
+        raw_body = json.dumps(body).encode("utf-8") if body is not None else b""
+        hdrs = [(b"host", b"127.0.0.1:8765")]
+        if body is not None:
+            hdrs.append((b"content-type", b"application/json"))
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+                 "scheme": "http", "path": path, "raw_path": path.encode("ascii"), "query_string": b"",
+                 "headers": hdrs, "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8765)}
+        sent = {"done": False}
+        out = {"status": 0, "headers": {}, "body": bytearray()}
+
+        async def receive():
+            if not sent["done"]:
+                sent["done"] = True
+                return {"type": "http.request", "body": raw_body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(msg):
+            if msg["type"] == "http.response.start":
+                out["status"] = msg["status"]
+                out["headers"] = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in msg.get("headers", [])}
+            elif msg["type"] == "http.response.body":
+                out["body"].extend(msg.get("body", b""))
+
+        asyncio.run(srv.app(scope, receive, send))
+        return out["status"], out["headers"], bytes(out["body"])
+
+    old_mode = os.environ.get("STOCKTERMINAL_MODE")
+    old_ai_key = os.environ.get("STOCKTERMINAL_AI_KEY")
+    try:
+        os.environ["STOCKTERMINAL_MODE"] = "cloud"
+        os.environ["STOCKTERMINAL_AI_KEY"] = "AIzaSyCloudManagedEnvKey1234"
+        assert config.app_mode() == "cloud" and config.is_cloud()
+        ai_st = ai.status()
+        assert ai_st["connected"] and ai_st["managed"] and ai_st["key_last4"] == "" and ai_st["model"] == "auto"
+
+        st_code, hdrs, raw = _asgi("GET", "/api/about")
+        assert st_code == 200
+        assert hdrs.get("x-content-type-options") == "nosniff"
+        assert hdrs.get("x-frame-options") == "DENY"
+        ab = json.loads(raw.decode("utf-8"))
+        assert ab["mode"] == "cloud" and ab["kind"] == "cloud server" and ab["data_dir"] == ""
+
+        # Local-only endpoints are disabled in cloud mode
+        for method, path, body in (
+            ("POST", "/api/data/open-folder", None),
+            ("POST", "/api/reveal", {"path": "x"}),
+            ("GET", "/api/app/update", None),
+            ("POST", "/api/app/update", None),
+            ("GET", "/api/data/setup", None),
+            ("POST", "/api/load-index/popular", None),
+            ("GET", "/api/report", None),
+            ("PUT", "/api/ai/connect", {"api_key": "x"}),
+            ("PUT", "/api/ai/model", {"model": "gemini-4-hydrogen"}),
+        ):
+            code, _, _ = _asgi(method, path, body)
+            assert code == 404, f"expected 404 in cloud mode for {method} {path}, got {code}"
+
+        # Cloud export streams a direct browser download instead of writing to server disk
+        code, hdrs, raw = _asgi("POST", "/api/export", {"kind": "csv", "name": "Test Export", "data": "a,b\n1,2"})
+        assert code == 200
+        assert "attachment" in (hdrs.get("content-disposition") or "")
+        assert b"a,b" in raw
+
+        # Server-only settings cannot be overwritten in cloud mode
+        before_sec = st.read()["sec_email"]
+        code, _, _ = _asgi("PUT", "/api/settings", {"sec_email": "attacker@example.com"})
+        assert code == 200 and st.read()["sec_email"] == before_sec
+    finally:
+        if old_mode is None:
+            os.environ.pop("STOCKTERMINAL_MODE", None)
+        else:
+            os.environ["STOCKTERMINAL_MODE"] = old_mode
+        if old_ai_key is None:
+            os.environ.pop("STOCKTERMINAL_AI_KEY", None)
+        else:
+            os.environ["STOCKTERMINAL_AI_KEY"] = old_ai_key
+
+    return "server_url validation, cloud-mode lockdown/exports/env AI key, and online SQLite backups ok"
 
 
 def fast_read_snapshots():
@@ -1319,6 +1402,204 @@ def split_raw_db():
     return "fresh two-file DB, legacy single-file fallback, splitdb migration, server isolation and backups ok"
 
 
+def ai_overview_checks():
+    """AI overview context builder, Google AI Studio client, secret masking, caching and report scrubbing (offline)."""
+    import sqlite3
+    import tempfile
+    from unittest.mock import patch
+    from stockterminal import ai, ai_context, db, report
+
+    # 1. Structured + think-tag + fallback parsing
+    parsed = ai.parse_overview('<think>checking numbers</think>\n```json\n{"headline":"Solid compounder","snapshot":"Growing 15%.","valuation":"22x PE.","strengths":["High ROIC"],"risks":["Customer concentration"],"catalysts":["New product launch"]}\n```')
+    assert not parsed["raw"] and parsed["headline"] == "Solid compounder" and parsed["strengths"] == ["High ROIC"]
+    fallback = ai.parse_overview("Plain prose summary without JSON.")
+    assert fallback["raw"] and "Plain prose summary" in fallback["snapshot"]
+
+    # 2. Context builder + ai_cache + Google AI Studio direct routing & secret masking
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(db.SCHEMA)
+    conn.execute(
+        "INSERT INTO companies (cik, ticker, name, exchange, sector, industry, employees, description) "
+        "VALUES (101, 'ACME', 'Acme Corp', 'NASDAQ', 'Technology', 'Software', 5000, 'Cloud analytics platform.')"
+    )
+    conn.executemany(
+        "INSERT INTO prices (ticker, date, close) VALUES ('ACME', ?, ?)",
+        [("2025-12-01", 80.0), ("2026-11-30", 118.0), ("2026-12-01", 120.0)],
+    )
+    conn.execute(
+        "INSERT INTO valuation_daily (ticker, date, close, market_cap, pe_ttm, ev_ebitda_ttm, pfcf_ttm) "
+        "VALUES ('ACME', '2026-12-01', 120.0, 24e9, 24.0, 18.5, 22.0)"
+    )
+    conn.executemany(
+        "INSERT INTO financials (cik, item, period_type, fiscal_year, end_date, value, unit) VALUES (101, ?, ?, ?, ?, ?, 'USD')",
+        [
+            ("revenue", "TTM", 2026, "2026-09-30", 5e9),
+            ("net_income", "TTM", 2026, "2026-09-30", 1e9),
+            ("fcf", "TTM", 2026, "2026-09-30", 1.1e9),
+            ("cash_and_sti", "Q", 2026, "2026-09-30", 3e9),
+            ("total_debt", "Q", 2026, "2026-09-30", 1e9),
+            ("revenue", "FY", 2025, "2025-12-31", 4.5e9),
+        ],
+    )
+    conn.execute(
+        "INSERT INTO metrics (cik, metric, period_type, fiscal_year, end_date, value) "
+        "VALUES (101, 'revenue_yoy', 'TTM', 2026, '2026-09-30', 0.16)"
+    )
+    conn.execute(
+        "INSERT INTO segment_financials (cik, breakdown, member_key, member_label, in_partition, item, period_type, fiscal_year, end_date, value) "
+        "VALUES (101, 'product', 'cloud', 'Cloud', 1, 'revenue', 'FY', 2025, '2025-12-31', 3.5e9)"
+    )
+    conn.execute(
+        "INSERT INTO news_cache (symbol, data, fetched) VALUES ('ACME', ?, 1700000000)",
+        (json.dumps([{"title": "Acme launches AI suite", "published": "2026-11-28T12:00:00Z", "source": "Reuters"}]),),
+    )
+    conn.commit()
+
+    ctx1 = ai_context.build(conn, "ACME")
+    assert ctx1["has_data"] and ctx1["packet"]["valuation"]["pe_ttm"] == "24.0x"
+    assert any("Acme launches AI suite" in h for h in ctx1["packet"]["recent_news"])
+
+    class _Resp:
+        def __init__(self, status_code, data):
+            self.status_code = status_code
+            self._data = data
+            self.text = json.dumps(data) if isinstance(data, dict) else str(data)
+        def json(self):
+            if not isinstance(self._data, dict):
+                raise ValueError("not json")
+            return self._data
+
+    old_path = ai.PATH
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            ai.PATH = Path(tmp) / "ai.json"
+            assert not ai.status()["connected"]
+
+            calls = {"models": [], "mode": "cascade"}
+            def _fake_get(url, headers=None, timeout=None):
+                assert url == ai.GEMINI_STUDIO_MODELS_URL
+                assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
+                # Includes noisy image/audio/robotics/legacy models to verify strict filtering to the curated 6
+                return _Resp(200, {"data": [
+                    {"id": "models/gemini-2.5-flash-preview-tts"},
+                    {"id": "models/gemini-3-pro-image"},
+                    {"id": "models/gemini-robotics-er-2-preview"},
+                    {"id": "models/lyria-3.5"},
+                    {"id": "models/gemini-4-hydrogen"},
+                    {"id": "models/gemini-3.6-flash"},
+                    {"id": "models/gemini-3.5-flash"},
+                    {"id": "models/gemini-3.5-flash-lite"},
+                    {"id": "models/gemma-4-31b-it"},
+                    {"id": "models/gemma-4-26b-a4b-it"},
+                ]})
+
+            def _fake_post(url, headers=None, json=None, timeout=None):
+                body = json or {}
+                m = body.get("model") or ""
+                calls["models"].append(m)
+                assert url == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+                assert "/v1/chat/completions" not in url
+                assert headers.get("Authorization") == "Bearer AIzaSyFakeFreeKey9999"
+                assert body.get("max_tokens", 0) >= 8192
+                if calls["mode"] == "cascade":
+                    if m == "gemini-3.5-flash-lite":
+                        return _Resp(429, {"error": {"message": "Quota exceeded"}})
+                    if m == "gemma-4-31b-it":
+                        return _Resp(503, {"error": {"message": "Model overloaded"}})
+                    if m == "gemma-4-26b-a4b-it":
+                        raise ai.requests.Timeout("stalled")
+                    if m == "gemini-3.5-flash":
+                        return _Resp(200, {"model": m, "choices": [{"message": {"content": ""}}]})
+                if calls["mode"] == "auth_fail":
+                    return _Resp(401, {"error": {"message": "Invalid key"}})
+                if calls["mode"] == "hydrogen_retry" and m == "gemini-4-hydrogen" and "reasoning_effort" in body:
+                    assert body["reasoning_effort"] == "low"
+                    return _Resp(400, {"error": {"message": "reasoning_effort unsupported"}})
+                return _Resp(200, {
+                    "model": m,
+                    "choices": [{
+                        "message": {
+                            "content": '{"headline":"Strong cloud growth at 24x P/E.","snapshot":"Revenue reached $5.00B (+16.0% YoY).","valuation":"Trades at 24.0x P/E and 18.5x EV/EBITDA.","strengths":["$2.00B net cash balance sheet"],"risks":["Single-product concentration"],"catalysts":["Acme launches AI suite"]}'
+                        }
+                    }],
+                })
+
+            with patch.object(ai.requests, "get", side_effect=_fake_get), patch.object(ai.requests, "post", side_effect=_fake_post):
+                st = ai.connect(api_key="AIzaSyFakeFreeKey9999")
+                assert st["connected"] and st["model"] == "auto"
+                assert st["models"] == ai.GEMINI_STUDIO_MODELS  # exact ranked list, zero audio/image/robotics junk
+                assert st["routes"]["overview"]["model"] == "gemini-3.5-flash-lite"
+                assert st["key_last4"] == "9999" and "AIzaSyFakeFreeKey9999" not in json.dumps(st)
+
+                # Uncached overview reports the routed primary model (not 'auto')
+                before = ai.get_overview("ACME", conn=conn)
+                assert before["connected"] and not before["cached"] and before["model"] == "gemini-3.5-flash-lite"
+
+                # Full cascade: 429 -> 503 -> timeout -> empty reply -> succeeds on gemini-3.6-flash
+                gen = ai.generate_overview("ACME", conn=conn)
+                assert gen["cached"] and gen["model"] == "gemini-3.6-flash"
+                assert calls["models"] == [
+                    "gemini-3.5-flash-lite",
+                    "gemma-4-31b-it",
+                    "gemma-4-26b-a4b-it",
+                    "gemini-3.5-flash",
+                    "gemini-3.6-flash",
+                ]
+                assert gen["overview"]["headline"] == "Strong cloud growth at 24x P/E."
+
+                # Cooldown skips the 4 failed models immediately on the next call (hits gemini-3.6-flash directly)
+                calls["models"].clear()
+                gen_cool = ai.generate_overview("ACME", conn=conn)
+                assert gen_cool["model"] == "gemini-3.6-flash" and calls["models"] == ["gemini-3.6-flash"]
+
+                # 401 auth error fails fast without walking the fallback chain
+                ai.clear_cooldowns()
+                calls["models"].clear()
+                calls["mode"] = "auth_fail"
+                try:
+                    ai.generate_overview("ACME", conn=conn)
+                    raise AssertionError("expected AIError on 401")
+                except ai.AIError:
+                    assert calls["models"] == ["gemini-3.5-flash-lite"]
+
+                # Manual override to gemini-4-hydrogen + reasoning_effort retry + refresh keeps override
+                st_sw = ai.set_model("gemini-4-hydrogen")
+                assert st_sw["model"] == "gemini-4-hydrogen" and st_sw["routes"]["overview"]["model"] == "gemini-4-hydrogen"
+                st_ref = ai.refresh_models()
+                assert st_ref["model"] == "gemini-4-hydrogen" and st_ref["models"] == ai.GEMINI_STUDIO_MODELS
+                calls["models"].clear()
+                calls["mode"] = "hydrogen_retry"
+                gen2 = ai.generate_overview("ACME", conn=conn)
+                assert gen2["model"] == "gemini-4-hydrogen" and calls["models"] == ["gemini-4-hydrogen", "gemini-4-hydrogen"]
+
+                # Switching back to auto restores task-based routing
+                st_auto = ai.set_model("auto")
+                assert st_auto["model"] == "auto" and st_auto["routes"]["overview"]["model"] == "gemini-3.5-flash-lite"
+
+                cached = ai.get_overview("ACME", conn=conn)
+                assert cached["cached"] and not cached["data_changed"]
+
+                # Changing stored revenue flips data_changed to True
+                conn.execute("UPDATE financials SET value = 6e9 WHERE cik=101 AND item='revenue' AND period_type='TTM'")
+                conn.commit()
+                stale = ai.get_overview("ACME", conn=conn)
+                assert stale["cached"] and stale["data_changed"]
+
+                disc = ai.disconnect()
+                assert not disc["connected"]
+    finally:
+        ai.clear_cooldowns()
+        ai.PATH = old_path
+        conn.close()
+
+    # 3. Problem-report scrubber strips auth tokens and secrets
+    scrubbed = report.scrub('Authorization: Bearer secret12345678 ya29.a0AfH6SMabcdef12345 1//0gRefreshTokenSecretValue12345 "api_key": "AIzaSyTopSecret9999"')
+    for leak in ("secret12345678", "ya29.a0AfH6SM", "1//0gRefreshToken", "AIzaSyTopSecret9999"):
+        assert leak not in scrubbed, f"report.scrub leaked {leak!r}: {scrubbed}"
+
+    return "context packet, task routing, 429/503/timeout/empty fallback + cooldowns, auth fail-fast, ai_cache staleness and scrubbing ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -1346,6 +1627,7 @@ def main():
     check("cloud server mode and backup helper (offline)", cloud_mode)
     check("fast read layer and snapshots (made-up companies)", fast_read_snapshots)
     check("split hot/cold database (offline)", split_raw_db)
+    check("AI overview via Google AI Studio (offline)", ai_overview_checks)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

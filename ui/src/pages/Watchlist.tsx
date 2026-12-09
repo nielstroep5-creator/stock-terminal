@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Hint } from '@/components/ui/tooltip'
 import { useStockPrefs } from '@/lib/alerts'
-import { api } from '@/lib/api'
+import { api, downloadExport } from '@/lib/api'
 import type { SearchHit } from '@/lib/api'
 import { big, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
@@ -357,7 +357,12 @@ export function WatchlistPage() {
     else on.add(k)
     setPref('ui2', 'wl_cols', COLS.map((c) => c.k).filter((x) => on.has(x)).join(',') || 'price')
   }
-  const doExport = () => act(async () => { setMenu(false); setSaved((await api.post<{ path: string }>(`/api/watchlists/${lid}/export`)).path) })
+  const doExport = () => act(async () => {
+    setMenu(false)
+    const j = await downloadExport(`/api/watchlists/${lid}/export`, undefined, 'watchlist.csv')
+    if (j.downloaded) toast(`Downloaded: ${j.filename}`)
+    else if (j.path) setSaved(j.path)
+  })
   const doImport = async () => {
     try {
       const j = await api.post<Lists & { added: number; found: number; unknown: string[] }>(`/api/watchlists/${lid}/import`, { text: imp })

@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Segmented } from '@/components/ui/segmented'
 import { IconToggle } from '@/components/ui/toggle'
 import { Hint } from '@/components/ui/tooltip'
-import { api } from '@/lib/api'
+import { api, downloadExport } from '@/lib/api'
 import type { SearchHit } from '@/lib/api'
 import { niceName } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
@@ -285,8 +285,10 @@ export function ComparePage() {
     const data = kind === 'png' ? await ex?.png() : ex?.csv()
     if (!ex || !data) return
     try {
-      const j = await api.post<{ path: string }>('/api/export', { kind, name: `Compare ${ex.title.replace(/[·]/g, '-')} ${new Date().toISOString().slice(0, 10)}`, data })
-      toast(<>Saved: {j.path} <button type="button" className="font-semibold underline" onClick={() => void api.post('/api/reveal', { path: j.path }).catch(() => {})}>Show in folder</button></>)
+      const name = `Compare ${ex.title.replace(/[·]/g, '-')} ${new Date().toISOString().slice(0, 10)}`
+      const j = await downloadExport('/api/export', { kind, name, data }, `${name}.${kind}`)
+      if (j.downloaded) toast(`Downloaded: ${j.filename}`)
+      else if (j.path) toast(<>Saved: {j.path} <button type="button" className="font-semibold underline" onClick={() => void api.post('/api/reveal', { path: j.path }).catch(() => {})}>Show in folder</button></>)
     } catch (e) {
       toast('Could not save: ' + (e instanceof Error ? e.message : 'unknown error'))
     }

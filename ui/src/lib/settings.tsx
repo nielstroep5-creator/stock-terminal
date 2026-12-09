@@ -21,6 +21,7 @@ export type Settings = {
   logo_style: 'plain' | 'dark' | 'soft' | 'round'
   update_check: boolean
   server_url: string
+  ai_auto_overview: boolean
   prefs: Record<string, PrefValue | Record<string, PrefValue>>
 }
 
@@ -127,7 +128,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   if (failed)
     return (
       <div className="flex h-screen items-center justify-center p-8 text-center text-muted-foreground">
-        The app could not read its settings. Close Stock Terminal and start it again.
+        Could not load settings. Reload the page to try again.
       </div>
     )
   if (!value) return null

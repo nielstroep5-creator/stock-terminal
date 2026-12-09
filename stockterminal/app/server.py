@@ -12,11 +12,11 @@ import time
 from pathlib import Path
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import alerts, allocation, analysis, costs, db, quality, dividends, etf, events, intraday, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
+from .. import ai, alerts, allocation, analysis, config, costs, db, quality, dividends, etf, events, intraday, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
 from ..config import DATA_DIR, DB_PATH, ROOT, module_cmd
 from ..mapping import INDUSTRY_SIC, ITEMS
 from ..metrics import NEEDS_POSITIVE_BASE
@@ -51,6 +51,49 @@ def _allowed_hosts():
     return hosts
 
 
+_CLOUD_LOCKED_SETTINGS = {"sec_email", "server_url", "daily_update", "earnings_watch", "update_check"}
+_RATE_LOCK = threading.Lock()
+_RATE_HITS: dict[tuple[str, str], list[float]] = {}
+
+
+def _require_local() -> None:
+    if config.is_cloud():
+        raise HTTPException(404, "Not available in cloud mode.")
+
+
+def _client_ip(request: Request) -> str:
+    for hdr in ("cf-connecting-ip", "x-forwarded-for"):
+        val = request.headers.get(hdr, "").strip()
+        if val:
+            return val.split(",")[0].strip()[:64]
+    return (request.client.host if request.client else "") or "unknown"
+
+
+def _rate_limit(bucket: str, key: str, limit: int, window_sec: float) -> None:
+    now = time.monotonic()
+    cutoff = now - window_sec
+    with _RATE_LOCK:
+        hits = [t for t in _RATE_HITS.get((bucket, key), []) if t > cutoff]
+        if len(hits) >= limit:
+            _RATE_HITS[(bucket, key)] = hits
+            raise HTTPException(429, "Too many requests right now. Please wait a moment and try again.")
+        hits.append(now)
+        _RATE_HITS[(bucket, key)] = hits
+
+
+def _download_response(filename: str, raw: bytes, media_type: str) -> Response:
+    safe = re.sub(r'["\\\r\n]+', "_", filename)
+    return Response(
+        content=raw,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe}"',
+            "X-Export-Filename": safe,
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @app.middleware("http")
 async def only_this_app(request, call_next):
     """The server answers only the app itself (and explicitly allowed cloud hostnames): a web page elsewhere that
@@ -60,7 +103,11 @@ async def only_this_app(request, call_next):
     origin = request.headers.get("origin")
     if (host and _host_of(host) not in allowed) or (origin and origin != "null" and _host_of(origin) not in allowed):
         return Response("Only the Stock Terminal app itself can use this server.", status_code=403)
-    return await call_next(request)
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    return resp
 db.connect().close()  # apply schema migrations / name cleanup once at startup
 try:
     alerts.migrate_settings()  # per-stock alert settings of before 2026-11-18 -> one key per stock (alerts.py)
@@ -539,18 +586,22 @@ async def _server_error(request, exc):
         report.log_error(f"{request.method} {request.url.path}", exc)
     except Exception:  # noqa: BLE001 - logging must never hide the real error
         pass
-    return JSONResponse({"detail": f"{type(exc).__name__}: {str(exc)[:300]}"}, status_code=500)
+    detail = "Internal server error." if config.is_cloud() else f"{type(exc).__name__}: {str(exc)[:300]}"
+    return JSONResponse({"detail": detail}, status_code=500)
 
 
 @app.get("/api/report")
 def problem_report(page: str = "", note: str = ""):
     """Settings > About > Report a problem: the report text to read, copy or open as a GitHub issue. Never sent by itself."""
+    _require_local()
     from .. import report
     return report.build(page or None, note or None)
 
 
 @app.post("/api/load/{ticker}")
-def load(ticker: str):
+def load(ticker: str, request: Request):
+    if config.is_cloud():
+        _rate_limit("load", _client_ip(request), limit=6, window_sec=600)
     t = _norm_ticker(ticker)
     if _jobs.get(t, {}).get("state") == "running":
         return _jobs[t]
@@ -566,6 +617,7 @@ _index_jobs = {}
 def load_index_start(name: str):
     """Home "Get started": load a list of companies in the background, the same job as "Load S&P 500.bat"
     (resumable: starting it again continues where it stopped)."""
+    _require_local()
     if name not in ("popular", "sp500"):
         raise HTTPException(404, "unknown list")
     j = _index_jobs.get(name)
@@ -602,10 +654,12 @@ _updating = {}     # ticker -> lock, so two clicks / tabs never update the same 
 
 
 @app.post("/api/update/{ticker}")
-def update_one(ticker: str, force: int = 0):
+def update_one(ticker: str, request: Request, force: int = 0):
     """force=1 (refresh button): live quote (cache bypassed), prices + daily valuation, analyst snapshot.
     force=0 (opening a page): only what is stale - prices older than the last trading day, analyst data
     older than 6 h. Both start the SEC check in the background when a new filing is due."""
+    if config.is_cloud() and force:
+        _rate_limit("update_force", _client_ip(request), limit=12, window_sec=600)
     from concurrent.futures import ThreadPoolExecutor
     from .. import update as up
     t = ticker.upper()
@@ -616,7 +670,7 @@ def update_one(ticker: str, force: int = 0):
         # the refresh button pressed while the page's automatic check ran: that check may have skipped the
         # prices, so run the forced update now instead of reporting nothing (it looked like nothing happened)
         if force:
-            return update_one(ticker, force)
+            return update_one(ticker, request, force)
         return {**_last_update.get(t, dict(ticker=t, steps={})), "waited": True, "sec": _sec_state(t)}
     try:
         t0 = time.time()
@@ -1832,6 +1886,9 @@ def export_file(payload: dict):
             raise HTTPException(400, "not a PNG image")
     else:
         raw = ("\ufeff" + data).encode("utf-8")      # BOM: Excel then reads the text as UTF-8
+    if config.is_cloud():
+        media = "image/png" if kind == "png" else "text/csv; charset=utf-8"
+        return _download_response(f"{name}.{kind}", raw, media)
     d = export_dir()
     path = d / f"{name}.{kind}"
     n = 2
@@ -1844,7 +1901,7 @@ def export_file(payload: dict):
 
 @app.post("/api/tax/export")
 def tax_export(payload: dict):
-    """Box 3 overview of one year as CSV (Excel) or PDF, written to the Downloads folder."""
+    """Box 3 overview of one year as CSV (Excel) or PDF, written to Downloads locally or downloaded in cloud mode."""
     fmt = payload.get("format")
     if fmt not in ("csv", "pdf"):
         raise HTTPException(400, "format must be csv or pdf")
@@ -1852,6 +1909,9 @@ def tax_export(payload: dict):
         name, raw = tax.export(payload.get("year"), fmt, payload.get("page") or {})
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if config.is_cloud():
+        media = "application/pdf" if fmt == "pdf" else "text/csv; charset=utf-8"
+        return _download_response(f"{name}.{fmt}", raw, media)
     d = export_dir()
     path = d / f"{name}.{fmt}"
     n = 2
@@ -1865,6 +1925,7 @@ def tax_export(payload: dict):
 @app.post("/api/reveal")
 def reveal(payload: dict):
     """Open the export folder with the file selected (only files in the export folder, and only in the local window)."""
+    _require_local()
     if close_window is None:
         return dict(ok=False)
     path = Path(str(payload.get("path") or ""))
@@ -1991,14 +2052,17 @@ def about():
         pass
     from ..config import FROZEN
     from ..datasetup import last_import
-    kind = "installed app" if FROZEN else ("cloud server" if os.environ.get("STOCKTERMINAL_ALLOWED_HOSTS", "").strip() else "test copy")
-    return dict(version=__version__, commit=commit, data_dir=str(DATA_DIR), imported=last_import(),
-                kind=kind, window=close_window is not None)
+    cloud = config.is_cloud()
+    kind = "installed app" if FROZEN else ("cloud server" if cloud else "test copy")
+    return dict(version=__version__, commit=commit, data_dir="" if cloud else str(DATA_DIR),
+                imported=None if cloud else last_import(), kind=kind, mode=config.app_mode(),
+                window=close_window is not None)
 
 
 @app.post("/api/data/open-folder")
 def open_data_folder():
     """Settings > Data folder: show the folder in Explorer / Finder (only in the app window on this computer)."""
+    _require_local()
     if close_window is None:
         return dict(opened=False)
     if sys.platform == "win32":
@@ -2014,6 +2078,7 @@ close_window = None   # set by app/__main__.py when the app runs in its own wind
 @app.get("/api/app/update")
 def app_update_check(refresh: int = 0):
     """Is a newer version of the app available? (stockterminal/appupdate.py; cached an hour unless refresh=1)"""
+    _require_local()
     from .. import appupdate
     return {**appupdate.check(refresh=bool(refresh)), "window": close_window is not None}
 
@@ -2021,6 +2086,7 @@ def app_update_check(refresh: int = 0):
 @app.post("/api/app/update")
 def app_update_install():
     """Download and check the newer version (git pull, packages, self-test; rolled back when the test fails)."""
+    _require_local()
     from .. import appupdate
     res = appupdate.install()
     if res.get("installing") and close_window is not None:     # the installer replaces the app: close this window
@@ -2031,6 +2097,7 @@ def app_update_install():
 @app.post("/api/app/restart")
 def app_restart():
     """Open a fresh copy of the app (new code) and close this window. In a browser: nothing to restart here."""
+    _require_local()
     if close_window is None:
         return dict(restarted=False)
     from .. import appupdate
@@ -2046,6 +2113,7 @@ focus_window = None   # set by app/__main__.py: brings the app window to the fro
 def app_focus():
     """A second start of the app asks the open one to come to the front (app/__main__.py already_open); data says which
     data folder this copy uses, so a test copy next to the installed app still starts."""
+    _require_local()
     if focus_window is not None:
         threading.Thread(target=focus_window, daemon=True).start()
     return dict(data=str(DATA_DIR), window=focus_window is not None)
@@ -2080,6 +2148,7 @@ def data_status():
 def data_setup_status():
     """Settings > Data and accounts / welcome screen: companies here, the starter pack on the download page,
     and the progress of getting data (stockterminal/datasetup.py)."""
+    _require_local()
     from .. import datasetup
     return {**datasetup.status(), "window": close_window is not None, "can_browse": pick_path is not None}
 
@@ -2087,6 +2156,7 @@ def data_setup_status():
 @app.post("/api/data/setup")
 def data_setup_start(body: dict):
     """{source: 'download'} = the S&P 500 starter pack; {source: 'path', path} = another copy or a .zip."""
+    _require_local()
     from .. import datasetup
     try:
         return datasetup.start(body.get("source"), body.get("path"))
@@ -2096,6 +2166,7 @@ def data_setup_start(body: dict):
 
 @app.delete("/api/data/setup")
 def data_setup_cancel():
+    _require_local()
     from .. import datasetup
     datasetup.cancel_waiting()
     return {"ok": True}
@@ -2104,6 +2175,7 @@ def data_setup_cancel():
 @app.post("/api/data/browse")
 def data_browse(body: dict):
     """The window's chooser: a folder (another copy) or a file (a starter pack .zip). None when cancelled."""
+    _require_local()
     if pick_path is None:
         raise HTTPException(400, "Type the path instead: there is no app window to choose with.")
     return {"path": pick_path(body.get("kind") == "file")}
@@ -2112,11 +2184,17 @@ def data_browse(body: dict):
 @app.get("/api/settings/broken")
 def settings_broken():
     """A damaged settings.json was replaced by the defaults: where its copy is (shown on the Settings page)."""
+    if config.is_cloud():
+        return dict(copy=None)
     return dict(copy=settings.broken_copy())
 
 
 @app.put("/api/settings")
 def put_settings(changes: dict):
+    if config.is_cloud():
+        changes = {k: v for k, v in (changes or {}).items() if k not in _CLOUD_LOCKED_SETTINGS}
+        if not changes:
+            return settings.read()
     try:
         out = settings.update(changes)
     except ValueError as e:
@@ -2298,6 +2376,72 @@ def news_list(ticker: str = "", symbol: str = "", refresh: int = 0):
     if not sym or len(sym) > 20:
         raise HTTPException(400, "give a ticker or a Yahoo symbol")
     return news.get(sym, refresh=bool(refresh))
+
+
+# ---------------------------------------------------------------- AI Overview (stockterminal/ai.py)
+# The Google AI Studio API key stays in data/ai.json on this machine only;
+# the browser only sees status() (connected, model, models, last 4 chars of the key).
+@app.get("/api/ai/status")
+def ai_status():
+    return ai.status()
+
+
+@app.put("/api/ai/connect")
+def ai_connect(body: dict):
+    _require_local()
+    if ai.status().get("managed"):
+        raise HTTPException(400, "AI is configured by the server environment.")
+    try:
+        return ai.connect(
+            api_key=body.get("api_key", ""),
+            model=body.get("model", ""),
+            keep_key=bool(body.get("keep_key")),
+        )
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/ai/connect")
+def ai_disconnect():
+    _require_local()
+    if ai.status().get("managed"):
+        raise HTTPException(400, "AI is configured by the server environment.")
+    return ai.disconnect()
+
+
+@app.put("/api/ai/model")
+def ai_set_model(body: dict):
+    _require_local()
+    try:
+        return ai.set_model(body.get("model", ""))
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/ai/models/refresh")
+def ai_refresh_models():
+    _require_local()
+    try:
+        return ai.refresh_models()
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/ai/overview/{ticker}")
+def ai_overview_get(ticker: str):
+    """Cached AI overview for one stock (offline; never contacts Google AI Studio)."""
+    return ai.get_overview(ticker)
+
+
+@app.post("/api/ai/overview/{ticker}")
+def ai_overview_generate(ticker: str, request: Request):
+    """Generate (or regenerate) an AI overview for one stock via Google AI Studio."""
+    if config.is_cloud():
+        _rate_limit("ai_overview", _client_ip(request), limit=12, window_sec=600)
+    try:
+        return ai.generate_overview(ticker)
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/alerts/summary")
@@ -2769,13 +2913,16 @@ def wl_export(list_id: int):
     lists = {x["id"]: x["name"] for x in _wl(watchlist.lists)}
     text = _wl(watchlist.to_csv, list_id, name_of)
     name = re.sub(r"[^\w\-. ,()+&]+", "_", f"Watchlist - {lists.get(list_id, list_id)}").strip(" ._")[:80]
+    raw = ("\ufeff" + text).encode("utf-8")
+    if config.is_cloud():
+        return _download_response(f"{name}.csv", raw, "text/csv; charset=utf-8")
     d = export_dir()
     path = d / f"{name}.csv"
     n = 2
     while path.exists():
         path = d / f"{name} ({n}).csv"
         n += 1
-    path.write_bytes(("﻿" + text).encode("utf-8"))
+    path.write_bytes(raw)
     return dict(path=str(path))
 
 

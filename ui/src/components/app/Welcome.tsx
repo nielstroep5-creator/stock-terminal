@@ -4,18 +4,19 @@ import type { FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { DISCLAIMER } from '@/lib/about'
+import { DISCLAIMER, isCloudMode, useAbout } from '@/lib/about'
 import { useSettings } from '@/lib/settings'
 
 /** First start: the app needs a contact email for the SEC before it can download company data. Shown at every start
-    until one is saved; "Later" closes it for now. */
+    until one is saved; "Later" closes it for now. Never shown in cloud mode (SEC contact is managed on the server). */
 export function Welcome() {
   const { settings, update } = useSettings()
+  const about = useAbout()
   const [later, setLater] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const open = !settings.sec_email && !later
+  const open = about.data !== undefined && !isCloudMode(about.data) && !settings.sec_email && !later
   const save = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
