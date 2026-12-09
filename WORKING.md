@@ -9,4 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels: Cloud-first Phase 3: Cloudflare Tunnel deploy, security hardening, shared quote caching & encrypted multi-user backups (alerts.py, quote.py, server.py, daily.py, earnings_watch.py, deploy/) - since 2026-12-09
+
