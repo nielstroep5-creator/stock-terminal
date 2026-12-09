@@ -111,7 +111,7 @@ export function EarningsPage() {
           <Loader2 className="size-3.5 animate-spin" /> Checking Yahoo…
         </span>
       )}
-      <div className="relative w-52 max-w-full">
+      <div className="relative w-full sm:w-52">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
           aria-label="Filter companies"

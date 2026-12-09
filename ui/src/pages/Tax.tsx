@@ -73,7 +73,7 @@ function TaxBody() {
   const d = q.data
   const back = <Button asChild variant="ghost" size="sm" className="-ml-2 self-start"><Link to="/portfolio"><ArrowLeft /> Portfolio</Link></Button>
   const shell = (children: ReactNode) => (
-    <main className="flex flex-col gap-5 p-6">
+    <main className="flex flex-col gap-4 p-4 sm:gap-5 sm:p-6">
       {back}
       <div>
         <Title text="Tax (box 3)" />

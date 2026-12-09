@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Keyboard, LogOut, Monitor, Moon, Search, SlidersHorizontal, Sparkles, Sun, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Keyboard, LogOut, Menu, Monitor, Moon, Search, SlidersHorizontal, Sparkles, Sun, X } from 'lucide-react'
 import { ALT, MOD } from '@/lib/utils'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
@@ -125,7 +125,7 @@ function AccountMenu() {
   )
 }
 
-export function Topbar({ onSearch }: { onSearch: () => void }) {
+export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: () => void }) {
   const navigate = useNavigate()
   const { settings, update } = useSettings()
   const { canBack, canForward } = useHistoryEnds()
@@ -193,13 +193,18 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b bg-background/90 px-3 backdrop-blur sm:px-6">
+      {onMenu && (
+        <Button variant="ghost" size="icon" aria-label="Open navigation menu" className="md:hidden" onClick={onMenu}>
+          <Menu />
+        </Button>
+      )}
       <Hint label="Back (Alt + ←)">
-        <Button variant="ghost" size="icon" aria-label="Back" disabled={!canBack} onClick={() => navigate(-1)}>
+        <Button variant="ghost" size="icon" aria-label="Back" className="max-sm:hidden" disabled={!canBack} onClick={() => navigate(-1)}>
           <ChevronLeft />
         </Button>
       </Hint>
       <Hint label="Forward (Alt + →)">
-        <Button variant="ghost" size="icon" aria-label="Forward" disabled={!canForward} onClick={() => navigate(1)}>
+        <Button variant="ghost" size="icon" aria-label="Forward" className="max-sm:hidden" disabled={!canForward} onClick={() => navigate(1)}>
           <ChevronRight />
         </Button>
       </Hint>
@@ -207,9 +212,10 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
         type="button"
         onClick={onSearch}
         aria-label="Search companies, ETFs, pages and settings"
-        className="ml-1.5 flex h-9 w-full min-w-9 max-w-[520px] shrink items-center gap-2 rounded-lg border bg-panel px-3 text-left text-muted-foreground transition-colors outline-none hover:border-ring/50 focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-9 w-full min-w-9 max-w-[520px] shrink items-center gap-2 rounded-lg border bg-panel px-3 text-left text-muted-foreground transition-colors outline-none hover:border-ring/50 focus-visible:ring-2 focus-visible:ring-ring sm:ml-1.5"
       >
         <Search className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-[13px] sm:hidden">Search…</span>
         <span className="min-w-0 flex-1 truncate max-sm:hidden">Search companies, ETFs, pages and settings</span>
         <kbd className="rounded border bg-card px-1.5 py-px font-sans text-[11px] whitespace-nowrap max-sm:hidden">{MOD} K</kbd>
       </button>

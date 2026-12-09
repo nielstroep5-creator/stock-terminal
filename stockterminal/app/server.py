@@ -1,6 +1,7 @@
 """Local web API for the Stock Terminal app (served only on 127.0.0.1)."""
 import datetime as dt
 import difflib
+import html as html_mod
 import json
 import re
 import os
@@ -188,7 +189,7 @@ async def only_this_app(request: Request, call_next):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     elif path == "/static/logo.svg":
         resp.headers.setdefault("Cache-Control", "public, max-age=86400")
-    elif cloud and (path.startswith("/api/") or path in ("/", "/new")):
+    elif cloud and not path.startswith("/static/"):
         cc = (resp.headers.get("cache-control") or "").lower()
         if "public" not in cc:
             resp.headers["Cache-Control"] = "private, no-store"
@@ -3246,28 +3247,222 @@ def wl_import(list_id: int, payload: dict, _user: dict | None = Depends(_require
 
 NEW_UI = STATIC / "new" / "index.html"     # the new design: built from ui/ (npm run build), the files are in git
 
+_PAGE_META = {
+    "": (
+        "Stock Terminal — SEC Financials, Valuation & Research",
+        "Explore SEC-backed financial statements, valuation, segments, earnings, and AI overviews across US stocks and ETFs.",
+    ),
+    "screener": (
+        "Stock Screener — Filter US Stocks | Stock Terminal",
+        "Filter and rank US companies by valuation, growth, margins, ROIC, dividends, and balance-sheet strength.",
+    ),
+    "compare": (
+        "Compare Stocks & ETFs Side by Side | Stock Terminal",
+        "Chart revenue, margins, valuation multiples, and price performance side by side.",
+    ),
+    "earnings": (
+        "Earnings Calendar — Upcoming & Recent Results | Stock Terminal",
+        "Track upcoming earnings dates, analyst estimates, EPS and revenue surprises, and post-earnings moves.",
+    ),
+    "sectors": (
+        "Sectors & Industries | Stock Terminal",
+        "Compare sector and industry medians for valuation, growth, profitability, and returns.",
+    ),
+    "etfs": (
+        "ETFs — Fees, Returns & Holdings | Stock Terminal",
+        "Compare index and sector ETFs by expense ratio, total return, assets, yield, and holdings.",
+    ),
+    "watchlist": (
+        "Watchlists | Stock Terminal",
+        "Track live prices, valuation, earnings dates, and notes across your stock watchlists.",
+    ),
+    "portfolio": (
+        "Portfolio | Stock Terminal",
+        "Track holdings, allocation, performance, dividends, and sector exposure.",
+    ),
+    "alerts": (
+        "Alerts | Stock Terminal",
+        "Price targets, big daily moves, earnings releases, and dividend notifications.",
+    ),
+    "tax": (
+        "Tax Overview | Stock Terminal",
+        "Annual portfolio valuation and dividend summaries.",
+    ),
+    "settings": (
+        "Settings | Stock Terminal",
+        "Display preferences, account settings, and notifications.",
+    ),
+}
 
-def _page(html):
+_STOCK_TAB_LABELS = {
+    "financials": "Financials",
+    "segments": "Segments",
+    "ratios": "Ratios",
+    "valuation": "Valuation",
+    "estimates": "Analyst Estimates",
+    "earnings": "Earnings",
+    "dividends": "Dividends",
+    "ownership": "Ownership",
+}
+
+
+def _short_mcap(v) -> str:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return ""
+    if x >= 1e12:
+        return f"${x / 1e12:.2f}T"
+    if x >= 1e9:
+        return f"${x / 1e9:.1f}B"
+    if x >= 1e6:
+        return f"${x / 1e6:.0f}M"
+    return ""
+
+
+def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str]:
+    """Compute (title, description, canonical_url) for an SPA route from read-only market data (zero network calls)."""
+    clean = "/" + path.strip("/") if path.strip("/") else "/"
+    parts = [p for p in clean.strip("/").split("/") if p]
+    head = parts[0].lower() if parts else ""
+
+    title, desc = _PAGE_META.get(
+        "" if head == "new" else head,
+        ("Stock Terminal", "SEC-backed financials, valuation, segments, earnings, and AI overviews for US stocks and ETFs."),
+    )
+
+    if head == "stock" and len(parts) >= 2:
+        ticker = re.sub(r"[^A-Za-z0-9.\-]", "", parts[1]).upper()[:12]
+        tab = parts[2].lower() if len(parts) >= 3 else ""
+        if ticker:
+            try:
+                row = q("SELECT ticker, name, sector FROM companies WHERE ticker=? LIMIT 1", (ticker,))
+            except sqlite3.Error:
+                row = []
+            if row:
+                name = niceish(row[0].get("name")) or ticker
+                sector = row[0].get("sector") or ""
+                try:
+                    vrow = q("SELECT close, market_cap FROM valuation_daily WHERE ticker=? ORDER BY date DESC LIMIT 1", (ticker,))
+                except sqlite3.Error:
+                    vrow = []
+                close = vrow[0].get("close") if vrow else None
+                mcap = vrow[0].get("market_cap") if vrow else None
+                if close is None:
+                    try:
+                        prow = q("SELECT close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 1", (ticker,))
+                        close = prow[0].get("close") if prow else None
+                    except sqlite3.Error:
+                        close = None
+                tab_label = _STOCK_TAB_LABELS.get(tab)
+                if tab_label:
+                    title = f"{name} ({ticker}) {tab_label} — Stock Terminal"
+                else:
+                    title = f"{name} ({ticker}) — Financials, Valuation & AI Overview | Stock Terminal"
+                bits = []
+                if close is not None:
+                    bits.append(f"${float(close):,.2f}")
+                mc = _short_mcap(mcap)
+                if mc:
+                    bits.append(f"{mc} market cap")
+                if sector:
+                    bits.append(sector)
+                lead = f"{name} ({ticker}" + (f", {', '.join(bits)}" if bits else "") + ")"
+                desc = f"{lead} — SEC financial statements, ratios, valuation, segments, earnings, and AI overview on Stock Terminal."
+            else:
+                title = f"{ticker} — Stock Terminal"
+                desc = f"Research {ticker} financial statements, valuation, earnings, and metrics on Stock Terminal."
+    elif head == "etf" and len(parts) >= 2:
+        ticker = re.sub(r"[^A-Za-z0-9.\-]", "", parts[1]).upper()[:12]
+        if ticker:
+            try:
+                row = q("SELECT ticker, name, category, expense_ratio FROM etfs WHERE ticker=? LIMIT 1", (ticker,))
+            except sqlite3.Error:
+                row = []
+            if row:
+                name = row[0].get("name") or ticker
+                cat = row[0].get("category") or ""
+                er = row[0].get("expense_ratio")
+                title = f"{name} ({ticker}) — ETF Holdings, Fees & Performance | Stock Terminal"
+                bits = [b for b in (cat, f"{float(er) * 100:.2f}% expense ratio" if er is not None else "") if b]
+                lead = f"{name} ({ticker}" + (f", {', '.join(bits)}" if bits else "") + ")"
+                desc = f"{lead} — ETF holdings, sector weights, fees, dividends, and total returns on Stock Terminal."
+            else:
+                title = f"{ticker} ETF — Stock Terminal"
+                desc = f"Research {ticker} ETF holdings, fees, dividends, and performance on Stock Terminal."
+
+    canonical = clean
+    if request is not None:
+        trusted = _is_trusted_proxy(request)
+        origin = auth.public_origin(
+            request.url.scheme,
+            request.headers.get("host", "127.0.0.1"),
+            request.headers.get("x-forwarded-proto", "") if trusted else "",
+            request.headers.get("cf-visitor", "") if trusted else "",
+        )
+        canonical = f"{origin}{clean}"
+    return title, desc, canonical
+
+
+def _page(html, request: Request | None = None, path: str = "/"):
     from fastapi.responses import HTMLResponse
     if not config.is_cloud() or auth.current_user_id():
         theme = settings.read()["theme"]
         if theme in ("light", "dark"):           # set the saved theme before the page draws, so it never flashes
             html = html.replace('data-theme="light"', f'data-theme="{theme}"', 1)
+    title, desc, canonical = _page_meta(path, request)
+    t_esc = html_mod.escape(title, quote=True)
+    d_esc = html_mod.escape(desc, quote=True)
+    u_esc = html_mod.escape(canonical, quote=True)
+    meta_block = (
+        f"<title>{t_esc}</title>\n"
+        f'    <meta name="description" content="{d_esc}" />\n'
+        f'    <meta property="og:site_name" content="Stock Terminal" />\n'
+        f'    <meta property="og:type" content="website" />\n'
+        f'    <meta property="og:title" content="{t_esc}" />\n'
+        f'    <meta property="og:description" content="{d_esc}" />\n'
+        f'    <meta property="og:url" content="{u_esc}" />\n'
+        f'    <meta name="twitter:card" content="summary" />\n'
+        f'    <meta name="twitter:title" content="{t_esc}" />\n'
+        f'    <meta name="twitter:description" content="{d_esc}" />'
+    )
+    html = html.replace("<title>Stock Terminal</title>", meta_block, 1)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+def _serve_spa(request: Request, path: str):
+    if not NEW_UI.exists():
+        from fastapi.responses import HTMLResponse
+        return HTMLResponse("<p>The screen is missing (stockterminal/app/static/new). Run <code>git pull</code> or "
+                            "<code>cd ui &amp;&amp; npm run build</code>.</p>", status_code=500)
+    return _page(NEW_UI.read_text(encoding="utf-8"), request, path)
 
 
 @app.get("/old")
 def old_index():
     # the old screen was removed on 2026-11-17; an old bookmark lands on the app
-    from fastapi.responses import RedirectResponse
     return RedirectResponse("/")
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return RedirectResponse("/static/logo.svg")
+
+
+@app.get("/robots.txt")
+def robots_txt():
+    body = "User-agent: *\nDisallow: /\n" if (config.is_cloud() and auth.invite_only()) else "User-agent: *\nAllow: /\n"
+    return Response(content=body, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/new")
 @app.get("/")
-def index():
-    if not NEW_UI.exists():
-        from fastapi.responses import HTMLResponse
-        return HTMLResponse("<p>The screen is missing (stockterminal/app/static/new). Run <code>git pull</code> or "
-                            "<code>cd ui &amp;&amp; npm run build</code>.</p>", status_code=500)
-    return _page(NEW_UI.read_text(encoding="utf-8"))
+def index(request: Request):
+    return _serve_spa(request, "/")
+
+
+@app.get("/{full_path:path}")
+def spa_fallback(full_path: str, request: Request):
+    if full_path == "api" or full_path.startswith("api/") or full_path == "static" or full_path.startswith("static/"):
+        raise HTTPException(404, "Not found")
+    return _serve_spa(request, "/" + full_path)

@@ -73,7 +73,10 @@ export default function App() {
   const { settings } = useSettings()
   useApplyTheme(settings.theme)
   const [searching, setSearching] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const openSearch = useCallback(() => setSearching(true), [])
+  const openMenu = useCallback(() => setMenuOpen(true), [])
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
 
   useFocusOnPageChange()
 
@@ -86,14 +89,14 @@ export default function App() {
       >
         Skip to content
       </button>
-      <Sidebar />
+      <Sidebar mobileOpen={menuOpen} onMobileClose={closeMenu} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar onSearch={openSearch} />
+        <Topbar onSearch={openSearch} onMenu={openMenu} />
         <AuthErrorBanner />
         <PageError>
         <Suspense fallback={<TableSkeleton label="Loading…" />}>
         <Routes>
-          <Route path="/" element={<HomePage />} />
+          <Route path="/" element={<HomePage onSearch={openSearch} />} />
           <Route path="/portfolio/:sub?" element={<PortfolioRoute />} />
           <Route path="/tax/:year?" element={<TaxPage />} />
           <Route path="/watchlist/:id?" element={<WatchlistPage />} />
