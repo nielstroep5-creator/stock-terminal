@@ -9,4 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels: Add P/OCF valuation ratio (db.py, metrics.py, server.py, screener.py, sectors.py, ui/) - since 2026-12-10
 
