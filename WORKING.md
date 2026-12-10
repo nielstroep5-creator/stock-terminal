@@ -9,4 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels: Fix repeated ntfy earnings notifications by committing pushed state in alerts.send_pending and earnings_watch (alerts.py, earnings_watch.py, selftest.py) - since 2026-12-10
+
