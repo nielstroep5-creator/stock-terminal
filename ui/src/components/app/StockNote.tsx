@@ -24,7 +24,7 @@ export function StockNote({ t }: { t: string }) {
   if (!canUsePersonal) {
     return (
       <Hint label="Sign in to write a personal note about this stock">
-        <Button size="icon" aria-label="Note" onClick={() => openSignInPrompt(`Sign in with Google to save personal notes for ${t}.`)}>
+        <Button size="icon" className="size-10 md:size-8" aria-label="Note" onClick={() => openSignInPrompt(`Sign in with Google to save personal notes for ${t}.`)}>
           <NotebookPen />
         </Button>
       </Hint>
@@ -41,7 +41,7 @@ export function StockNote({ t }: { t: string }) {
     >
       <Hint label={note ? 'Your note. Click to change it' : 'Write a note about this stock (only for you)'}>
         <PopoverTrigger asChild>
-          <Button size="icon" aria-label="Note" className={cn(note && 'text-primary')}>
+          <Button size="icon" aria-label="Note" className={cn('size-10 md:size-8', note && 'text-primary')}>
             <NotebookPen />
           </Button>
         </PopoverTrigger>

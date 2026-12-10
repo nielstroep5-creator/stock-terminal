@@ -108,8 +108,8 @@ function IndexCard({ x }: { x: MarketIndex }) {
   }, [x, r, c])
   return (
     // the whole card opens the fund (the chart half did nothing although the pointer said it would)
-    <Card className="relative flex cursor-pointer items-stretch gap-4 p-4 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-panel">
-      <button type="button" className="min-w-[120px] text-left outline-none after:absolute after:inset-0 after:content-['']" onClick={() => nav(`/etf/${x.symbol}`)}>
+    <Card className="relative flex min-w-0 cursor-pointer items-stretch gap-3 p-3.5 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-panel xl:gap-4 xl:p-4">
+      <button type="button" className="min-w-[105px] text-left outline-none after:absolute after:inset-0 after:content-[''] xl:min-w-[120px]" onClick={() => nav(`/etf/${x.symbol}`)}>
         <div className="text-[13px] font-semibold">{x.symbol}</div>
         <div className="truncate text-xs text-muted-foreground">{x.name}</div>
         <div className="num mt-1.5 text-xl font-bold tracking-tight">{r ? num2(r.price) : '–'}</div>
@@ -547,7 +547,7 @@ function GuestHero({ companies, onSearch }: { companies?: CompanyRow[]; onSearch
             <button
               type="button"
               onClick={() => (oauthEnabled ? signIn() : openSignInPrompt('Sign in with Google to save personal watchlists, portfolio holdings, and alerts.'))}
-              className="inline-flex items-center gap-1.5 font-semibold text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-md px-2.5 font-semibold text-primary outline-none hover:bg-secondary hover:underline focus-visible:ring-2 focus-visible:ring-ring md:min-h-0 md:px-0 md:hover:bg-transparent"
             >
               <GoogleMark className="size-3.5" />
               Continue with Google
@@ -598,6 +598,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
   const layout = useHomeLayout()
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
+  const addingClosedAt = useRef(0)
   const [from, setFrom] = useState<number | null>(null)
   const [over, setOver] = useState<number | null>(null)
   const drag = { from, over, start: (i: number) => setFrom(i), enter: (i: number) => setOver(i), drop: (i: number) => { if (from !== null) layout.move(from, i); setFrom(null); setOver(null) }, end: () => { setFrom(null); setOver(null) } }
@@ -616,10 +617,14 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
     setSaid(`${what} removed from Home`)
     toast(<span className="inline-flex items-center gap-3">{what} removed <button type="button" className="font-semibold underline" onClick={() => { if (undo.current) layout.save(undo.current); undo.current = null }}>Undo</button></span>)
   }
-  // Esc leaves Customize (when no pop-up is open: there Esc closes the pop-up)
+  // Esc leaves Customize (when no pop-up is open: there Esc closes the pop-up only)
   useEffect(() => {
     if (!editing) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !adding && !document.querySelector('[role="dialog"]')) setEditing(false) }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !adding && Date.now() - addingClosedAt.current > 150 && !document.querySelector('[role="dialog"]')) {
+        setEditing(false)
+      }
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [editing, adding])
@@ -676,7 +681,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
         return (
           <Section title="Markets">
             {market.data ? (
-              <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 {market.data.indexes.map((x) => <IndexCard key={x.symbol} x={x} />)}
               </div>
             ) : (
@@ -684,7 +689,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
                 <Card className="p-4 text-muted-foreground">Market data is not available right now (no internet connection?).</Card>
               ) : (
                 // the size of the three index cards, so nothing below jumps when they arrive
-                <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3" aria-busy>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3" aria-busy>
                   {[0, 1, 2].map((i) => <Bone key={i} className="h-[130px] w-full rounded-xl" />)}
                 </div>
               )
@@ -793,7 +798,11 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
 
       {empty && !isCloud && <GetStarted />}
 
-      {editing && <p className="-mt-3 text-[13px] text-muted-foreground">Drag a block by its bar (or focus the handle and use the arrow keys), pick its size, or remove it. Esc or Done when you are finished.</p>}
+      {editing && (
+        <p className="-mt-3 text-[13px] text-muted-foreground">
+          Drag a block by its bar (or focus the handle and use the arrow keys)<span className="max-lg:hidden">, pick its size,</span> or remove it. Esc or Done when you are finished.
+        </p>
+      )}
       <div aria-live="polite" className="sr-only">{said}</div>
 
       <HomeEditing.Provider value={editing}>
@@ -818,7 +827,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
       </div>
       </HomeQuotes.Provider>
       </HomeEditing.Provider>
-      <AddBlock open={adding} onClose={() => setAdding(false)} blocks={layout.blocks} onAdd={(b) => { layout.add(b); setSaid(`Added to Home: ${b.kind === 'ticker' ? b.t : b.kind === 'chart' ? b.name : TITLE[b.kind]}`) }} />
+      <AddBlock open={adding} onClose={() => { addingClosedAt.current = Date.now(); setAdding(false) }} blocks={layout.blocks} onAdd={(b) => { layout.add(b); setSaid(`Added to Home: ${b.kind === 'ticker' ? b.t : b.kind === 'chart' ? b.name : TITLE[b.kind]}`) }} />
     </main>
   )
 }

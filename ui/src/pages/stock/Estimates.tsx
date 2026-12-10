@@ -58,7 +58,7 @@ function Note({ children, warn }: { children: ReactNode; warn?: boolean }) {
 }
 function Top({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Card className="p-4">
+    <Card className="min-w-0 p-4">
       <div className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{label}</div>
       {children}
     </Card>
@@ -168,7 +168,7 @@ function AnnualCard({ t, d, k }: { t: string; d: AnalystData; k: 'revenue' | 'ep
         <EChart focusPeriod option={option} className="h-[240px]" />
       </div>
       <div className="overflow-x-auto border-t">
-        <table className="tbl">
+        <table className="tbl tight">
           <thead>
             <tr>
               <th>Fiscal year</th>
@@ -315,15 +315,17 @@ export function Estimates({ t }: { t: string }) {
                   <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[10px] font-semibold">Now</span>
                 </span>
               </div>
-              <table className="tbl mt-1">
-                <thead>
-                  <tr><th><span className="sr-only">Name</span></th><th>Low</th><th>Median</th><th>Average</th><th>High</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td className="text-muted-foreground">Target</td><td>{eps(pt.low)}</td><td>{eps(pt.median)}</td><td>{eps(pt.mean)}</td><td>{eps(pt.high)}</td></tr>
-                  <tr><td className="text-muted-foreground">Upside</td>{(['low', 'median', 'mean', 'high'] as const).map((k) => <td key={k}><Signed v={pt.upside[k]} /></td>)}</tr>
-                </tbody>
-              </table>
+              <div className="mt-1 overflow-x-auto">
+                <table className="tbl tight [&_td]:px-1.5 [&_th]:px-1.5 sm:[&_td]:px-2 sm:[&_th]:px-2">
+                  <thead>
+                    <tr><th><span className="sr-only">Name</span></th><th>Low</th><th>Median</th><th>Average</th><th>High</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td className="text-muted-foreground">Target</td><td>{eps(pt.low)}</td><td>{eps(pt.median)}</td><td>{eps(pt.mean)}</td><td>{eps(pt.high)}</td></tr>
+                    <tr><td className="text-muted-foreground">Upside</td>{(['low', 'median', 'mean', 'high'] as const).map((k) => <td key={k}><Signed v={pt.upside[k]} /></td>)}</tr>
+                  </tbody>
+                </table>
+              </div>
             </>
           ) : (
             <div className="mt-2 text-muted-foreground">No price targets.</div>

@@ -57,6 +57,7 @@ export function AlertBell({ sid, withLabel, etf }: { sid: string; withLabel?: bo
           <Hint label={label}>
             <Button
               size={withLabel ? 'default' : 'icon'}
+              className={withLabel ? 'h-10 px-3.5 md:h-8 md:px-3' : 'size-10 md:size-8'}
               aria-label={label}
               aria-pressed={limit}
               onClick={() => {

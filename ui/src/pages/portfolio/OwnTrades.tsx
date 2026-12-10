@@ -154,7 +154,7 @@ export function OwnTrades() {
         </H2>
         <form
           id="trade-form"
-          className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3 lg:grid-cols-[9.5rem_minmax(9rem,1fr)_auto_7rem_8rem_7rem_auto]"
+          className="grid grid-cols-2 items-end gap-3 sm:grid-cols-3 lg:grid-cols-[9.5rem_minmax(9rem,1fr)_auto_7rem_8rem_7rem]"
           onSubmit={(e) => {
             e.preventDefault()
             void add()
@@ -172,12 +172,12 @@ export function OwnTrades() {
             <Input type="number" inputMode="decimal" min="0" step="any" value={form.price} onChange={set('price')} placeholder="day's close" />
           </Field>
           <Field label={`Fees${cur ? ` (${cur})` : ''}`}><Input type="number" inputMode="decimal" min="0" step="any" value={form.fees} onChange={set('fees')} placeholder="0" /></Field>
-          <div className="flex gap-2">
-            <Button type="submit" variant="default" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : editing ? <Check /> : <Plus />} {editing ? 'Save' : 'Add'}</Button>
-            {editing && <Button type="button" onClick={cancelEdit}>Cancel</Button>}
-          </div>
           <div className="col-span-full">
             <Field label="Note (optional)"><Input value={form.note} onChange={set('note')} maxLength={200} placeholder="Why you bought or sold, for yourself" /></Field>
+          </div>
+          <div className="col-span-full flex gap-2">
+            <Button type="submit" variant="default" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : editing ? <Check /> : <Plus />} {editing ? 'Save' : 'Add'}</Button>
+            {editing && <Button type="button" onClick={cancelEdit}>Cancel</Button>}
           </div>
         </form>
         <div className="mt-2 min-h-5 text-[13px]">

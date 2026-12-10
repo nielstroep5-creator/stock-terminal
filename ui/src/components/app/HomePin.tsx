@@ -23,7 +23,7 @@ export function HomePin({ t, name, etf }: { t: string; name?: string; etf?: bool
   }
   return (
     <Hint label={label}>
-      <Button size="icon" aria-label={label} aria-pressed={on} onClick={click}>
+      <Button size="icon" className="size-10 md:size-8" aria-label={label} aria-pressed={on} onClick={click}>
         <LayoutDashboard className={cn(on && 'fill-primary/20 text-primary')} />
       </Button>
     </Hint>

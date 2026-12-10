@@ -81,7 +81,7 @@ export default function App() {
   useFocusOnPageChange()
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen overflow-x-clip">
       <button
         type="button"
         onClick={focusMain}
@@ -90,7 +90,7 @@ export default function App() {
         Skip to content
       </button>
       <Sidebar mobileOpen={menuOpen} onMobileClose={closeMenu} />
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
         <Topbar onSearch={openSearch} onMenu={openMenu} />
         <AuthErrorBanner />
         <PageError>

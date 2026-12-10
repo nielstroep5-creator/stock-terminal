@@ -86,7 +86,7 @@ export function Segments({ t }: { t: string }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented label="Split by" value={data.breakdown} onChange={(v) => setPref('ui2', 'seg_breakdown', v)} options={data.breakdowns.map((b) => ({ value: b.key, label: b.label }))} className="flex-wrap" />
+        <Segmented label="Split by" value={data.breakdown} onChange={(v) => setPref('ui2', 'seg_breakdown', v)} options={data.breakdowns.map((b) => ({ value: b.key, label: b.label }))} />
         {items.length > 1 && <Segmented label="Number" value={data.items.includes(item) ? item : items[0][0]} onChange={(v) => setPref('ui2', 'seg_item', v)} options={items.map(([k, l]) => ({ value: k, label: l }))} />}
         <div className="grow" />
         <Segmented label="Period" value={period} onChange={(v) => setPref('ui2', 'fin_period', v)} options={[{ value: 'FY', label: 'Annual' }, { value: 'Q', label: 'Quarterly' }, { value: 'TTM', label: 'TTM' }]} />
@@ -109,7 +109,7 @@ export function Segments({ t }: { t: string }) {
           <table className="tbl sticky-first">
             <thead>
               <tr>
-                <th className="min-w-56">{data.breakdowns.find((b) => b.key === data.breakdown)?.label}{mix ? '' : ', $ millions'}</th>
+                <th className="min-w-[150px] sm:min-w-56">{data.breakdowns.find((b) => b.key === data.breakdown)?.label}{mix ? '' : ', $ millions'}</th>
                 {cols.map((p) => (
                   <th key={p.key}>
                     {p.flag ? (

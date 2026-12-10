@@ -474,98 +474,106 @@ function WatchlistBody() {
       {stored.isError && <Card className="p-4 text-down">Could not load the list: {stored.error.message}</Card>}
 
       <Card className="min-w-0 overflow-x-auto">
-        <table className="tbl tight sticky-first">
-          <thead>
-            <tr>
-              <th>
-                <Hint label={sk ? 'Back to your own order (drag rows to change it)' : 'Your own order: drag a row, or Alt+up / down on a row, to move it'}>
-                  <button type="button" onClick={() => sortBy('')} className={cn('hover:text-foreground', own && 'font-semibold text-foreground')}>{rows.length} {rows.length === 1 ? 'ticker' : 'tickers'}</button>
-                </Hint>
-              </th>
-              {cols.map((c) => (
-                <th key={c.k} className={cn(c.left && 'text-left!')} aria-sort={c.k === sk ? (sd === 'asc' ? 'ascending' : 'descending') : undefined}>
-                  {c.sort ? (
-                    <Hint label={c.tip}>
-                      <button type="button" onClick={() => sortBy(c.k)} className={cn('inline-flex items-center gap-1 hover:text-foreground', c.k === sk && 'font-semibold text-foreground')}>
-                        {c.label}
-                        {c.k === sk && (sd === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
-                      </button>
-                    </Hint>
-                  ) : c.label}
+        {sorted.length > 0 ? (
+          <table className="tbl tight sticky-first edge">
+            <thead>
+              <tr>
+                <th className="max-w-[130px] sm:max-w-none">
+                  <Hint label={sk ? 'Back to your own order (drag rows to change it)' : 'Your own order: drag a row, or Alt+up / down on a row, to move it'}>
+                    <button type="button" onClick={() => sortBy('')} className={cn('hover:text-foreground', own && 'font-semibold text-foreground')}>{rows.length} {rows.length === 1 ? 'ticker' : 'tickers'}</button>
+                  </Hint>
                 </th>
-              ))}
-              <th><span className="sr-only">Name</span></th>
-            </tr>
-          </thead>
-          <tbody
-            onFocus={rowFocus}
-            onKeyDown={(e) => {
-              // Alt+up / down moves the focused row in your own order (the keyboard twin of dragging)
-              const row = (e.target as HTMLElement).closest('tr')
-              if (own && e.altKey && row?.dataset.t && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-                e.preventDefault()
-                void moveRow(row.dataset.t, e.key === 'ArrowUp' ? -1 : 1)
-                return
-              }
-              rowKeys(e, (r) => r.dataset.href && nav(r.dataset.href))
-            }}
-          >
-            {sorted.map((r) => {
-              const hit = has(r.to_buy) && r.to_buy <= 0
-              const x = settings.show_extended ? r.extended : null
-              return (
-                <tr
-                  key={r.ticker} tabIndex={0} data-t={r.ticker} data-href={r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`} draggable={own} className={cn('group outline-none focus-visible:bg-panel', hit && 'hit [&>td]:bg-up-bg/60', drag === r.ticker && 'opacity-40')}
-                  onDragStart={(e) => { setDrag(r.ticker); e.dataTransfer.effectAllowed = 'move' }} onDragOver={(e) => { if (drag) { e.preventDefault(); overRow(r.ticker) } }} onDrop={(e) => { e.preventDefault(); void dropRow() }} onDragEnd={() => { setDrag(null); setOrder(null) }}
-                >
-                  <td>
-                    <div className="flex items-center gap-2">
-                      {own && <GripVertical className="-ml-1.5 size-3.5 shrink-0 cursor-grab text-muted-foreground" aria-label="Drag to move" />}
-                      <Logo t={r.ticker} size={18} keep />
-                      <Link to={r.etf ? `/etf/${r.ticker}` : `/stock/${r.ticker}`} className="w-14 shrink-0 font-semibold hover:text-primary hover:underline">{r.ticker}</Link>
-                      <span className="max-w-40 truncate text-muted-foreground" title={niceName(r.name)}>{r.name && r.name !== r.ticker ? niceName(r.name) : ''}</span>
-                      {r.etf && <span className="rounded bg-secondary px-1 text-[10px] font-semibold text-muted-foreground">ETF</span>}
-                      {r.job === 'running' ? (
-                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> loading</span>
-                      ) : !r.loaded && r.job === 'error' ? (
-                        // the download failed: say so instead of quietly going back to "Load data"
-                        <span className="inline-flex items-center gap-1.5 text-xs text-down">
-                          Couldn't download
-                          <button type="button" onClick={() => void loadData(r.ticker)} className="rounded border px-1.5 text-primary hover:bg-secondary">Try again</button>
-                        </span>
-                      ) : !r.loaded ? (
-                        <Hint label="Download its data (SEC filings and prices, about a minute) for returns, valuation and charts">
-                          <button type="button" onClick={() => void loadData(r.ticker)} className="inline-flex items-center gap-1 rounded border px-1.5 text-xs text-primary hover:bg-secondary"><Download className="size-3" /> Load data</button>
-                        </Hint>
-                      ) : null}
-                    </div>
-                  </td>
-                  {cols.map((c) => (
-                    <td key={c.k} className={cn(c.left && 'text-left!')}>
-                      {c.k === 'price' ? (
-                        has(r.price) ? (
-                          <>
-                            <span className="font-semibold">{fmt(r.price, 'usdps')}</span>
-                            {r.price_live && <span title="Live price" className="ml-1 inline-block size-1.5 rounded-full bg-up align-middle" />}
-                            {x?.price ? <div className="text-[11px] text-muted-foreground">{EXT[x.session]} {fmt(x.price, 'usdps')} <span className={tone(x.change_pct)}>{pctSigned(x.change_pct)}</span></div> : null}
-                          </>
-                        ) : dash
-                      ) : c.k === 'buy_below' || c.k === 'note' ? (
-                        <EditCell row={r} k={c.k} onSave={(v) => void edit(r.ticker, c.k as 'note', v)} />
-                      ) : c.cell(r)}
+                {cols.map((c) => (
+                  <th key={c.k} className={cn(c.left && 'text-left!')} aria-sort={c.k === sk ? (sd === 'asc' ? 'ascending' : 'descending') : undefined}>
+                    {c.sort ? (
+                      <Hint label={c.tip}>
+                        <button type="button" onClick={() => sortBy(c.k)} className={cn('inline-flex items-center gap-1 hover:text-foreground', c.k === sk && 'font-semibold text-foreground')}>
+                          {c.label}
+                          {c.k === sk && (sd === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+                        </button>
+                      </Hint>
+                    ) : c.label}
+                  </th>
+                ))}
+                <th><span className="sr-only">Name</span></th>
+              </tr>
+            </thead>
+            <tbody
+              onFocus={rowFocus}
+              onKeyDown={(e) => {
+                // Alt+up / down moves the focused row in your own order (the keyboard twin of dragging)
+                const row = (e.target as HTMLElement).closest('tr')
+                if (own && e.altKey && row?.dataset.t && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                  e.preventDefault()
+                  void moveRow(row.dataset.t, e.key === 'ArrowUp' ? -1 : 1)
+                  return
+                }
+                rowKeys(e, (r) => r.dataset.href && nav(r.dataset.href))
+              }}
+            >
+              {sorted.map((r) => {
+                const hit = has(r.to_buy) && r.to_buy <= 0
+                const x = settings.show_extended ? r.extended : null
+                return (
+                  <tr
+                    key={r.ticker} tabIndex={0} data-t={r.ticker} data-href={r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`} draggable={own} className={cn('group outline-none focus-visible:bg-panel', hit && 'hit [&>td]:bg-up-bg/60', drag === r.ticker && 'opacity-40')}
+                    onDragStart={(e) => { setDrag(r.ticker); e.dataTransfer.effectAllowed = 'move' }} onDragOver={(e) => { if (drag) { e.preventDefault(); overRow(r.ticker) } }} onDrop={(e) => { e.preventDefault(); void dropRow() }} onDragEnd={() => { setDrag(null); setOrder(null) }}
+                  >
+                    <td className="max-w-[130px] sm:max-w-none">
+                      <div className="flex max-w-[114px] items-center gap-1.5 sm:max-w-none sm:gap-2">
+                        {own && <GripVertical className="-ml-1.5 size-3.5 shrink-0 cursor-grab text-muted-foreground max-sm:hidden" aria-label="Drag to move" />}
+                        <Logo t={r.ticker} size={18} keep />
+                        <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
+                          <div className="flex items-center gap-1 sm:w-14 sm:shrink-0">
+                            <Link to={r.etf ? `/etf/${r.ticker}` : `/stock/${r.ticker}`} className="truncate font-semibold hover:text-primary hover:underline">{r.ticker}</Link>
+                            {r.etf && <span className="shrink-0 rounded bg-secondary px-1 text-[10px] font-semibold text-muted-foreground sm:hidden">ETF</span>}
+                          </div>
+                          <span className="block truncate text-[11px] text-muted-foreground sm:max-w-40 sm:text-[13px]" title={niceName(r.name)}>{r.name && r.name !== r.ticker ? niceName(r.name) : ''}</span>
+                        </div>
+                        {r.etf && <span className="hidden rounded bg-secondary px-1 text-[10px] font-semibold text-muted-foreground sm:inline">ETF</span>}
+                        {r.job === 'running' ? (
+                          <span className="hidden items-center gap-1 text-xs text-muted-foreground sm:inline-flex"><Loader2 className="size-3 animate-spin" /> loading</span>
+                        ) : !r.loaded && r.job === 'error' ? (
+                          // the download failed: say so instead of quietly going back to "Load data"
+                          <span className="hidden items-center gap-1.5 text-xs text-down sm:inline-flex">
+                            Couldn't download
+                            <button type="button" onClick={() => void loadData(r.ticker)} className="rounded border px-1.5 text-primary hover:bg-secondary">Try again</button>
+                          </span>
+                        ) : !r.loaded ? (
+                          <Hint label="Download its data (SEC filings and prices, about a minute) for returns, valuation and charts">
+                            <button type="button" onClick={() => void loadData(r.ticker)} className="hidden items-center gap-1 rounded border px-1.5 text-xs text-primary hover:bg-secondary sm:inline-flex"><Download className="size-3" /> Load data</button>
+                          </Hint>
+                        ) : null}
+                      </div>
                     </td>
-                  ))}
-                  <td className="w-8 px-1!">
-                    <Hint label="Remove from this list"><button type="button" aria-label={`Remove ${r.ticker}`} onClick={() => void remove(r.ticker)} className="rounded p-1 text-muted-foreground opacity-0 hover:bg-secondary hover:text-down group-hover:opacity-100 focus-visible:opacity-100"><X className="size-3.5" /></button></Hint>
-                  </td>
-                </tr>
-              )
-            })}
-            {!sorted.length && (
-              <tr><td colSpan={cols.length + 2} className="py-10! text-center! text-muted-foreground">{stored.isLoading ? 'Loading…' : 'This list is empty. Add a ticker with the box above, or with the star on a stock page.'}</td></tr>
-            )}
-          </tbody>
-        </table>
+                    {cols.map((c) => (
+                      <td key={c.k} className={cn(c.left && 'text-left!')}>
+                        {c.k === 'price' ? (
+                          has(r.price) ? (
+                            <>
+                              <span className="font-semibold">{fmt(r.price, 'usdps')}</span>
+                              {r.price_live && <span title="Live price" className="ml-1 inline-block size-1.5 rounded-full bg-up align-middle" />}
+                              {x?.price ? <div className="text-[11px] text-muted-foreground">{EXT[x.session]} {fmt(x.price, 'usdps')} <span className={tone(x.change_pct)}>{pctSigned(x.change_pct)}</span></div> : null}
+                            </>
+                          ) : dash
+                        ) : c.k === 'buy_below' || c.k === 'note' ? (
+                          <EditCell row={r} k={c.k} onSave={(v) => void edit(r.ticker, c.k as 'note', v)} />
+                        ) : c.cell(r)}
+                      </td>
+                    ))}
+                    <td className="w-8 px-1!">
+                      <Hint label="Remove from this list"><button type="button" aria-label={`Remove ${r.ticker}`} onClick={() => void remove(r.ticker)} className="rounded p-1 text-muted-foreground opacity-0 hover:bg-secondary hover:text-down group-hover:opacity-100 focus-visible:opacity-100"><X className="size-3.5" /></button></Hint>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <div className="px-4 py-10 text-center text-[13px] text-muted-foreground">
+            {stored.isLoading ? 'Loading…' : 'This list is empty. Add a ticker with the box above, or with the star on a stock page.'}
+          </div>
+        )}
       </Card>
       <p className="text-xs text-muted-foreground">
         {hits.length > 0 && <><b className="text-up">{hits.map((r) => r.ticker).join(', ')}</b> {hits.length === 1 ? 'is' : 'are'} at or under your buy-below price. </>}

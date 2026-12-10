@@ -65,7 +65,7 @@ function AccountMenu() {
         size="sm"
         variant="default"
         onClick={() => (oauthEnabled ? signIn() : openSignInPrompt())}
-        className="ml-1 gap-1.5"
+        className="ml-1 h-10 gap-1.5 px-3 text-[13px] md:h-7 md:px-2.5 md:text-xs"
       >
         <GoogleMark className="size-3.5 rounded-full bg-white p-0.5" />
         <span>Sign in</span>
@@ -84,7 +84,7 @@ function AccountMenu() {
         <button
           type="button"
           aria-label={`Account menu (${user.name})`}
-          className="ml-1 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-accent text-xs font-semibold text-accent-foreground outline-none transition-colors hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          className="ml-1 flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full border bg-accent text-xs font-semibold text-accent-foreground outline-none transition-colors hover:border-ring focus-visible:ring-2 focus-visible:ring-ring md:size-8"
         >
           {user.avatar_url ? (
             <img src={user.avatar_url} alt="" referrerPolicy="no-referrer" className="size-full object-cover" />
@@ -204,7 +204,7 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b bg-background/90 px-3 backdrop-blur sm:px-6">
       {onMenu && (
-        <Button variant="ghost" size="icon" aria-label="Open navigation menu" className="md:hidden" onClick={onMenu}>
+        <Button variant="ghost" size="icon" aria-label="Open navigation menu" className="size-10 md:hidden" onClick={onMenu}>
           <Menu />
         </Button>
       )}
@@ -238,7 +238,7 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
         </Button>
       </Hint>
       <Hint label={THEME_LABEL[settings.theme]}>
-        <Button variant="ghost" size="icon" aria-label={THEME_LABEL[settings.theme]} onClick={() => update({ theme: NEXT_THEME[settings.theme] })}>
+        <Button variant="ghost" size="icon" aria-label={THEME_LABEL[settings.theme]} className="size-10 md:size-8" onClick={() => update({ theme: NEXT_THEME[settings.theme] })}>
           <ThemeIcon />
         </Button>
       </Hint>

@@ -369,7 +369,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   return (
     <Card className="flex min-w-0 flex-col p-4">
       <div className="mb-2 flex flex-wrap items-center gap-2" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-        <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} />
+        <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-10 min-w-[38px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" />
         {intra
           ? iq.data && (settings.range_change === 'always' || hover) && (
               <ChangePill value={intradayChange(iq.data)} arrow={false}>

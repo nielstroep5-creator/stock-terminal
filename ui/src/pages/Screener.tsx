@@ -345,16 +345,16 @@ export function ScreenerPage() {
     )
 
   const chip = 'inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-2.5 text-[13px] font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring'
-  const presetCls = (on: boolean) => cn('inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring', on ? 'border-primary bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-secondary hover:text-foreground')
+  const presetCls = (on: boolean) => cn('inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring', on ? 'border-primary bg-primary text-primary-foreground' : 'bg-card text-muted-foreground hover:bg-secondary hover:text-foreground')
   return (
     <Page title="Screener" actions={<Ago at={live.dataUpdatedAt} live={rows.some((r) => r.live)} asOf={rows.reduce<string | null>((m, r) => (typeof r.as_of === 'string' && (!m || r.as_of > m) ? r.as_of : m), null)} />}>
-      <div className="-mt-2 flex flex-wrap items-center gap-1.5">
+      <div className="-mt-2 flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible sm:pb-0">
         {PRESETS.map((p) => (
           <Hint key={p[0]} label={`${p[1]}: ${p[2].map((c) => (byKey[c[0]] ? condText({ k: c[0], op: c[1], a: c[2], b: c[3] ?? null }, byKey[c[0]]) : c[0])).join(', ')}`}>
             <button type="button" aria-pressed={name === p[0]} className={presetCls(name === p[0])} onClick={() => (name === p[0] ? write(EMPTY) : write(presetScreen(p), p[0]))}>{p[0]}</button>
           </Hint>
         ))}
-        {saved.length > 0 && <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted-foreground"><Bookmark className="size-3.5" /> Your screens</span>}
+        {saved.length > 0 && <span className="ml-2 inline-flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground"><Bookmark className="size-3.5" /> Your screens</span>}
         {saved.map((p) => (
           <span key={p.name} className={cn(presetCls(name === p.name), 'pr-1')}>
             <button type="button" aria-pressed={name === p.name} className="outline-none" onClick={() => (name === p.name ? write(EMPTY) : write(p.s, p.name))}>{p.name}</button>
@@ -422,10 +422,14 @@ export function ScreenerPage() {
               <Popover open={saving} onOpenChange={(o) => { setSaving(o); if (o) setSaveName(name && !PRESETS.some((p) => p[0] === name) ? name : '') }}>
                 <PopoverTrigger asChild><Button variant="ghost"><Bookmark /> Save this screen</Button></PopoverTrigger>
                 <PopoverContent align="start" className="w-72">
-                  <div className="px-1 pb-2 text-[13px] font-semibold">Save this screen</div>
-                  <div className="flex gap-1.5">
-                    <Input autoFocus value={saveName} onChange={(e) => setSaveName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && saveScreen()} maxLength={40} placeholder="Name, e.g. My value ideas" spellCheck={false} className="h-8" />
-                    <Button variant="default" disabled={!saveName.trim()} onClick={saveScreen}>Save</Button>
+                  <div className="flex items-center justify-between pb-2">
+                    <span className="px-1 text-[13px] font-semibold">Save this screen</span>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setSaving(false)}><X /></Button>
+                  </div>
+                  <Input autoFocus value={saveName} onChange={(e) => setSaveName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && saveScreen()} maxLength={40} placeholder="Name, e.g. My value ideas" spellCheck={false} className="h-8" />
+                  <div className="mt-2.5 flex justify-end gap-1.5">
+                    <Button type="button" size="sm" onClick={() => setSaving(false)}>Cancel</Button>
+                    <Button type="button" size="sm" variant="default" disabled={!saveName.trim()} onClick={saveScreen}>Save</Button>
                   </div>
                 </PopoverContent>
               </Popover>
@@ -462,46 +466,51 @@ export function ScreenerPage() {
 
       <Card className="min-w-0 overflow-x-auto">
         <h2 className="sr-only">Companies that pass the filters</h2>
-        <table className="tbl tight sticky-first">
-          <thead>
-            <tr>
-              {[{ key: 'name', label: 'Company', tip: '' }, ...cols].map((c) => (
-                <th key={c.key} aria-sort={c.key === sk ? (sd === 'asc' ? 'ascending' : 'descending') : undefined}>
-                  <button type="button" title={c.tip || undefined} onClick={() => sortBy(c.key)} className={cn('inline-flex items-center gap-1 hover:text-foreground', c.key === sk && 'font-semibold text-foreground')}>
-                    {c.label}
-                    {c.key === sk && (sd === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
-                  </button>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
-            {hits.slice(0, limit).map((r, i) => (
-              <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => nav(`/stock/${r.ticker}`)}>
-                <td>
-                  <div className="flex items-center gap-2">
-                    <span className="num w-6 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>
-                    <Logo t={r.ticker} size={18} keep />
-                    <span className="w-14 shrink-0 font-semibold">{r.ticker}</span>
-                    <span className="max-w-40 truncate text-muted-foreground" title={niceName(r.name)}>{niceName(r.name)}</span>
-                    {r.hidden && (
-                      <Hint label={`${r.hidden}. See Data health.`}>
-                        <span className="inline-flex text-flag" aria-label={r.hidden}><TriangleAlert className="size-3.5" /></span>
-                      </Hint>
-                    )}
-                  </div>
-                </td>
-                {cols.map((c) => (
-                  <td key={c.key}>
-                    {value(c, r[c.key])}
-                    {c.key === 'price' && r.live && <span title="Live price" className="ml-1 inline-block size-1.5 rounded-full bg-up align-middle" />}
-                  </td>
+        {hits.length > 0 ? (
+          <table className="tbl tight sticky-first edge">
+            <thead>
+              <tr>
+                {[{ key: 'name', label: 'Company', tip: '' }, ...cols].map((c) => (
+                  <th key={c.key} className={cn(c.key === 'name' && 'max-w-[130px] sm:max-w-none')} aria-sort={c.key === sk ? (sd === 'asc' ? 'ascending' : 'descending') : undefined}>
+                    <button type="button" title={c.tip || undefined} onClick={() => sortBy(c.key)} className={cn('inline-flex items-center gap-1 hover:text-foreground', c.key === sk && 'font-semibold text-foreground')}>
+                      {c.label}
+                      {c.key === sk && (sd === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+                    </button>
+                  </th>
                 ))}
               </tr>
-            ))}
-            {!hits.length && <tr><td colSpan={cols.length + 1} className="py-10! text-center! text-muted-foreground">No company matches all filters. Loosen or remove one of them.</td></tr>}
-          </tbody>
-        </table>
+            </thead>
+            <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
+              {hits.slice(0, limit).map((r, i) => (
+                <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => nav(`/stock/${r.ticker}`)}>
+                  <td className="max-w-[130px] sm:max-w-none">
+                    <div className="flex max-w-[110px] items-center gap-1.5 sm:max-w-none sm:gap-2">
+                      <span className="num hidden w-6 shrink-0 text-right text-xs text-muted-foreground sm:inline">{i + 1}</span>
+                      <Logo t={r.ticker} size={18} keep />
+                      <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
+                        <span className="block shrink-0 font-semibold sm:w-14">{r.ticker}</span>
+                        <span className="block truncate text-[11px] text-muted-foreground sm:max-w-40 sm:text-[13px]" title={niceName(r.name)}>{niceName(r.name)}</span>
+                      </div>
+                      {r.hidden && (
+                        <Hint label={`${r.hidden}. See Data health.`}>
+                          <span className="inline-flex shrink-0 text-flag" aria-label={r.hidden}><TriangleAlert className="size-3.5" /></span>
+                        </Hint>
+                      )}
+                    </div>
+                  </td>
+                  {cols.map((c) => (
+                    <td key={c.key}>
+                      {value(c, r[c.key])}
+                      {c.key === 'price' && r.live && <span title="Live price" className="ml-1 inline-block size-1.5 rounded-full bg-up align-middle" />}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className="px-4 py-10 text-center text-[13px] text-muted-foreground">No company matches all filters. Loosen or remove one of them.</div>
+        )}
       </Card>
       {hits.length > limit && <div className="flex justify-center"><Button onClick={() => setLimit(1e9)}>Show all {hits.length} results</Button></div>}
       <p className="text-xs text-muted-foreground">A company without a value for a filtered number (for example free cash flow for a bank) is left out by that filter. P/E is empty when earnings are negative. Prices are live during market hours, otherwise the last close; growth and margins use the last 12 months.</p>

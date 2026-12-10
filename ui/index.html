@@ -5,17 +5,34 @@
     <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Stock Terminal</title>
+    <style>
+      html { background-color: #ffffff; color: #17181c; color-scheme: light; }
+      html[data-theme='dark'], html.dark { background-color: #0d0e11; color: #ececef; color-scheme: dark; }
+      body { margin: 0; background-color: inherit; color: inherit; }
+    </style>
     <script>
       try {
-        if (document.documentElement.dataset.theme === 'light') {
-          var raw = localStorage.getItem('st_guest_settings_v1');
-          if (raw) {
-            var g = JSON.parse(raw);
-            if (g && (g.theme === 'dark' || (g.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
-              document.documentElement.dataset.theme = 'dark';
+        var root = document.documentElement;
+        var theme = root.dataset.theme;
+        if (theme !== 'dark') {
+          var hint = localStorage.getItem('st_theme_hint');
+          if (hint === 'dark' || hint === 'light') {
+            theme = hint;
+          } else {
+            var raw = localStorage.getItem('st_guest_settings_v1');
+            if (raw) {
+              var g = JSON.parse(raw);
+              if (g && (g.theme === 'dark' || (g.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
+                theme = 'dark';
+              }
             }
           }
         }
+        var isDark = theme === 'dark';
+        root.dataset.theme = isDark ? 'dark' : 'light';
+        root.classList.toggle('dark', isDark);
+        root.style.backgroundColor = isDark ? '#0d0e11' : '#ffffff';
+        root.style.color = isDark ? '#ececef' : '#17181c';
       } catch (e) {}
     </script>
   </head>

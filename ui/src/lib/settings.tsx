@@ -232,7 +232,16 @@ export function useApplyTheme(theme: Settings['theme']) {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'system' && media.matches)
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      const root = document.documentElement
+      root.dataset.theme = dark ? 'dark' : 'light'
+      root.classList.toggle('dark', dark)
+      root.style.backgroundColor = ''
+      root.style.color = ''
+      try {
+        window.localStorage.setItem('st_theme_hint', dark ? 'dark' : 'light')
+      } catch {
+        /* ignore storage restrictions */
+      }
     }
     apply()
     media.addEventListener('change', apply)

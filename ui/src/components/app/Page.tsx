@@ -20,7 +20,7 @@ export function Page({ title, actions, children }: { title: string; actions?: Re
   const { settings } = useSettings()
   useTitle(title)
   return (
-    <main className={cn('flex flex-col gap-4 p-4 sm:gap-5 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
+    <main className={cn('flex min-w-0 flex-col gap-4 p-4 sm:gap-5 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
       <div className="flex min-h-8 flex-wrap items-center gap-3">
         <h1 className="text-[22px] font-bold tracking-tight">{title}</h1>
         <div className="grow" />

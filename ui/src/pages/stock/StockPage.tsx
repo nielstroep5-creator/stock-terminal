@@ -224,8 +224,8 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
   const a = info.analyst
 
   return (
-    <main className={cn('flex flex-col gap-4 p-4 sm:gap-5 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
-      <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+    <main className={cn('flex min-w-0 flex-col gap-4 p-4 sm:gap-5 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
+      <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 lg:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Logo
           t={t}
           size={44}
@@ -260,13 +260,13 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
             <div aria-hidden className="mt-1 h-5" /> // room for the before / after hours line, so the page doesn't jump when it comes
           ) : null}
         </div>
-        <div className="flex flex-col items-end gap-1.5 max-sm:col-span-2 max-sm:items-start">
+        <div className="flex flex-col items-end gap-1.5 max-lg:col-span-2 max-lg:items-start">
           <div className="flex flex-wrap items-center gap-2">
             {/* always there (invisible until the live price came), so the buttons don't move */}
-            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-sm:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
+            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-lg:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             {(!isCloud || isAdmin) && (
               <Hint label="Refresh: live price, prices, valuation and analyst data">
-                <Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}>
+                <Button size="icon" aria-label="Refresh" className="size-10 md:size-8" disabled={busy} onClick={() => void refresh(t, true)}>
                   <RefreshCw className={cn(busy && 'animate-spin')} />
                 </Button>
               </Hint>
@@ -275,7 +275,7 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
             <AlertBell sid={t} />
             <HomePin t={t} name={name} />
             <StockNote t={t} />
-            <Button asChild>
+            <Button asChild className="h-10 px-3.5 md:h-8 md:px-3">
               <Link to={`/compare?t=${t}`}>
                 <ChartLine />
                 Compare

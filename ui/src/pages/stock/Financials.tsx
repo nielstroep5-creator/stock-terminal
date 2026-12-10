@@ -224,7 +224,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
 
   const subRow = (key: string, label: string, cells: (number | null)[], coloured: boolean) => (
     <tr key={key} className="text-muted-foreground italic">
-      <td className="pl-7! text-xs">{label}</td>
+      <td className="max-w-[150px] pl-5! text-xs sm:max-w-none sm:pl-7!"><div className="max-w-[122px] truncate sm:max-w-none" title={label}>{label}</div></td>
       <td />
       {cells.map((g, i) => (
         <td key={i} className={cn('text-xs', coloured && tone(g))}>
@@ -330,8 +330,12 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
           <table className="tbl sticky-first sticky-head edge">
             <thead>
               <tr>
-                <th className="min-w-56">{fin ? `In ${cur} ${unitWord}, except per share` : `Ratio (amounts in ${cur} ${unitWord})`}</th>
-                <th className="w-9 px-0!" />
+                <th className="max-w-[150px] sm:max-w-none sm:min-w-56">
+                  <div className="max-w-[130px] truncate sm:max-w-none" title={fin ? `In ${cur} ${unitWord}, except per share` : `Ratio (amounts in ${cur} ${unitWord})`}>
+                    {fin ? `In ${cur} ${unitWord}, except per share` : `Ratio (amounts in ${cur} ${unitWord})`}
+                  </div>
+                </th>
+                <th className="w-7 px-0! sm:w-9" />
                 {cols.map((p) => (
                   <th key={p.key} title={`Period ends ${p.end}`}>
                     {p.label}
@@ -360,7 +364,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                       </tr>
                     )}
                     <tr className={cn(r.bold && 'font-semibold')}>
-                      <td>{r.label}</td>
+                      <td className="max-w-[150px] sm:max-w-none"><div className="max-w-[130px] truncate sm:max-w-none" title={r.label}>{r.label}</div></td>
                       <td className="px-0!">
                         <button
                           type="button"
