@@ -20,6 +20,9 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
   tiered `personal` / `slim` / `full` online SQLite backups in `deploy/backup_to_gdrive.py`, and matching `systemd` timers.
 - Cloud server mode no longer shows "Update available" pop-ups or self-update prompts in the browser (updates are managed on the server).
 
+### Fixed
+- Earnings watch no longer repeats the same `ntfy` phone notification every 5 minutes after a company reports (`alerts.send_pending()` now commits `pf_alerts.pushed` immediately after each push instead of relying on the caller to commit before closing the database).
+
 ## 1.6.0 (2026-12-07)
 
 ### Highlights

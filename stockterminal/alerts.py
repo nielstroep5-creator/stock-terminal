@@ -454,7 +454,7 @@ def _earnings(conn, t, e, rules, today, add):
             from . import earnings_watch          # the earnings watch writes this alert, with revenue and the 10-Q
             if earnings_watch.has_numbers(conn, t["ticker"], r["date"]):
                 return
-        if _results_alert(conn, t["t212_ticker"], r["date"]):
+        if _results_alert(conn, t["t212_ticker"], r["date"], ticker=t.get("ticker")):
             return                                 # the earnings watch wrote it under its own date
         rt = events.rate_surprise(r["eps_est"], r["eps_act"])
         reaction = events._reaction(conn, t["yahoo"], r["date"])
@@ -465,11 +465,18 @@ def _earnings(conn, t, e, rules, today, add):
             rt["step"] if rt else 0, rules["earn_push"])
 
 
-def _results_alert(conn, t212, day, days=2):
+def _results_alert(conn, t212, day, days=2, ticker=None):
     """The key of a stored Results alert of this stock for a report within `days` of `day`, or None (the morning
     check and the earnings watch may date the same report a day apart)."""
     d0 = dt.date.fromisoformat(day[:10])
-    for (key,) in conn.execute("SELECT key FROM pf_alerts WHERE kind='earnings' AND t212_ticker=?", (t212,)):
+    if ticker:
+        rows = conn.execute(
+            "SELECT key FROM pf_alerts WHERE kind='earnings' AND (t212_ticker=? OR UPPER(ticker)=?)",
+            (t212, ticker.upper()),
+        )
+    else:
+        rows = conn.execute("SELECT key FROM pf_alerts WHERE kind='earnings' AND t212_ticker=?", (t212,))
+    for (key,) in rows:
         try:
             if abs((dt.date.fromisoformat(key.rsplit("|", 1)[-1][:10]) - d0).days) <= days:
                 return key
@@ -834,6 +841,7 @@ def send_pending(conn, rules, now, problems):
             held = [r[0] for r in items if r[1] not in ALWAYS_PUSH]
             if held:
                 conn.execute(f"UPDATE pf_alerts SET pushed='no' WHERE id IN ({','.join('?' * len(held))})", held)
+                conn.commit()
             items = [r for r in items if r[1] in ALWAYS_PUSH]
             if not items:
                 continue
@@ -848,6 +856,7 @@ def send_pending(conn, rules, now, problems):
             problems.append(f"phone (ntfy): {config.plain_error(e)}")
             break
         conn.execute(f"UPDATE pf_alerts SET pushed=? WHERE id IN ({','.join('?' * len(ids))})", [now.strftime("%Y-%m-%d %H:%M"), *ids])
+        conn.commit()
         sent += 1
     return sent
 

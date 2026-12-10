@@ -474,7 +474,7 @@ def _alert(conn, row, now, say):
     from .alerts import rate_word
     title = f"{t['name']} results: {verdict}" + (f" ({nums['short']})" if nums["short"] else "") + f" {rate_word(step).split(' ')[-1]}"
     # the morning check may have stored this report a day apart (Yahoo's date): update that one, no second message
-    key = alerts._results_alert(conn, t["t212_ticker"], row["date"]) or f"earnings|{t['t212_ticker']}|{row['date']}"
+    key = alerts._results_alert(conn, t["t212_ticker"], row["date"], ticker=t.get("ticker")) or f"earnings|{t['t212_ticker']}|{row['date']}"
     cur = conn.execute("""INSERT OR IGNORE INTO pf_alerts (key, created, kind, t212_ticker, ticker, name, title, body, level, push)
                           VALUES (?,?,?,?,?,?,?,?,?,?)""",
                        (key, now.astimezone().strftime("%Y-%m-%d %H:%M"), "earnings", t["t212_ticker"], t.get("ticker"), t["name"],
@@ -622,6 +622,7 @@ def run(now=None, say=print, fast=FAST_MIN, slow=SLOW_MIN):
             rules, _ = alerts.config()
             problems = []
             n = alerts.send_pending(conn, rules, now.astimezone().replace(tzinfo=None), problems)
+            conn.commit()
             if n or (problems and done):
                 say(f"phone: {n} sent" + (f", problems: {'; '.join(problems)}" if problems else ""))
         else:
@@ -640,6 +641,7 @@ def run(now=None, say=print, fast=FAST_MIN, slow=SLOW_MIN):
                         rules, _ = alerts.config()
                         problems = []
                         n = alerts.send_pending(uconn, rules, local_now, problems)
+                        uconn.commit()
                         if n or (problems and done):
                             say(f"[{uid}] phone: {n} sent" + (f", problems: {'; '.join(problems)}" if problems else ""))
                     except Exception as e:  # noqa: BLE001

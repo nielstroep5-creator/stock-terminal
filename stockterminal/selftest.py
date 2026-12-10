@@ -376,6 +376,35 @@ def alert_checks():
     finally:
         al.push = real_push
     assert al._results_alert(conn, "NVDA_US_EQ", "2026-11-19"), "results alert a day apart not found"
+    assert al._results_alert(conn, "wl:NVDA", "2026-11-19", ticker="NVDA"), "results alert across watchlist/portfolio not found"
+    # Regression: send_pending must commit pushed state immediately so callers that close conn (earnings_watch)
+    # never re-send the same ntfy notification every 5 minutes.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "alerts_persist.db"
+        c0 = sqlite3.connect(p)
+        c0.executescript(dbm.SCHEMA)
+        dbm._migrate(c0)
+        c0.execute("""INSERT INTO pf_alerts (key, created, kind, t212_ticker, ticker, name, title, body, level, push) VALUES
+                      ('earnings|AVGO_US_EQ|2026-12-09','2026-12-09 22:10','earnings','AVGO_US_EQ','AVGO','Broadcom','Broadcom results: beat','x',2,1)""")
+        c0.commit()
+        c0.close()
+        sent2 = []
+        al.push = lambda rules, title, body, **k: sent2.append(title)
+        try:
+            c1 = sqlite3.connect(p)
+            try:
+                assert al.send_pending(c1, rules, dt.datetime(2026, 12, 9, 22, 15), []) == 1
+            finally:
+                c1.close()                                # intentionally no c1.commit()
+            c2 = sqlite3.connect(p)
+            try:
+                assert al.send_pending(c2, rules, dt.datetime(2026, 12, 9, 22, 20), []) == 0
+            finally:
+                c2.close()
+        finally:
+            al.push = real_push
+        assert sent2 == ["Broadcom results: beat"], f"duplicate ntfy push after close: {sent2}"
     e = dict(earnings=["2026-11-20"])
     al._earnings(conn, dict(t, name="Tesla", t212_ticker="wl:TSLA"), e, rules, "2026-11-18", add)
     assert new[-1]["body"].startswith("No analyst estimates"), new[-1]
