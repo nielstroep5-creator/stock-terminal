@@ -32,6 +32,14 @@ const TABS = [
   { id: 'history', old: 'history', label: 'Trades' }, // only with Trading 212: every synced trade
 ]
 
+// Reserved portfolio sub-route slugs that must never fall through to HoldingPage (/portfolio/:ticker).
+const RESERVED_SUB_ROUTES: Record<string, string> = {
+  performance: 'holdings',
+  dividends: 'calendar',
+  transactions: 'trades',
+  allocation: 'allocation',
+}
+
 /** /portfolio, /portfolio/<tab> or /portfolio/<Trading 212 code> (one holding, as in the old screen). */
 export function PortfolioRoute() {
   const { canUsePersonal } = useAuth()
@@ -52,8 +60,12 @@ export function PortfolioRoute() {
     const last = TABS.find((t) => t.old === pref<string>('state', 'pfTab', 'holdings')) ?? TABS[0]
     return <Navigate to={`/portfolio/${last.id}`} replace />
   }
-  const tab = TABS.find((t) => t.id === sub)
-  return tab ? <PortfolioPage tab={tab.id} /> : <HoldingPage t212={sub} />
+  const lowSub = sub.toLowerCase()
+  const tab = TABS.find((t) => t.id === lowSub)
+  if (tab) return <PortfolioPage tab={tab.id} />
+  const redirectTab = RESERVED_SUB_ROUTES[lowSub]
+  if (redirectTab) return <Navigate to={`/portfolio/${redirectTab}`} replace />
+  return <HoldingPage t212={sub} />
 }
 
 function PortfolioPage({ tab }: { tab: string }) {
@@ -104,13 +116,14 @@ function PerformanceWith({ d }: { d: Portfolio }) {
 }
 
 function NotConnected() {
+  const { isCloud } = useAuth()
   return (
     <Page title="Portfolio">
       <Card>
         <Empty className="min-h-72">
           <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-secondary text-primary"><Briefcase className="size-5" /></span>
           <span className="text-[15px] font-semibold text-foreground">Track your portfolio here</span>
-          <span className="max-w-md">Add your buys and sells yourself (or import your broker's CSV export), or connect a Trading 212 account. Either way you see your holdings, dividends and how you did against the S&P 500. Everything stays on this computer.</span>
+          <span className="max-w-md">Add your buys and sells yourself (or import your broker's CSV export), or connect a Trading 212 account. Either way you see your holdings, dividends and how you did against the S&P 500. {isCloud ? 'Everything is stored privately in your account.' : 'Everything stays on this computer.'}</span>
           <span className="mt-2 flex flex-wrap justify-center gap-2">
             <Button asChild variant="default"><Link to="/portfolio/trades"><ListPlus /> Add my trades</Link></Button>
             <Button asChild><Link to="/settings?find=t212">Connect Trading 212</Link></Button>

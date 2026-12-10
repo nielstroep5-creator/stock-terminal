@@ -456,7 +456,24 @@ const FEATURED_ORDER = ['NVDA', 'AAPL', 'MSFT', 'AMZN', 'GOOGL', 'META', 'AVGO',
 /** Public web hero & flagship companies strip shown to logged-out visitors in cloud mode. */
 function GuestHero({ companies, onSearch }: { companies?: CompanyRow[]; onSearch?: () => void }) {
   const { oauthEnabled, signIn, openSignInPrompt } = useAuth()
-  const total = companies?.length ?? 0
+  const aiStatus = useQuery({
+    queryKey: ['ai', 'status'],
+    queryFn: () => api.get<{ connected?: boolean }>('/api/ai/status'),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const etfs = useQuery({
+    queryKey: ['etfs'],
+    queryFn: () => api.get<{ ticker: string }[]>('/api/etfs'),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const aiEnabled = !!aiStatus.data?.connected
+  const hasScreenerFlag = companies?.some((r) => r.in_screener !== undefined)
+  const total = hasScreenerFlag
+    ? (companies?.filter((r) => r.in_screener).length ?? 0)
+    : (companies?.length ?? 0)
+  const etfCount = etfs.data?.length ?? 0
   const featured = useMemo(() => {
     const rows = companies ?? []
     if (!rows.length) return []
@@ -477,19 +494,28 @@ function GuestHero({ companies, onSearch }: { companies?: CompanyRow[]; onSearch
     return picked.slice(0, 8)
   }, [companies])
 
+  const eyebrowParts = [
+    total > 0 ? `${total.toLocaleString('en-US')} US companies` : 'US stocks',
+    ...(etfCount > 0 ? [`${etfCount.toLocaleString('en-US')} ETFs`] : []),
+    'SEC filings',
+    ...(aiEnabled ? ['AI overviews'] : []),
+  ]
+
   return (
     <div className="flex flex-col gap-5">
       <Card className="p-5 sm:p-6">
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <div className="text-[11px] font-semibold tracking-wider text-primary uppercase">
-              {total > 0 ? `${total.toLocaleString('en-US')} US companies · SEC filings · AI overviews` : 'US stocks · SEC filings · AI overviews'}
+              {eyebrowParts.join(' · ')}
             </div>
             <h2 className="text-xl font-bold tracking-tight sm:text-[26px] sm:leading-8">
               Financial research built on primary filings
             </h2>
             <p className="max-w-2xl text-[13.5px] leading-relaxed text-muted-foreground">
-              Explore standardized financial statements, valuation ratios, revenue segments, earnings history, and AI overviews — free to browse with no account required.
+              {aiEnabled
+                ? 'Explore standardized financial statements, valuation ratios, revenue segments, earnings history, and AI overviews — free to browse with no account required.'
+                : 'Explore standardized financial statements, valuation ratios, revenue segments, and earnings history — free to browse with no account required.'}
             </p>
           </div>
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
@@ -500,7 +526,7 @@ function GuestHero({ companies, onSearch }: { companies?: CompanyRow[]; onSearch
                 className="flex h-10 w-full items-center gap-2.5 rounded-lg border bg-panel px-3.5 text-left text-[13.5px] text-muted-foreground transition-colors outline-none hover:border-ring/60 focus-visible:ring-2 focus-visible:ring-ring sm:max-w-md"
               >
                 <Search className="size-4 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">Search any company or ETF (NVDA, AAPL, VOO…)</span>
+                <span className="min-w-0 flex-1 truncate">Search any company or ETF (NVDA, AAPL, SPY…)</span>
                 <kbd className="rounded border bg-card px-1.5 py-px font-sans text-[11px] whitespace-nowrap max-sm:hidden">{MOD} K</kbd>
               </button>
             )}

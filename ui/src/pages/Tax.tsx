@@ -181,6 +181,7 @@ function TaxBody() {
 type Fns = { m: (v: number) => string; ms: (v: number) => string; onBlocks: (b: Block[]) => void }
 
 function Forfait({ d, y, R, Y, m, ms, onBlocks }: { d: Tax; y: number; R: Rule; Y: Year } & Fns) {
+  const { isCloud } = useAuth()
   const { pref, setPref } = useSettings()
   const savings = pref<number>('tax', `${y}_savings`, 0)
   const invest = pref<number>('tax', `${y}_invest`, 0)
@@ -250,7 +251,7 @@ function Forfait({ d, y, R, Y, m, ms, onBlocks }: { d: Tax; y: number; R: Rule; 
           )}
           <p className="mt-4 text-xs text-muted-foreground">
             {own ? "Your trades don't include the cash at your broker: add it to savings. Investments elsewhere that are not in your trades go under other investments. " : ''}
-            Kept on this computer only. Ask the Belastingdienst or check your annual statement if you are unsure how your broker cash counts.
+            {isCloud ? 'Stored privately in your account.' : 'Kept on this computer only.'} Ask the Belastingdienst or check your annual statement if you are unsure how your broker cash counts.
           </p>
         </Card>
         <Card className="p-4">

@@ -11,7 +11,7 @@ export const NAV: NavItem[] = [
   { to: '/watchlist', label: 'Watchlist', icon: Star, words: 'favourites favorites lists follow' },
   { to: '/earnings', label: 'Earnings', icon: CalendarDays, sub: true, words: 'earnings calendar results dates surprises beat miss estimates reporting' },
   // the Screener is also the list of all companies (the old Companies page)
-  { to: '/screener', label: 'Screener', icon: ListFilter, also: ['/stock', '/load', '/companies'], words: 'find filter screen all companies p/e pe ratio valuation cheap dividend yield growth margin roic return export' },
+  { to: '/screener', label: 'Screener', icon: ListFilter, also: ['/load', '/companies'], words: 'find filter screen all companies p/e pe ratio valuation cheap dividend yield growth margin roic return export' },
   { to: '/sectors', label: 'Sectors', icon: Shapes, sub: true, words: 'sector industry industries median margins valuation rank peers groups' },
   { to: '/data-health', label: 'Data health', icon: HeartPulse, sub: true, words: 'data quality checks warnings missing numbers' },
   { to: '/etfs', label: 'ETFs', icon: Layers, also: ['/etf'], words: 'funds index trackers etf holdings expense ratio' },

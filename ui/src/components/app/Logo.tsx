@@ -15,6 +15,41 @@ const theme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' 
 const none = new Set<string>()
 // Logos that have loaded once: drawn at once from then on, without the ticker tile in between.
 const seen = new Set<string>()
+// Contrast fix cache per (src|surface): catches monochrome white-on-light or black-on-dark logos (e.g. AAPL).
+type ToneFix = 'ok' | 'darken' | 'lighten'
+const contrastCache = new Map<string, ToneFix>()
+
+function detectContrastFix(img: HTMLImageElement, surface: 'light' | 'dark'): ToneFix {
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = 16
+    canvas.height = 16
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return 'ok'
+    ctx.drawImage(img, 0, 0, 16, 16)
+    const data = ctx.getImageData(0, 0, 16, 16).data
+    let opaque = 0
+    let nearWhite = 0
+    let nearBlack = 0
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3]
+      if (a < 80) continue
+      opaque++
+      const r = data[i], g = data[i + 1], b = data[i + 2]
+      const hi = Math.max(r, g, b), lo = Math.min(r, g, b)
+      if (hi - lo < 32) {
+        if (lo > 205) nearWhite++
+        else if (hi < 60) nearBlack++
+      }
+    }
+    if (opaque === 0) return 'ok'
+    if (surface === 'light' && nearWhite / opaque >= 0.85) return 'darken'
+    if (surface === 'dark' && nearBlack / opaque >= 0.85) return 'lighten'
+    return 'ok'
+  } catch {
+    return 'ok'
+  }
+}
 
 /**
  * A company's or ETF's logo (stockterminal/logos.py, downloaded once into data/logos). Shown next to the ticker,
@@ -50,7 +85,10 @@ export function Logo({ t, size = 20, fallback, className }: {
   const key = t.toUpperCase()
   if (none.has(key)) return fallback ?? <TickerTile t={key} size={size} style={style} className={className} />
   // the dark tile always gets the version made for a dark background; the others follow the page
-  const src = `/api/logo/${encodeURIComponent(key)}?bg=${style === 'dark' ? 'dark' : bg}`
+  const surface: 'light' | 'dark' = style === 'dark' ? 'dark' : bg
+  const src = `/api/logo/${encodeURIComponent(key)}?bg=${surface}`
+  const cacheKey = `${src}|${surface}`
+  const toneFix = contrastCache.get(cacheKey) ?? 'ok'
   const img = (
     <img
       src={src}
@@ -58,13 +96,23 @@ export function Logo({ t, size = 20, fallback, className }: {
       loading="lazy"
       decoding="async"
       draggable={false}
-      className={cn('size-full object-contain', !seen.has(key) && !loaded && slow && 'opacity-0')}
+      className={cn(
+        'size-full object-contain',
+        !seen.has(key) && !loaded && slow && 'opacity-0',
+        toneFix === 'darken' && 'brightness-0 opacity-85',
+        toneFix === 'lighten' && 'brightness-0 invert opacity-90',
+      )}
       onLoad={(e) => {
         if (e.currentTarget.naturalWidth <= 1) {
           none.add(key) // the server's "no logo" answer is an empty 1x1 picture
           redraw((n) => n + 1)
         } else {
           seen.add(key)
+          if (!contrastCache.has(cacheKey)) {
+            const fix = detectContrastFix(e.currentTarget, surface)
+            contrastCache.set(cacheKey, fix)
+            if (fix !== 'ok') redraw((n) => n + 1)
+          }
           setLoaded(true)
         }
       }}

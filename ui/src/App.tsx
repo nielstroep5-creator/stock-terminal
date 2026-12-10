@@ -107,7 +107,7 @@ export default function App() {
           <Route path="/data-health" element={<DataHealthPage />} />
           <Route path="/etfs" element={<EtfsPage />} />
           <Route path="/etf/:ticker/:tab?" element={<EtfPage />} />
-          <Route path="/stock/:ticker/:tab?" element={<StockPage />} />
+          <Route path="/stock/:ticker/:tab?" element={<StockPage onSearch={openSearch} />} />
           <Route path="/load/:ticker" element={<LoadPage />} />
           <Route path="/compare" element={<ComparePage />} />
           <Route path="/alerts/:tab?" element={<AlertsPage />} />

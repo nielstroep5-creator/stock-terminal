@@ -290,9 +290,10 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   ]
   const beta: Stat = ['Beta', c.beta ? c.beta.toFixed(2) : '–']
   const fwd: Stat[] = a ? [['Forward P/E', fmt(a.forward_pe, 'x')], ['PEG ratio', fmt(a.peg, 'x', { noX: true })]] : []
-  const estGrowth: Stat[] = a ? [[`EPS growth ${a.next_fy ?? 'next year'} (est.)`, col(a.eps_growth_next, fmt(a.eps_growth_next, 'pct'))]] : []
-  const revGrowth: Stat = ['Revenue growth (TTM)', col(m.revenue_yoy, fmt(m.revenue_yoy, 'pct'))]
-  const common: Stat[] = [['Net income (TTM)', ttm.net_income ? big(ttm.net_income) : '–'], ['EPS (TTM)', fmt(ttm.eps_diluted, 'usdps')]]
+  const signedUsd = (x: number | null | undefined) => (typeof x === 'number' && !Number.isNaN(x) ? (x < 0 ? '−' + money(-x) : money(x)) : '–')
+  const estGrowth: Stat[] = a ? [[`EPS growth ${a.next_fy ?? 'next year'} (est.)`, col(a.eps_growth_next, pctSigned(a.eps_growth_next, 1))]] : []
+  const revGrowth: Stat = ['Revenue growth (TTM)', col(m.revenue_yoy, pctSigned(m.revenue_yoy, 1))]
+  const common: Stat[] = [['Net income (TTM)', ttm.net_income ? big(ttm.net_income) : '–'], ['EPS (TTM)', signedUsd(ttm.eps_diluted)]]
 
   let groups: [string, Stat[]][]
   if (info.is_bank) {
@@ -309,14 +310,14 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
       ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ['Premiums earned (TTM)', ttm.premiums_earned ? big(ttm.premiums_earned) : '–'], ['Investment income (TTM)', ttm.net_investment_income ? big(ttm.net_investment_income) : '–'], ...common, ['ROE', fmt(m.roe, 'pct')],
         // the loss ratio only means something for property & casualty insurers (SEC industry 633x / 635x)
         ...(/^63[35]/.test(String(c.sic ?? '')) ? [[<Hint key="l" label="Claims and losses divided by premiums earned. Lower is better."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Loss ratio</span></Hint>, fmt(m.loss_ratio, 'pct')] as Stat] : [])]],
-      ['Growth', [revGrowth, ['Premium growth (TTM)', col(m.premiums_earned_yoy, fmt(m.premiums_earned_yoy, 'pct'))], ...estGrowth]],
+      ['Growth', [revGrowth, ['Premium growth (TTM)', col(m.premiums_earned_yoy, pctSigned(m.premiums_earned_yoy, 1))], ...estGrowth]],
       ['Balance and dividend', [divYield, beta]],
     ]
   } else {
     groups = [
       ['Valuation', [mcap, ['Enterprise value', v.enterprise_value ? big(v.enterprise_value) : '–'], ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['P/FCF (TTM)', fmt(v.pfcf_ttm, 'x')], ['P/OCF (TTM)', fmt(v.pocf_ttm, 'x')], ['EV/EBITDA', fmt(v.ev_ebitda_ttm, 'x')], ['P/B', fmt(v.pb, 'x')]]],
       ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, [<Hint key="fcf" label="Cash from operations minus what was spent on property and equipment, last 12 months. Money from selling equipment is not counted back, so it can be lower than the company's own free cash flow."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Free cash flow (TTM)</span></Hint>, ttm.fcf ? big(ttm.fcf) : '–'] as Stat, ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
-      ['Growth', [revGrowth, ['EPS growth (TTM)', col(m.eps_diluted_yoy, fmt(m.eps_diluted_yoy, 'pct'))], ...estGrowth]],
+      ['Growth', [revGrowth, ['EPS growth (TTM)', col(m.eps_diluted_yoy, pctSigned(m.eps_diluted_yoy, 1))], ...estGrowth]],
       ['Balance and dividend', [netCash(m.net_cash), divYield, beta]],
     ]
   }
@@ -517,7 +518,7 @@ function AnalystCard({ t, info }: { t: string; info: CompanyInfo }) {
       <div className="px-4 pt-2 pb-1">
         {line(<CalendarDays />, 'Next earnings', a.earnings_upcoming ? day(a.earnings_date) : <span className="text-muted-foreground">Not announced</span>)}
         {line(<Target />, 'Forward P/E', fmt(a.forward_pe, 'x'))}
-        {line(<TrendingUp />, `EPS growth ${a.next_fy ?? 'next year'} (est.)`, <span className={tone(a.eps_growth_next)}>{fmt(a.eps_growth_next, 'pct')}</span>)}
+        {line(<TrendingUp />, `EPS growth ${a.next_fy ?? 'next year'} (est.)`, <span className={tone(a.eps_growth_next)}>{pctSigned(a.eps_growth_next, 1)}</span>)}
       </div>
     </Card>
   )

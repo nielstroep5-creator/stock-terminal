@@ -13,6 +13,7 @@ import { ChangePill } from '@/components/ui/pill'
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { big, dateAxis, day, fmt, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
@@ -37,6 +38,7 @@ const has = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 
 /** One holding: your position, a price chart with your buys and sells, the company, your trades and dividends. */
 export function HoldingPage({ t212 }: { t212: string }) {
+  const { isCloud } = useAuth()
   const url = `/api/portfolio/holding/${encodeURIComponent(t212)}`
   const stored = useQuery({ queryKey: ['pf', 'holding', t212], queryFn: () => api.get<HoldingData>(url), retry: false })
   const live = useQuery({ queryKey: ['pf', 'holding', t212, 'live'], queryFn: () => api.get<HoldingData>(url + '?live=1'), retry: false, enabled: !!stored.data })
@@ -83,7 +85,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
 
       {h.hidden && (
         <p className="text-[13px] text-muted-foreground">
-          Hidden from your portfolio lists (only on this computer). Totals, returns and box 3 still count it.
+          Hidden from your portfolio lists ({isCloud ? 'saved to your account' : 'only on this computer'}). Totals, returns and box 3 still count it.
         </p>
       )}
       {p ? (

@@ -246,8 +246,10 @@ export function ScreenerPage() {
   }
   const hits = useMemo(() => {
     const s = sd === 'asc' ? 1 : -1
+    const fl = byKey[sk]
+    const positiveOnlyAsc = sd === 'asc' && fl?.group === 'Valuation' && fl?.fmt === 'x'
     const key = (r: Row) => (sk === 'name' ? (r.name || '').toLowerCase() : r[sk])
-    const ok = (v: unknown) => v !== null && v !== undefined && v !== ''
+    const ok = (v: unknown) => v !== null && v !== undefined && v !== '' && (!positiveOnlyAsc || (typeof v === 'number' && v > 0))
     return filterRows(rows, screen).sort((x, y) => {
       const p = key(x)
       const q = key(y)
@@ -256,7 +258,7 @@ export function ScreenerPage() {
       if (!ok(q)) return -1
       return (p! < q! ? -1 : p! > q! ? 1 : 0) * s
     })
-  }, [rows, screen, sk, sd])
+  }, [rows, screen, sk, sd, byKey])
   const ownCols = (pref<string>('state', 'scrCols', '') || DEFAULT_COLS).split(',').filter((k) => byKey[k])
   const cols = [...ownCols, ...screen.f.map((c) => c.k).filter((k, i, all) => byKey[k] && !ownCols.includes(k) && all.indexOf(k) === i)].map((k) => byKey[k]) // what you filter on is always shown
   const sectors = useMemo(() => [...new Set(rows.map((r) => r.sector || 'Other'))].sort(), [rows])

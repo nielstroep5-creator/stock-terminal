@@ -21,7 +21,7 @@ import { useSettings } from '@/lib/settings'
 import type { Settings as S } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
-type Row = { id: string; section: string; name: string; desc: string; localOnly?: boolean; cloudOnly?: boolean }
+type Row = { id: string; section: string; name: string; desc: string; cloudDesc?: string; localOnly?: boolean; cloudOnly?: boolean }
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'account', label: 'Account', icon: UserCircle },
@@ -54,7 +54,7 @@ const ROWS: Row[] = [
   { id: 'server_url', section: 'data', name: 'Cloud server', desc: 'Open a remote Stock Terminal server in this window instead of running one on this computer. Leave blank for local mode; restart to apply.', localOnly: true },
   { id: 'sec_email', section: 'data', name: 'Contact email for the SEC', desc: 'The SEC asks for one on every download. It stays on this computer.', localOnly: true },
   { id: 't212', section: 'data', name: 'Trading 212', desc: 'Connect your account to see your portfolio.' },
-  { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.' },
+  { id: 'pf_hidden', section: 'data', name: 'Hidden holdings', desc: 'Leave holdings out of the portfolio lists. Only on this computer; totals, returns and box 3 still count them.', cloudDesc: 'Leave holdings out of the portfolio lists. Saved to your account; totals, returns and box 3 still count them.' },
   { id: 'ai_server', section: 'ai', name: 'AI analysis', desc: 'Generates structured stock overviews grounded in stored financials, valuation, segments and news.' },
   { id: 'ai_auto_overview', section: 'ai', name: 'Auto-generate AI overview', desc: 'Generate an AI overview automatically when you open a stock that does not have one cached yet. Off: click Generate on each stock.' },
   { id: 'alerts_rules', section: 'alerts', name: 'Alert rules', desc: 'What you hear about: price limits, big daily moves, results, dividend cuts, analysts. Price limits and moves are checked every 5 minutes while markets are open.' },
@@ -181,7 +181,7 @@ type T212Status = { connected: boolean; account_id?: number | string; currency?:
 type T212Sync = { running?: boolean; step?: string; last_sync?: string; error?: string; last_error?: string; totals?: Record<string, number> }
 const T212_STEPS: Record<string, string> = { starting: 'Starting', account: 'Account', positions: 'Positions', orders: 'Orders (first time: the whole history)', dividends: 'Dividends', transactions: 'Deposits and withdrawals' }
 
-function AccountField() {
+function AccountField({ aiEnabled }: { aiEnabled: boolean }) {
   const { user, aiQuota, logout, inviteOnly } = useAuth()
   if (!user) {
     return (
@@ -211,7 +211,7 @@ function AccountField() {
           <div className="truncate text-xs text-muted-foreground">{user.email}</div>
         </div>
       </div>
-      {aiQuota && (
+      {aiQuota && aiEnabled && (
         <div className="num text-xs text-muted-foreground">
           AI overview quota: {aiQuota.remaining} of {aiQuota.limit} left today
         </div>
@@ -227,7 +227,7 @@ function AccountField() {
 
 /** Trading 212: connect with an API key and secret (read-only), or sync now and disconnect. */
 function T212Field() {
-  const { canUsePersonal, openSignInPrompt } = useAuth()
+  const { isCloud, canUsePersonal, openSignInPrompt } = useAuth()
   const qc = useQueryClient()
   const status = useQuery({ queryKey: ['t212', 'status'], queryFn: () => api.get<T212Status>('/api/t212/status'), enabled: canUsePersonal })
   const sync = useQuery({
@@ -282,7 +282,7 @@ function T212Field() {
         <p className="text-xs text-muted-foreground">
           Make a key in the Trading 212 app or website under Settings, API (Beta): give it only read permissions. While it is
           connected the Portfolio shows your Trading 212 account instead of the trades you typed in or imported under My trades
-          (those stay saved on this computer).
+          ({isCloud ? 'those stay saved to your account' : 'those stay saved on this computer'}).
         </p>
       </form>
     )
@@ -300,7 +300,7 @@ function T212Field() {
       </div>
       <div className="flex gap-2">
         <Button size="sm" disabled={!!sy?.running} onClick={() => void api.post('/api/t212/sync').then(() => sync.refetch()).catch((e: Error) => setMsg({ ok: false, text: e.message }))}>Sync now</Button>
-        <Button size="sm" variant="ghost" onClick={() => void api.del('/api/t212/connect').then(() => { setMsg({ ok: true, text: 'Disconnected. The key is removed from this computer; your synced portfolio stays.' }); after() })}>Disconnect</Button>
+        <Button size="sm" variant="ghost" onClick={() => void api.del('/api/t212/connect').then(() => { setMsg({ ok: true, text: isCloud ? 'Disconnected. The key is removed from your account; your synced portfolio stays.' : 'Disconnected. The key is removed from this computer; your synced portfolio stays.' }); after() })}>Disconnect</Button>
       </div>
       {(msg || err) && <span className={cn('text-xs', msg?.ok && !err ? 'text-up' : 'text-down')}>{err || msg?.text}</span>}
     </div>
@@ -475,13 +475,13 @@ function AiField() {
   )
 }
 
-function Control({ id }: { id: string }) {
+function Control({ id, aiEnabled }: { id: string; aiEnabled: boolean }) {
   const { canUsePersonal, openSignInPrompt } = useAuth()
   const { settings, update } = useSettings()
   const set = <K extends keyof S>(key: K) => (value: S[K]) => void update({ [key]: value } as Partial<S>)
   switch (id) {
     case 'account':
-      return <AccountField />
+      return <AccountField aiEnabled={aiEnabled} />
     case 'theme':
       return (
         <OptionCards
@@ -595,7 +595,7 @@ function Control({ id }: { id: string }) {
       if (!canUsePersonal) {
         return <Button size="sm" onClick={() => openSignInPrompt('Sign in with Google to enable automatic AI overview generation.')}>Sign in</Button>
       }
-      return <Switch id="set-ai_auto_overview" aria-label="Auto-generate AI overview" checked={settings.ai_auto_overview} onCheckedChange={set('ai_auto_overview')} />
+      return <Switch id="set-ai_auto_overview" aria-label="Auto-generate AI overview" checked={aiEnabled && settings.ai_auto_overview} disabled={!aiEnabled} onCheckedChange={set('ai_auto_overview')} />
     case 'version':
       return <UpdateField />
     case 'report':
@@ -611,7 +611,7 @@ function Control({ id }: { id: string }) {
   }
 }
 
-function SettingRow({ row, highlight, children }: { row: Row; highlight: boolean; children: ReactNode }) {
+function SettingRow({ row, isCloud, highlight, children }: { row: Row; isCloud: boolean; highlight: boolean; children: ReactNode }) {
   return (
     <div
       id={`row-${row.id}`}
@@ -621,7 +621,7 @@ function SettingRow({ row, highlight, children }: { row: Row; highlight: boolean
         <label htmlFor={`set-${row.id}`} className="font-medium">
           {row.name}
         </label>
-        <p className="text-[12.5px] text-muted-foreground">{row.desc}</p>
+        <p className="text-[12.5px] text-muted-foreground">{isCloud && row.cloudDesc ? row.cloudDesc : row.desc}</p>
       </div>
       {children}
     </div>
@@ -633,12 +633,21 @@ export function SettingsPage() {
   const about = useAbout()
   const auth = useAuth()
   const isCloud = auth.isCloud || isCloudMode(about.data)
+  const aiStatus = useQuery({
+    queryKey: ['ai', 'status'],
+    queryFn: () => api.get<AiStatus>('/api/ai/status'),
+    retry: false,
+  })
+  const aiEnabled = !!aiStatus.data?.connected
+  const hideAutoAi = (isCloud || !!aiStatus.data?.managed) && aiStatus.data !== undefined && !aiEnabled
   const find = params.get('find')
   const [filter, setFilter] = useState('')
   const [flash, setFlash] = useState<string | null>(null)
   const low = filter.trim().toLowerCase()
-  const availableRows = ROWS.filter((r) => (!isCloud || !r.localOnly) && (isCloud || !r.cloudOnly))
-  const visible = availableRows.filter((r) => !low || `${r.name} ${r.desc}`.toLowerCase().includes(low))
+  const availableRows = ROWS.filter(
+    (r) => (!isCloud || !r.localOnly) && (isCloud || !r.cloudOnly) && (!hideAutoAi || r.id !== 'ai_auto_overview'),
+  )
+  const visible = availableRows.filter((r) => !low || `${r.name} ${isCloud && r.cloudDesc ? r.cloudDesc : r.desc}`.toLowerCase().includes(low))
   const shownSections = SECTIONS.filter((s) => availableRows.some((r) => r.section === s.id))
   const broken = useQuery({
     queryKey: ['settings', 'broken'],
@@ -702,8 +711,8 @@ export function SettingsPage() {
               <Card key={s.id} id={`sec-${s.id}`} className="scroll-mt-20 overflow-hidden px-5">
                 <h2 className="py-3.5 text-[15px] font-semibold">{s.label}</h2>
                 {rows.map((r) => (
-                  <SettingRow key={r.id} row={r} highlight={flash === r.id}>
-                    <Control id={r.id} />
+                  <SettingRow key={r.id} row={r} isCloud={isCloud} highlight={flash === r.id}>
+                    <Control id={r.id} aiEnabled={aiEnabled} />
                   </SettingRow>
                 ))}
               </Card>

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, ChartLine, Loader2, Plus, RefreshCw } from 'lucide-react'
+import { CalendarDays, ChartLine, House, Loader2, Plus, RefreshCw, Search, SearchX } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TrackRecent } from '@/lib/recent'
 import { Link, Navigate, useParams } from 'react-router-dom'
@@ -61,9 +61,10 @@ function hasTab(info: CompanyInfo, k: TabKey) {
   return info.has_financials && (k !== 'segments' || info.has_segments)
 }
 
-export function StockPage() {
+export function StockPage({ onSearch }: { onSearch?: () => void }) {
   const params = useParams()
-  const t = (params.ticker ?? '').toUpperCase()
+  const rawTicker = (params.ticker ?? '').trim().toUpperCase()
+  const t = /^[A-Z0-9]+\.[A-Z]$/.test(rawTicker) ? rawTicker.replace('.', '-') : rawTicker
   const { isCloud, isAdmin } = useAuth()
   const { settings, pref, setPref } = useSettings()
   const qc = useQueryClient()
@@ -157,23 +158,43 @@ export function StockPage() {
     }
   }, [tab, t, setPref])
 
+  if (rawTicker && rawTicker !== t) {
+    return <Navigate to={`/stock/${t}${params.tab ? `/${params.tab}` : ''}`} replace />
+  }
+
   if (stored.isError || (stored.data && !stored.data.is_etf && !stored.data.has_prices && !stored.data.has_financials))
     return (
-      <main className="p-4 sm:p-6">
-        <Card className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-          <h2 className="text-base font-semibold">{t} is not in the database</h2>
+      <main className={cn('p-4 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
+        <Title text={`${t || 'Unknown ticker'} · Not found`} />
+        <Card className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+          <span className="flex size-11 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+            <SearchX className="size-5" />
+          </span>
+          <h1 className="text-lg font-semibold">{t} is not in the database</h1>
           <p className="max-w-md text-muted-foreground">
             {isCloud && !isAdmin
-              ? 'This ticker has not been loaded on the server yet.'
+              ? 'This ticker has not been loaded on the server yet. Try searching for another company or return home.'
               : 'Add it to download its data from the SEC and Yahoo Finance (about a minute).'}
           </p>
-          {(!isCloud || isAdmin) && (
-            <Button asChild variant="default">
-              <Link to={`/load/${t}`}>
-                <Plus /> Add {t}
+          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+            {(!isCloud || isAdmin) && (
+              <Button asChild variant="default">
+                <Link to={`/load/${t}`}>
+                  <Plus /> Add {t}
+                </Link>
+              </Button>
+            )}
+            {onSearch && (
+              <Button type="button" variant={!isCloud || isAdmin ? 'outline' : 'default'} onClick={onSearch}>
+                <Search /> Search
+              </Button>
+            )}
+            <Button asChild variant="outline">
+              <Link to="/">
+                <House /> Go Home
               </Link>
             </Button>
-          )}
+          </div>
         </Card>
       </main>
     )

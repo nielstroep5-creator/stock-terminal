@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { day } from '@/lib/format'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -39,6 +40,7 @@ export function useOwn() {
 
 /** The "My trades" tab: add a trade, import a broker's CSV, see and delete what you added. */
 export function OwnTrades() {
+  const { isCloud } = useAuth()
   const qc = useQueryClient()
   const toast = useToast()
   const own = useOwn()
@@ -223,7 +225,7 @@ export function OwnTrades() {
         )}
       </Card>
       <p className="text-xs text-muted-foreground">
-        Your trades stay on this computer. Prices, splits, exchange rates and dividends come from Yahoo: dividends are worked out from the shares you held before each ex-dividend date, before tax. Enter shares as you bought them; later splits are applied for you. Cash is not tracked.
+        {isCloud ? 'Your trades are stored privately in your account.' : 'Your trades stay on this computer.'} Prices, splits, exchange rates and dividends come from Yahoo: dividends are worked out from the shares you held before each ex-dividend date, before tax. Enter shares as you bought them; later splits are applied for you. Cash is not tracked.
         {d.updated && ` Prices updated ${d.updated}.`}
         {!!d.warnings.length && <span className="block text-down">{d.warnings.join(' · ')}</span>}
       </p>

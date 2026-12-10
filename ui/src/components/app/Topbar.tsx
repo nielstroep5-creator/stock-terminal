@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Keyboard, LogOut, Menu, Monitor, Moon, Search, SlidersHorizontal, Sparkles, Sun, X } from 'lucide-react'
 import { ALT, MOD } from '@/lib/utils'
 import { useEffect, useRef, useState } from 'react'
@@ -6,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Hint } from '@/components/ui/tooltip'
+import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
@@ -47,6 +49,14 @@ function useHistoryEnds() {
 function AccountMenu() {
   const { isCloud, user, aiQuota, oauthEnabled, signIn, logout, openSignInPrompt } = useAuth()
   const [open, setOpen] = useState(false)
+  const aiStatus = useQuery({
+    queryKey: ['ai', 'status'],
+    queryFn: () => api.get<{ connected?: boolean }>('/api/ai/status'),
+    enabled: isCloud && !!user && !!aiQuota,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const aiEnabled = !!aiStatus.data?.connected
   if (!isCloud) return null
   if (!user) {
     return (
@@ -92,7 +102,7 @@ function AccountMenu() {
             )}
           </div>
           <div className="truncate text-xs text-muted-foreground">{user.email}</div>
-          {aiQuota && (
+          {aiQuota && aiEnabled && (
             <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
               <Sparkles className="size-3.5 text-primary" />
               <span className="num">{aiQuota.remaining} of {aiQuota.limit} AI overviews left today</span>
