@@ -22,6 +22,8 @@ Settings > About. Versions: 1.0.1 = fixes, 1.1.0 = new features.
 - Cloud server mode no longer shows "Update available" pop-ups or self-update prompts in the browser (updates are managed on the server).
 
 ### Fixed
+- Dotted NYSE share-class tickers (such as `BRK.B` and `BF.B`) now resolve cleanly to their canonical hyphenated ticker across all API endpoints, SSR link previews, and stock routes; negative or zero Forward P/E values are omitted (matching trailing P/E) and pushed to the bottom when sorting Screener valuation multiples ascending.
+- Cloud & UI polish: reconciled AI-disabled state across the Guest Home hero, Topbar, and Settings (hiding AI copy, quota, and auto-generate toggles when AI is off); aligned Guest Home company count with Screener; fixed Stock Overview growth signs, EPS `$` formatting, light-mode monochrome logos, tab fit at 1440px, active nav highlighting on `/stock/*`, unknown-ticker recovery page, reserved Portfolio tab route guards, and cloud-aware copy across Portfolio, Tax, and Settings.
 - Earnings watch no longer repeats the same `ntfy` phone notification every 5 minutes after a company reports (`alerts.send_pending()` now commits `pf_alerts.pushed` immediately after each push instead of relying on the caller to commit before closing the database).
 
 ## 1.6.0 (2026-12-07)
