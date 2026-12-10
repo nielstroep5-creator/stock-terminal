@@ -66,7 +66,7 @@ function NumberSearch({ groups, current, onPick, placeholder, autoFocus, floatin
   const combo = useCombo(open, at, shown.length)
   const pick = (k: string) => { onPick(k); setQ(''); setAt(0); if (floating) setOpen(false) }
   return (
-    <div className={cn('relative', floating && 'min-w-64 flex-1')}>
+    <div className={cn('relative', floating && 'w-full min-w-0 flex-1 sm:min-w-64')}>
       <Search className="pointer-events-none absolute top-[17px] left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
         value={q} autoFocus={autoFocus} placeholder={placeholder} spellCheck={false} autoComplete="off" aria-label={placeholder} className="pl-8" {...combo.input}
@@ -79,7 +79,7 @@ function NumberSearch({ groups, current, onPick, placeholder, autoFocus, floatin
           else if (e.key === 'Tab' && floating) setOpen(false)
         }}
       />
-      {open && <div {...combo.list} aria-label="Numbers" className={cn('max-h-[360px] overflow-y-auto p-1', floating && 'absolute top-full left-0 z-40 mt-1 w-full min-w-80 rounded-lg border bg-popover shadow-lg')}><NumberList shown={shown} at={at} current={current} onPick={pick} onHover={setAt} option={combo.option} /></div>}
+      {open && <div {...combo.list} aria-label="Numbers" className={cn('max-h-[360px] overflow-y-auto p-1', floating && 'absolute top-full left-0 z-40 mt-1 w-full rounded-lg border bg-popover shadow-lg sm:min-w-80')}><NumberList shown={shown} at={at} current={current} onPick={pick} onHover={setAt} option={combo.option} /></div>}
     </div>
   )
 }
@@ -102,7 +102,7 @@ function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHi
     if (hit) pick(hit)
   }
   return (
-    <div className="relative min-w-64 flex-1">
+    <div className="relative w-full min-w-0 flex-1 sm:min-w-64">
       <Plus className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
         value={q} placeholder="Add a company or ETF" spellCheck={false} autoComplete="off" {...combo.input} aria-label="Add a company or ETF" className="pl-8"
@@ -312,7 +312,7 @@ export function ComparePage() {
           <SavedCharts charts={charts} labelOf={labelOf} onOpen={(q) => setParams(q)} onChange={(next) => setPrefGroup('charts', next)} />
           <Popover open={saving} onOpenChange={(o) => { setSaving(o); if (o) setSaveName(`${chart.t.join(', ')}: ${view === 'price' ? 'price & return' : fields.map((f) => f.label).join(' + ')}`.slice(0, 60)) }}>
             <PopoverTrigger asChild><Button variant="default"><BookmarkPlus /> Save chart</Button></PopoverTrigger>
-            <PopoverContent className="w-80">
+            <PopoverContent className="w-[min(20rem,calc(100vw-2rem))]">
               <div className="px-1 pb-2 text-[13px] font-semibold">Save this chart as</div>
               <div className="flex gap-1.5">
                 <Input autoFocus value={saveName} maxLength={60} spellCheck={false} className="h-8" aria-describedby="cmp-save-note" onChange={(e) => setSaveName(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => e.key === 'Enter' && saveChart()} />
@@ -326,7 +326,7 @@ export function ComparePage() {
     >
       <Card className="flex flex-col gap-3 p-3">
         <div className="flex flex-wrap gap-2">
-          {view === 'fin' && (chart.f.length < MAX_NUMBERS ? <NumberSearch floating groups={(groups ?? []).map((g) => ({ ...g, fields: g.fields.filter((f) => !chart.f.includes(f.key)) }))} placeholder="Add a number: revenue, margin, ROIC, P/E" onPick={(k) => go({ f: [...chart.f, k], c: [...chart.c, 'line'] })} /> : <div className="flex min-w-64 flex-1 items-center rounded-md border border-dashed px-3 text-[13px] text-muted-foreground">Four numbers is the most one chart can hold. Remove one to add another.</div>)}
+          {view === 'fin' && (chart.f.length < MAX_NUMBERS ? <NumberSearch floating groups={(groups ?? []).map((g) => ({ ...g, fields: g.fields.filter((f) => !chart.f.includes(f.key)) }))} placeholder="Add a number: revenue, margin, ROIC, P/E" onPick={(k) => go({ f: [...chart.f, k], c: [...chart.c, 'line'] })} /> : <div className="flex w-full min-w-0 flex-1 items-center rounded-md border border-dashed px-3 text-[13px] text-muted-foreground sm:min-w-64">Four numbers is the most one chart can hold. Remove one to add another.</div>)}
           <TickerSearch have={chart.t} onPick={addCompany} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -371,7 +371,7 @@ export function ComparePage() {
                 <Shape i={i} color={shownTickers.length === 1 ? [shownColors[0], ...c.series.filter((x) => x !== shownColors[0])][i % c.series.length] : c.muted} />
                 <Popover open={changing === i} onOpenChange={(o) => setChanging(o ? i : -1)}>
                   <Hint label="Change this number"><PopoverTrigger asChild><button type="button" className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring">{f.label}<ChevronDown className="size-3.5 text-muted-foreground" /></button></PopoverTrigger></Hint>
-                  <PopoverContent align="start" className="w-80 p-1"><NumberSearch autoFocus groups={groups ?? []} current={f.key} placeholder="Search a number" onPick={(k) => { setChanging(-1); if (!chart.f.includes(k)) go({ f: chart.f.map((x, j) => (j === i ? k : x)) }) }} /></PopoverContent>
+                  <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] p-1"><NumberSearch autoFocus groups={groups ?? []} current={f.key} placeholder="Search a number" onPick={(k) => { setChanging(-1); if (!chart.f.includes(k)) go({ f: chart.f.map((x, j) => (j === i ? k : x)) }) }} /></PopoverContent>
                 </Popover>
                 <Segmented label="Draw as" className="scale-90" value={chart.c[i]} onChange={(v) => setType(i, v)} options={[{ value: 'line', icon: <ChartLine />, hint: 'Line' }, { value: 'bar', icon: <ChartColumn />, hint: 'Bars' }]} />
                 {fields.length > 1 && <Hint label="Remove this number"><button type="button" aria-label={`Remove ${f.label}`} className={cn(chipBtn, 'hover:text-down')} onClick={() => go({ f: chart.f.filter((_, j) => j !== i), c: chart.c.filter((_, j) => j !== i) })}><X className="size-3.5" /></button></Hint>}
@@ -395,7 +395,7 @@ export function ComparePage() {
               <Segmented label="Scale" value={chart.sc} onChange={(v) => go({ sc: v })} options={[{ value: 'lin', label: 'Linear' }, { value: 'log', label: 'Log' }]} />
             </>
           )}
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           {view === 'fin' && (
             <>
               <IconToggle on={chart.vl !== 'off'} onChange={(on) => go({ vl: on ? 'auto' : 'off' })} label="Numbers on the chart" text="Labels"><Hash /></IconToggle>

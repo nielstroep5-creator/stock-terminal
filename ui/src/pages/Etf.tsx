@@ -18,6 +18,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { TabLinks } from '@/components/ui/tabs'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { big, dateAxis, day, fmt, money, niceName, pctSigned, tone } from '@/lib/format'
 import { crosshair, lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
 import type { Latest } from '@/lib/latest'
@@ -71,10 +72,11 @@ const ETF_COLS: { k: keyof EtfRow; label: string; tip?: string; text?: boolean }
 
 export function EtfsPage() {
   const nav = useNavigate()
+  const { isCloud, isAdmin } = useAuth()
   const { pref, setPref } = useSettings()
   const stored = useQuery({ queryKey: ['etfs'], queryFn: () => api.get<EtfRow[]>('/api/etfs') })
   const live = useQuery({ queryKey: ['etfs', 'live'], queryFn: () => api.get<EtfRow[]>('/api/etfs?live=1'), refetchInterval: 60_000, retry: false })
-  const popular = useQuery({ queryKey: ['etfs', 'popular'], queryFn: () => api.get<{ ticker: string; name: string }[]>('/api/etfs/popular'), retry: false })
+  const popular = useQuery({ queryKey: ['etfs', 'popular'], queryFn: () => api.get<{ ticker: string; name: string }[]>('/api/etfs/popular'), enabled: !isCloud || isAdmin, retry: false })
   const [sk, sd] = pref<string>('ui2', 'etfs_sort', 'total_assets:desc').split(':') as [keyof EtfRow, string]
   const rows = useMemo(() => {
     const r = [...(live.data ?? stored.data ?? [])]
@@ -89,7 +91,7 @@ export function EtfsPage() {
   const sortBy = (k: string, text?: boolean) => setPref('ui2', 'etfs_sort', k === sk ? `${k}:${sd === 'asc' ? 'desc' : 'asc'}` : `${k}:${text ? 'asc' : 'desc'}`)
   const lastDay = !rows.some((r) => r.live)
   return (
-    <Page title="ETFs" actions={<span className="text-[13px] text-muted-foreground">{rows.length} ETFs. Add one with the search (for example VOO, SCHD or XLK).</span>}>
+    <Page title="ETFs" actions={<span className="text-[13px] text-muted-foreground">{isCloud && !isAdmin ? `${rows.length} ETFs tracked` : `${rows.length} ETFs. Add one with the search (for example VOO, SCHD or XLK).`}</span>}>
       <Card className="min-w-0 overflow-x-auto">
         <table className="tbl sticky-first left-3">
           <thead>
@@ -127,7 +129,7 @@ export function EtfsPage() {
           </tbody>
         </table>
       </Card>
-      {!!popular.data?.length && (
+      {(!isCloud || isAdmin) && !!popular.data?.length && (
         <section className="flex flex-col gap-3">
           <div className="flex items-baseline gap-3">
             <h2 className="text-[15px] font-semibold">Popular ETFs</h2>
@@ -158,6 +160,7 @@ export function EtfPage() {
   const params = useParams()
   const t = (params.ticker ?? '').toUpperCase()
   const tab = params.tab === 'holdings' ? 'holdings' : 'overview'
+  const { isCloud, isAdmin } = useAuth()
   const { settings } = useSettings()
   const qc = useQueryClient()
   const stored = useQuery({ queryKey: ['company', t, 'etf'], queryFn: () => api.get<EtfInfo>(`/api/etf/${t}`) })
@@ -185,21 +188,26 @@ export function EtfPage() {
   const hasPrices = !!stored.data?.has_prices
   useEffect(() => {
     setNote('')
+    if (isCloud && !isAdmin) return
     if (hasPrices && (!autoChecked[t] || Date.now() - autoChecked[t] > 5 * 60_000)) {
       autoChecked[t] = Date.now()
       void refresh(t, false)
     }
-  }, [t, hasPrices, refresh])
+  }, [t, hasPrices, refresh, isCloud, isAdmin])
   const [, tick] = useState(0)
   useEffect(() => { const i = window.setInterval(() => tick((n) => n + 1), 15_000); return () => window.clearInterval(i) }, [])
 
   if (stored.isError || (stored.data && !stored.data.profile && !stored.data.has_prices))
     return (
-      <main className="p-6">
+      <main className="p-4 sm:p-6">
         <Card className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-          <h2 className="text-base font-semibold">{t} is not in your database</h2>
-          <p className="max-w-md text-muted-foreground">Load it first: it takes about 20 seconds.</p>
-          <Button asChild variant="default"><Link to={`/load/${t}`}><Plus /> Add {t}</Link></Button>
+          <h2 className="text-base font-semibold">{t} is not in the database</h2>
+          <p className="max-w-md text-muted-foreground">
+            {isCloud && !isAdmin ? 'This ETF has not been loaded on the server yet.' : 'Load it first: it takes about 20 seconds.'}
+          </p>
+          {(!isCloud || isAdmin) && (
+            <Button asChild variant="default"><Link to={`/load/${t}`}><Plus /> Add {t}</Link></Button>
+          )}
         </Card>
       </main>
     )
@@ -214,7 +222,7 @@ export function EtfPage() {
   const when = reg?.time ? (info.price_live ? `Live ${etTime(reg.time)}` : `Close ${etDay(reg.time)}, 4:00 PM ET`) : info.price_date ? `Close ${day(info.price_date)}` : ''
 
   return (
-    <main className={cn('flex flex-col gap-5 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
+    <main className={cn('flex flex-col gap-4 p-4 sm:gap-5 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
       <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Logo
           t={t}
@@ -246,7 +254,9 @@ export function EtfPage() {
         <div className="flex flex-col items-end gap-1.5 max-sm:col-span-2 max-sm:items-start">
           <div className="flex flex-wrap items-center gap-2">
             <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-sm:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
-            <Hint label="Refresh: live price and prices"><Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}><RefreshCw className={cn(busy && 'animate-spin')} /></Button></Hint>
+            {(!isCloud || isAdmin) && (
+              <Hint label="Refresh: live price and prices"><Button size="icon" aria-label="Refresh" disabled={busy} onClick={() => void refresh(t, true)}><RefreshCw className={cn(busy && 'animate-spin')} /></Button></Hint>
+            )}
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} etf />
             <HomePin t={t} name={p?.name} etf />

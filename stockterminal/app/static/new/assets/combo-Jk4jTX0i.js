@@ -1,0 +1,1 @@
+import{Wt as e,qt as t}from"./segmented-FJGzrI9R.js";var n=t(e(),1);function r(e,t,r){let i=(0,n.useId)(),a=e&&r>0;return{input:{role:`combobox`,"aria-expanded":a,"aria-controls":i,"aria-autocomplete":`list`,"aria-activedescendant":a?`${i}-${t}`:void 0},list:{id:i,role:`listbox`},option:e=>({id:`${i}-${e}`,role:`option`,"aria-selected":e===t,tabIndex:-1})}}export{r as t};

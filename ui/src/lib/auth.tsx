@@ -99,7 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [load])
 
   const signIn = useCallback((nextPath?: string) => {
-    const target = nextPath ?? ('/' + (window.location.hash || ''))
+    const target = nextPath ?? `${window.location.pathname || '/'}${window.location.search}${window.location.hash}`
     window.location.assign(`/api/auth/google/start?next=${encodeURIComponent(target)}`)
   }, [])
 

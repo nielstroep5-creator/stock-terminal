@@ -12,6 +12,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/compon
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
 import { api, downloadExport } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
@@ -215,6 +216,7 @@ export function ScreenerPage() {
   const nav = useNavigate()
   const qc = useQueryClient()
   const toast = useToast()
+  const { canUsePersonal, openSignInPrompt } = useAuth()
   const { pref, setPref } = useSettings()
   const { data: lists } = useWatchlists()
   const stored = useQuery({ queryKey: ['screener', 'stored'], queryFn: () => api.get<{ rows: Row[]; fields: Field[] }>('/api/screener') })
@@ -372,7 +374,7 @@ export function ScreenerPage() {
                   <PopoverTrigger asChild><button type="button" className="h-full rounded-l-md pr-1.5 pl-2.5 outline-none">{active(c) ? condText(c, fl) : <>{fl.label}: <i className="font-normal text-muted-foreground">set a value</i></>}</button></PopoverTrigger>
                   <button type="button" aria-label={`Remove the filter on ${fl.label}`} className="h-full rounded-r-md pr-2 pl-1 text-muted-foreground hover:text-down" onClick={() => { setEditing(-1); write({ ...screen, f: screen.f.filter((_, j) => j !== i) }) }}><X className="size-3.5" /></button>
                 </span>
-                <PopoverContent align="start" className="w-[330px]">
+                <PopoverContent align="start" className="w-[min(330px,calc(100vw-2rem))]">
                   <FilterEditor c={c} fl={fl} rows={rows} screen={screen} index={i} onDone={closeEditor} onChange={(next) => write({ ...screen, f: screen.f.map((x, j) => (j === i ? next : x)) })} />
                 </PopoverContent>
               </Popover>
@@ -408,9 +410,9 @@ export function ScreenerPage() {
               <div className="mt-1 border-t p-1 pt-2"><Button size="sm" className="w-full" onClick={() => write({ ...screen, sec: [] })}>All sectors</Button></div>
             </PopoverContent>
           </Popover>
-          <label className="relative">
+          <label className="relative w-full sm:w-auto">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={screen.q} onChange={(e) => write({ ...screen, q: e.target.value })} placeholder="Name, ticker or industry" spellCheck={false} aria-label="Search in the results" className="h-8 w-56 pl-8" />
+            <Input value={screen.q} onChange={(e) => write({ ...screen, q: e.target.value })} placeholder="Name, ticker or industry" spellCheck={false} aria-label="Search in the results" className="h-8 w-full pl-8 sm:w-56" />
           </label>
           {filtered && (
             <>
@@ -432,8 +434,8 @@ export function ScreenerPage() {
           <span className="text-[13px]"><b className="text-[15px]">{hits.length.toLocaleString('en-US')}</b> of {rows.length.toLocaleString('en-US')} companies{filtered ? ' match' : ''}</span>
           <div className="grow" />
           <Hint label="Open Compare with the first 10 results, in the order shown"><Button disabled={!hits.length} onClick={() => nav(`/compare?t=${hits.slice(0, 10).map((r) => r.ticker).join(',')}`)}><ChartLine /> Compare</Button></Hint>
-          <Popover open={toList} onOpenChange={(o) => { setToList(o); if (o) setNewList(name) }}>
-            <Hint label="Put the results on one of your watchlists"><PopoverAnchor asChild><Button disabled={!hits.length} onClick={() => setToList(true)}><Star /> Add to watchlist</Button></PopoverAnchor></Hint>
+          <Popover open={toList} onOpenChange={(o) => { if (o && !canUsePersonal) { openSignInPrompt('Sign in with Google to add screener results to your watchlists.'); return } setToList(o); if (o) setNewList(name) }}>
+            <Hint label="Put the results on one of your watchlists"><PopoverAnchor asChild><Button disabled={!hits.length} onClick={() => (canUsePersonal ? setToList(true) : openSignInPrompt('Sign in with Google to add screener results to your watchlists.'))}><Star /> Add to watchlist</Button></PopoverAnchor></Hint>
             <PopoverContent className="w-72 p-1">
               <div className={groupLabel}>Add {hits.length > 100 ? 'the first 100' : `all ${hits.length}`} results to</div>
               {(lists ?? []).map((l) => (
@@ -446,7 +448,7 @@ export function ScreenerPage() {
             </PopoverContent>
           </Popover>
           <Hint label="Copy the results to paste into Excel or another spreadsheet"><Button disabled={!hits.length} onClick={() => void copyTable()}><Copy /> Copy</Button></Hint>
-          <Hint label="Save the results as a spreadsheet (CSV) in your Downloads folder"><Button disabled={!hits.length} onClick={() => void exportCsv()}><Download /> Export</Button></Hint>
+          <Hint label="Download the results as a spreadsheet (CSV)"><Button disabled={!hits.length} onClick={() => void exportCsv()}><Download /> Export</Button></Hint>
           <Popover>
             <PopoverTrigger asChild><Button><Columns3 /> Columns</Button></PopoverTrigger>
             <PopoverContent className="w-72 p-1">

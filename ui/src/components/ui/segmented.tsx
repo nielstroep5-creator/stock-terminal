@@ -33,7 +33,7 @@ function Segmented<T extends string>({
       value={value}
       onValueChange={(v) => v && onChange(v as T)}
       aria-label={label}
-      className={cn('inline-flex items-center gap-0.5 rounded-lg bg-secondary p-[3px]', className)}
+      className={cn('inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-secondary p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
     >
       {options.map((o) => {
         const item = (
@@ -42,7 +42,7 @@ function Segmented<T extends string>({
             value={o.value}
             aria-label={o.label ? undefined : o.hint}
             className={cn(
-              'inline-flex h-7 min-w-[30px] items-center justify-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-sm [&_svg]:size-4',
+              'inline-flex h-7 min-w-[30px] shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-[13px] whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-sm [&_svg]:size-4',
               !o.label && 'px-0',
             )}
           >

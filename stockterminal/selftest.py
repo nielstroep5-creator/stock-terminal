@@ -2156,6 +2156,107 @@ def cloud_phase3_hardening():
     return "ntfy SSRF lock, Cache-Control/Vary, /api/health, trusted proxy rate limits, encrypted user backups & quote coalescing ok"
 
 
+def cloud_phase4_web_polish():
+    """Phase 4 offline checks: clean SPA path routes, server-rendered OpenGraph metadata + HTML escaping,
+    unknown /api/* still returning 404, robots.txt invite-only toggle, and cloud Cache-Control on SPA routes."""
+    import asyncio
+    import sqlite3
+    import tempfile
+    from stockterminal import db
+    from stockterminal.app import server as srv
+
+    old_mode = os.environ.get("STOCKTERMINAL_MODE")
+    old_invite = os.environ.get("STOCKTERMINAL_INVITE_ONLY")
+    old_origin = os.environ.get("STOCKTERMINAL_PUBLIC_ORIGIN")
+    old_db_path = srv.DB_PATH
+
+    def _get(path):
+        sent = {}
+        body_parts = []
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "GET", "scheme": "http", "path": path, "raw_path": path.encode(),
+            "query_string": b"", "headers": [(b"host", b"127.0.0.1")],
+            "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8765),
+        }
+
+        async def _recv():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def _send(msg):
+            if msg["type"] == "http.response.start":
+                sent["status"] = msg["status"]
+                sent["headers"] = {k.decode().lower(): v.decode() for k, v in msg.get("headers", [])}
+            elif msg["type"] == "http.response.body":
+                body_parts.append(msg.get("body", b""))
+
+        asyncio.run(srv.app(scope, _recv, _send))
+        return sent.get("status", 0), sent.get("headers", {}), b"".join(body_parts).decode("utf-8", errors="replace")
+
+    try:
+        os.environ["STOCKTERMINAL_MODE"] = "cloud"
+        os.environ["STOCKTERMINAL_PUBLIC_ORIGIN"] = "https://terminal.example.com"
+        with tempfile.TemporaryDirectory() as tmp:
+            tdb_path = Path(tmp) / "terminal.db"
+            conn = sqlite3.connect(tdb_path)
+            conn.executescript(db.SERVING_SCHEMA)
+            db._migrate(conn)
+            conn.execute("INSERT INTO companies (cik, ticker, name, sector) VALUES (99, 'ACME', 'Acme <Corp> & \"Co\"', 'Technology')")
+            conn.execute("INSERT INTO valuation_daily (ticker, date, close, market_cap) VALUES ('ACME', '2026-12-09', 125.5, 2400000000000)")
+            conn.execute("INSERT INTO etfs (ticker, name, category, expense_ratio) VALUES ('VOO', 'Vanguard S&P 500 ETF', 'Large Blend', 0.0003)")
+            conn.commit()
+            conn.close()
+
+            srv.DB_PATH = tdb_path
+            db.close_read_conns()
+            try:
+                # 1. Clean stock URL with dynamic OpenGraph + HTML escaping + cloud privacy headers
+                code, hdrs, html = _get("/stock/ACME")
+                assert code == 200, f"/stock/ACME returned {code}"
+                assert 'property="og:title"' in html and "ACME" in html
+                assert "$125.50" in html and "$2.40T market cap" in html
+                assert "&lt;Corp&gt;" in html and "<Corp>" not in html
+                assert 'property="og:url" content="https://terminal.example.com/stock/ACME"' in html
+                assert hdrs.get("cache-control") == "private, no-store"
+                assert "cookie" in hdrs.get("vary", "").lower()
+
+                # 2. Sub-tab title & ETF metadata
+                code_f, _, html_f = _get("/stock/ACME/financials")
+                assert code_f == 200 and "Financials" in html_f
+                code_e, _, html_e = _get("/etf/VOO")
+                assert code_e == 200 and "Vanguard S&amp;P 500 ETF" in html_e and "0.03% expense ratio" in html_e
+
+                # 3. Screener SPA route works, unknown /api/* stays 404 (not HTML)
+                code_s, _, html_s = _get("/screener")
+                assert code_s == 200 and "Stock Screener" in html_s
+                code_404, hdrs_404, _ = _get("/api/nonexistent-phase4-route")
+                assert code_404 == 404 and "json" in hdrs_404.get("content-type", "")
+
+                # 4. robots.txt respects invite-only toggle + favicon redirect
+                os.environ["STOCKTERMINAL_INVITE_ONLY"] = "1"
+                code_r1, hdrs_r1, txt_r1 = _get("/robots.txt")
+                assert code_r1 == 200 and "Disallow: /" in txt_r1 and "public" in hdrs_r1.get("cache-control", "")
+                os.environ["STOCKTERMINAL_INVITE_ONLY"] = "0"
+                code_r2, _, txt_r2 = _get("/robots.txt")
+                assert code_r2 == 200 and "Allow: /" in txt_r2
+
+                code_fav, hdrs_fav, _ = _get("/favicon.ico")
+                assert code_fav in (302, 307) and hdrs_fav.get("location") == "/static/logo.svg"
+            finally:
+                db.close_read_conns()
+    finally:
+        srv.DB_PATH = old_db_path
+        db.close_read_conns()
+        for k, v in (("STOCKTERMINAL_MODE", old_mode), ("STOCKTERMINAL_INVITE_ONLY", old_invite),
+                     ("STOCKTERMINAL_PUBLIC_ORIGIN", old_origin)):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    return "clean SPA routes, OpenGraph meta + escaping, 404 API guard & robots.txt ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -2186,6 +2287,7 @@ def main():
     check("AI overview via Google AI Studio (offline)", ai_overview_checks)
     check("cloud auth, per-user isolation & earnings calendar (offline)", cloud_auth_isolation)
     check("cloud Phase 3 hardening, coalescing & encrypted backups (offline)", cloud_phase3_hardening)
+    check("cloud Phase 4 clean URLs & OpenGraph previews (offline)", cloud_phase4_web_polish)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

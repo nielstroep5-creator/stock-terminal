@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowRight, ArrowUp, Bell, CalendarDays, ChartLine, Check, Download, GripVertical, LayoutDashboard, Layers, Plus, RotateCcw, SlidersHorizontal, Star, Wallet, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, Bell, CalendarDays, ChartLine, Check, Download, GripVertical, LayoutDashboard, Layers, Plus, RotateCcw, Search, SlidersHorizontal, Star, Wallet, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -15,7 +15,8 @@ import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { useSettings } from '@/lib/settings'
 import { useRecent } from '@/lib/recent'
-import { cn, rowFocus, rowKeys } from '@/lib/utils'
+import { cn, MOD, rowFocus, rowKeys } from '@/lib/utils'
+import { GoogleMark } from '@/components/app/SignInCard'
 import type { CompanyRow } from '@/lib/api'
 import { Logo } from '@/components/app/Logo'
 import { Bone } from '@/components/app/Skeleton'
@@ -450,8 +451,121 @@ function EditFrame({ b, i, n, layout, children, drag, onMove, onRemove }: { b: B
   )
 }
 
-export function HomePage() {
-  const { isCloud, canUsePersonal } = useAuth()
+const FEATURED_ORDER = ['NVDA', 'AAPL', 'MSFT', 'AMZN', 'GOOGL', 'META', 'AVGO', 'TSLA', 'LLY', 'JPM', 'V', 'WMT']
+
+/** Public web hero & flagship companies strip shown to logged-out visitors in cloud mode. */
+function GuestHero({ companies, onSearch }: { companies?: CompanyRow[]; onSearch?: () => void }) {
+  const { oauthEnabled, signIn, openSignInPrompt } = useAuth()
+  const total = companies?.length ?? 0
+  const featured = useMemo(() => {
+    const rows = companies ?? []
+    if (!rows.length) return []
+    const withCap = rows.filter((r) => typeof r.market_cap === 'number' && r.market_cap > 0)
+    if (withCap.length >= 4) {
+      return [...withCap].sort((a, b) => (b.market_cap ?? 0) - (a.market_cap ?? 0)).slice(0, 8)
+    }
+    const byT = new Map(rows.map((r) => [r.ticker, r]))
+    const picked: CompanyRow[] = []
+    for (const t of FEATURED_ORDER) {
+      const r = byT.get(t)
+      if (r) picked.push(r)
+    }
+    for (const r of rows) {
+      if (picked.length >= 8) break
+      if (!picked.some((x) => x.ticker === r.ticker)) picked.push(r)
+    }
+    return picked.slice(0, 8)
+  }, [companies])
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <div className="text-[11px] font-semibold tracking-wider text-primary uppercase">
+              {total > 0 ? `${total.toLocaleString('en-US')} US companies · SEC filings · AI overviews` : 'US stocks · SEC filings · AI overviews'}
+            </div>
+            <h2 className="text-xl font-bold tracking-tight sm:text-[26px] sm:leading-8">
+              Financial research built on primary filings
+            </h2>
+            <p className="max-w-2xl text-[13.5px] leading-relaxed text-muted-foreground">
+              Explore standardized financial statements, valuation ratios, revenue segments, earnings history, and AI overviews — free to browse with no account required.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            {onSearch && (
+              <button
+                type="button"
+                onClick={onSearch}
+                className="flex h-10 w-full items-center gap-2.5 rounded-lg border bg-panel px-3.5 text-left text-[13.5px] text-muted-foreground transition-colors outline-none hover:border-ring/60 focus-visible:ring-2 focus-visible:ring-ring sm:max-w-md"
+              >
+                <Search className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">Search any company or ETF (NVDA, AAPL, VOO…)</span>
+                <kbd className="rounded border bg-card px-1.5 py-px font-sans text-[11px] whitespace-nowrap max-sm:hidden">{MOD} K</kbd>
+              </button>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="default">
+                <Link to="/screener"><SlidersHorizontal /> Screener</Link>
+              </Button>
+              <Button asChild>
+                <Link to="/compare"><ChartLine /> Compare</Link>
+              </Button>
+              <Button asChild>
+                <Link to="/earnings"><CalendarDays /> Earnings</Link>
+              </Button>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t pt-3 text-xs text-muted-foreground">
+            <span>Want personal watchlists, portfolio tracking, price alerts, and synced settings?</span>
+            <button
+              type="button"
+              onClick={() => (oauthEnabled ? signIn() : openSignInPrompt('Sign in with Google to save personal watchlists, portfolio holdings, and alerts.'))}
+              className="inline-flex items-center gap-1.5 font-semibold text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <GoogleMark className="size-3.5" />
+              Continue with Google
+            </button>
+          </div>
+        </div>
+      </Card>
+
+      {featured.length > 0 && (
+        <Section title="Popular companies" side={<MoreLink to="/screener">Open Screener</MoreLink>}>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {featured.map((r) => (
+              <Link
+                key={r.ticker}
+                to={`/stock/${r.ticker}`}
+                className="group flex flex-col gap-2 rounded-xl border bg-card p-3.5 outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <div className="flex items-center gap-2">
+                  <Logo t={r.ticker} size={22} keep />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px] font-semibold group-hover:text-primary">{r.ticker}</div>
+                    <div className="truncate text-xs text-muted-foreground">{niceName(r.name)}</div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-1.5 pt-0.5">
+                  <span className="num text-[14px] font-semibold">{fmt(r.close, 'usdps')}</span>
+                  {r.change !== null && r.change !== undefined ? (
+                    <ChangePill value={r.change} arrow={false}>{pctSigned(r.change)}</ChangePill>
+                  ) : r.market_cap ? (
+                    <span className="num text-xs text-muted-foreground">{big(r.market_cap)}</span>
+                  ) : null}
+                </div>
+              </Link>
+            ))}
+          </div>
+        </Section>
+      )}
+    </div>
+  )
+}
+
+export function HomePage({ onSearch }: { onSearch?: () => void }) {
+  const { isCloud, user, canUsePersonal } = useAuth()
+  const isGuestCloud = isCloud && !user
   const { settings, pref, setPref } = useSettings()
   // a small block moves up into a gap the row above left (a half-width block next to a full-width one)
   const dense = pref('ui2', 'home_dense', true)
@@ -509,10 +623,22 @@ export function HomePage() {
   const session = nySession() === 'closed' ? 'closed' : ((q0?.extended?.live ? q0.extended.session : undefined) ?? (q0?.market_state ? MKT_SESSION[q0.market_state] : undefined))
   const empty = companies.data && companies.data.length === 0
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
+  const screenerCount = companies.data?.filter((r) => r.in_screener).length ?? 0
   const links: [string, string, string, ReactNode][] = [
-    ['/screener', 'Screener', companies.data?.some((r) => r.in_screener) ? `All ${companies.data.filter((r) => r.in_screener).length} companies: filter, sort and compare` : 'Filter and sort every company in your database', <SlidersHorizontal key="i" />],
+    [
+      '/screener',
+      'Screener',
+      screenerCount
+        ? `All ${screenerCount} companies: filter, sort and compare`
+        : isCloud
+          ? 'Filter and sort US companies by valuation, growth and quality'
+          : 'Filter and sort every company in your database',
+      <SlidersHorizontal key="i" />,
+    ],
     ['/etfs', 'ETFs', 'Index funds: costs, returns, holdings and dividends', <Layers key="i" />],
-    ['/watchlist', 'Watchlist', 'Your own lists: live prices, returns, valuation and coming results', <Star key="i" />],
+    isGuestCloud
+      ? ['/earnings', 'Earnings', 'Upcoming dates, analyst estimates and quarterly surprises', <CalendarDays key="i" />]
+      : ['/watchlist', 'Watchlist', 'Your own lists: live prices, returns, valuation and coming results', <Star key="i" />],
     ['/compare', 'Compare', 'Chart revenue, margins, growth and more side by side', <ChartLine key="i" />],
   ]
 
@@ -596,44 +722,48 @@ export function HomePage() {
   }
 
   return (
-    <main className={cn('flex flex-col gap-7 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
+    <main className={cn('flex flex-col gap-6 p-4 sm:gap-7 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
       <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <Title text="Home" />
         <h1 className="text-[22px] font-bold tracking-tight">Home</h1>
         <span className="text-muted-foreground">{today}</span>
         {session ? <SessionTag session={session} /> : null}
         <div className="grow" />
-        <div className="flex items-center gap-2 self-center">
-          {editing ? (
-            <>
-              {layout.custom && (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    const before = layout.blocks
-                    layout.reset()
-                    toast(<span className="inline-flex items-center gap-3">Home is back to the standard layout <button type="button" className="font-semibold underline" onClick={() => layout.save(before)}>Undo</button></span>)
-                  }}
-                >
-                  <RotateCcw /> Standard layout
-                </Button>
-              )}
-              <Hint label="On: a smaller block moves up into the gap a row left open, so Home has no holes. Off: blocks stay strictly in your order.">
-                <label className="mr-1 flex items-center gap-2 text-[13px]">
-                  <Switch checked={dense} onCheckedChange={(v) => setPref('ui2', 'home_dense', v)} aria-label="Fill gaps" />
-                  Fill gaps
-                </label>
+        {!isGuestCloud && (
+          <div className="flex flex-wrap items-center gap-2 self-center">
+            {editing ? (
+              <>
+                {layout.custom && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      const before = layout.blocks
+                      layout.reset()
+                      toast(<span className="inline-flex items-center gap-3">Home is back to the standard layout <button type="button" className="font-semibold underline" onClick={() => layout.save(before)}>Undo</button></span>)
+                    }}
+                  >
+                    <RotateCcw /> Standard layout
+                  </Button>
+                )}
+                <Hint label="On: a smaller block moves up into the gap a row left open, so Home has no holes. Off: blocks stay strictly in your order.">
+                  <label className="mr-1 flex items-center gap-2 text-[13px]">
+                    <Switch checked={dense} onCheckedChange={(v) => setPref('ui2', 'home_dense', v)} aria-label="Fill gaps" />
+                    Fill gaps
+                  </label>
+                </Hint>
+                <Button onClick={() => setAdding(true)}><Plus /> Add</Button>
+                <Button variant="default" onClick={() => setEditing(false)}><Check /> Done</Button>
+              </>
+            ) : (
+              <Hint label="Choose what Home shows: any watchlist, stock, ETF or Compare chart, in your order and size">
+                <Button onClick={() => setEditing(true)}><LayoutDashboard /> Customize</Button>
               </Hint>
-              <Button onClick={() => setAdding(true)}><Plus /> Add</Button>
-              <Button variant="default" onClick={() => setEditing(false)}><Check /> Done</Button>
-            </>
-          ) : (
-            <Hint label="Choose what Home shows: any watchlist, stock, ETF or Compare chart, in your order and size">
-              <Button onClick={() => setEditing(true)}><LayoutDashboard /> Customize</Button>
-            </Hint>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </header>
+
+      {isGuestCloud && !editing && <GuestHero companies={companies.data} onSearch={onSearch} />}
 
       {empty && !isCloud && <GetStarted />}
 

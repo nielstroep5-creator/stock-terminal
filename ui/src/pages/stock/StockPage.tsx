@@ -159,7 +159,7 @@ export function StockPage() {
 
   if (stored.isError || (stored.data && !stored.data.is_etf && !stored.data.has_prices && !stored.data.has_financials))
     return (
-      <main className="p-6">
+      <main className="p-4 sm:p-6">
         <Card className="flex flex-col items-center gap-3 px-6 py-14 text-center">
           <h2 className="text-base font-semibold">{t} is not in the database</h2>
           <p className="max-w-md text-muted-foreground">
@@ -203,7 +203,7 @@ export function StockPage() {
   const a = info.analyst
 
   return (
-    <main className={cn('flex flex-col gap-5 p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
+    <main className={cn('flex flex-col gap-4 p-4 sm:gap-5 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
       <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Logo
           t={t}
