@@ -9,4 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels: Cloud-first Phase 4: clean URLs, OpenGraph link previews, guest Home experience & mobile responsive polish (server.py, ui/) - since 2026-12-10
+
