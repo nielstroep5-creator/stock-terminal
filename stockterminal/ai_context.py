@@ -141,14 +141,14 @@ def build(conn, ticker: str) -> dict:
 
     # Valuation multiples
     val_row = conn.execute(
-        "SELECT date, market_cap, enterprise_value, pe_ttm, ps_ttm, pfcf_ttm, pb, "
+        "SELECT date, market_cap, enterprise_value, pe_ttm, ps_ttm, pfcf_ttm, pocf_ttm, pb, "
         "ev_ebitda_ttm, ev_sales_ttm, fcf_yield, dividend_yield "
         "FROM valuation_daily WHERE ticker=? ORDER BY date DESC LIMIT 1",
         (t,),
     ).fetchone()
     valuation = {}
     if val_row:
-        v_date, mcap, ev, pe, ps, pfcf, pb, ev_ebitda, ev_sales, fcf_y, div_y = val_row
+        v_date, mcap, ev, pe, ps, pfcf, pocf, pb, ev_ebitda, ev_sales, fcf_y, div_y = val_row
         valuation = _clean_dict({
             "as_of": v_date,
             "market_cap": _fmt_big(mcap),
@@ -156,6 +156,7 @@ def build(conn, ticker: str) -> dict:
             "pe_ttm": _fmt_mult(pe),
             "ev_ebitda_ttm": _fmt_mult(ev_ebitda),
             "pfcf_ttm": _fmt_mult(pfcf),
+            "pocf_ttm": _fmt_mult(pocf),
             "ps_ttm": _fmt_mult(ps),
             "pb": _fmt_mult(pb),
             "fcf_yield": _fmt_pct(fcf_y),
@@ -171,7 +172,7 @@ def build(conn, ticker: str) -> dict:
         ttm_raw = _latest_by(
             conn, "financials", "item", cik, "TTM",
             ["revenue", "gross_profit", "operating_income", "net_income", "eps_diluted",
-             "fcf", "ebitda", "net_interest_income", "premiums_earned"],
+             "operating_cf", "fcf", "ebitda", "net_interest_income", "premiums_earned"],
         )
         met_raw = _latest_by(
             conn, "metrics", "metric", cik, "TTM",
@@ -193,6 +194,7 @@ def build(conn, ticker: str) -> dict:
             "net_margin": _fmt_pct(met_raw.get("net_margin")),
             "eps_diluted": _round(ttm_raw.get("eps_diluted"), 2),
             "eps_yoy": _fmt_pct(met_raw.get("eps_diluted_yoy"), signed=True),
+            "operating_cf": _fmt_big(ttm_raw.get("operating_cf")),
             "fcf": _fmt_big(ttm_raw.get("fcf")),
             "fcf_margin": _fmt_pct(met_raw.get("fcf_margin")),
             "ebitda": _fmt_big(ttm_raw.get("ebitda")),

@@ -388,6 +388,7 @@ CREATE TABLE IF NOT EXISTS valuation_daily (
     pe_ttm            REAL,
     ps_ttm            REAL,
     pfcf_ttm          REAL,
+    pocf_ttm          REAL,
     pb                REAL,
     ev_ebitda_ttm     REAL,
     ev_sales_ttm      REAL,
@@ -1107,6 +1108,7 @@ def personal_conn(user_id: str | None = None) -> sqlite3.Connection:
 MIGRATIONS = [
     ("financials", "prior_year_value", "REAL"),
     ("valuation_daily", "p_ffo_ttm", "REAL"),
+    ("valuation_daily", "pocf_ttm", "REAL"),
     ("valuation_daily", "shares_source", "TEXT"),   # 'yahoo' when the share count is Yahoo's (metrics.py)
     ("etfs", "holdings_as_of", "TEXT"),
     ("etfs", "holdings_source", "TEXT"),

@@ -2286,6 +2286,97 @@ def cloud_phase4_web_polish():
     return "clean SPA routes, OpenGraph meta + escaping, 404 API guard & robots.txt ok"
 
 
+def pocf_ratio():
+    """Offline check for P/OCF (pocf_ttm): migration, high-capex and negative-FCF calculation, negative OCF and
+    bank/insurer exclusion, live repricing, Screener, Sectors, and AI context."""
+    import sqlite3
+    from stockterminal import ai_context, db, metrics, screener, sectors
+    from stockterminal.app import server as srv
+
+    # 1. Migration adds pocf_ttm to an older valuation_daily table
+    leg = sqlite3.connect(":memory:")
+    leg.executescript(db.SERVING_SCHEMA)
+    leg.execute("DROP TABLE valuation_daily")
+    leg.execute("CREATE TABLE valuation_daily (ticker TEXT NOT NULL, date TEXT NOT NULL, close REAL, "
+                "market_cap REAL, pfcf_ttm REAL, PRIMARY KEY (ticker, date))")
+    db._migrate(leg)
+    cols = {r[1] for r in leg.execute("PRAGMA table_info(valuation_daily)")}
+    assert "pocf_ttm" in cols, "migration did not add pocf_ttm"
+    leg.close()
+
+    # 2. Compute valuation for high-capex, negative-FCF, negative-OCF, bank and insurer companies
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(db.SERVING_SCHEMA)
+    db._migrate(conn)
+    cos = [
+        (1001, "CAPX", "Capex Giant", "Technology", "Internet"),
+        (1002, "NEGF", "Heavy Builder", "Technology", "Internet"),
+        (1003, "BURN", "Cash Burner", "Technology", "Internet"),
+        (1004, "BNKX", "Sample Bank", "Financial Services", "Banks"),
+        (1005, "INSX", "Sample Insurer", "Financial Services", "Insurance"),
+    ]
+    conn.executemany("INSERT INTO companies (cik, ticker, name, sector, industry) VALUES (?,?,?,?,?)", cos)
+    for _, t, _, _, _ in cos:
+        conn.execute("INSERT INTO prices (ticker, date, close) VALUES (?, '2026-12-01', 100.0)", (t,))
+
+    def add_fin(cik, item, val, ptype="TTM"):
+        conn.execute(
+            "INSERT INTO financials (cik, item, period_type, fiscal_year, end_date, value, unit, filed, original_filed) "
+            "VALUES (?,?,?,2026,'2026-09-30',?,'USD','2026-10-30','2026-10-30')",
+            (cik, item, ptype, val),
+        )
+
+    for cik in (1001, 1002, 1003, 1004, 1005):
+        add_fin(cik, "shares_outstanding", 2e9, "Q")
+        add_fin(cik, "revenue", 50e9)
+    # CAPX: market cap 200B, OCF 20B -> P/OCF 10x; FCF 1B -> P/FCF 200x
+    add_fin(1001, "operating_cf", 20e9)
+    add_fin(1001, "fcf", 1e9)
+    # NEGF: market cap 200B, OCF 10B -> P/OCF 20x; FCF -5B -> P/FCF None
+    add_fin(1002, "operating_cf", 10e9)
+    add_fin(1002, "fcf", -5e9)
+    # BURN: OCF -4B -> P/OCF None
+    add_fin(1003, "operating_cf", -4e9)
+    add_fin(1003, "fcf", -6e9)
+    # BNKX (bank) & INSX (insurer): cash flow multiples must stay blank
+    add_fin(1004, "deposits", 500e9, "Q")
+    add_fin(1004, "operating_cf", 20e9)
+    add_fin(1005, "premiums_earned", 40e9)
+    add_fin(1005, "operating_cf", 15e9)
+    conn.commit()
+
+    for cik, t, _, _, _ in cos:
+        metrics.compute_valuation(conn, cik, t)
+
+    got = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT ticker, pfcf_ttm, pocf_ttm FROM valuation_daily")}
+    assert abs(got["CAPX"][0] - 200.0) < 1e-6 and abs(got["CAPX"][1] - 10.0) < 1e-6, got["CAPX"]
+    assert got["NEGF"][0] is None and abs(got["NEGF"][1] - 20.0) < 1e-6, got["NEGF"]
+    assert got["BURN"] == (None, None), got["BURN"]
+    assert got["BNKX"] == (None, None), got["BNKX"]
+    assert got["INSX"] == (None, None), got["INSX"]
+
+    # 3. Live repricing scales pocf_ttm / pocf linearly with price
+    lv = srv.live_valuation({"close": 100.0, "market_cap": 200e9, "pfcf_ttm": 200.0, "pocf_ttm": 10.0}, 120.0)
+    assert abs(lv["pocf_ttm"] - 12.0) < 1e-6 and abs(lv["pfcf_ttm"] - 240.0) < 1e-6
+
+    # 4. Screener, Sectors, and AI context expose P/OCF
+    srows = screener.build(conn)
+    by_t = {r["ticker"]: r for r in srows}
+    assert abs(by_t["CAPX"]["pocf"] - 10.0) < 1e-6
+    assert abs(by_t["NEGF"]["pocf"] - 20.0) < 1e-6 and by_t["NEGF"]["pfcf"] is None
+    assert by_t["BNKX"]["pocf"] is None and by_t["INSX"]["pocf"] is None
+    rp = screener.reprice(by_t["CAPX"], 120.0)
+    assert abs(rp["pocf"] - 12.0) < 1e-6
+    med = sectors.medians(srows)
+    assert abs(med["pocf"] - 15.0) < 1e-6, med
+
+    ctx = ai_context.build(conn, "CAPX")
+    assert ctx["packet"]["valuation"]["pocf_ttm"] == "10.0x", ctx["packet"]["valuation"]
+    assert ctx["packet"]["ttm"]["operating_cf"] == "$20.00B", ctx["packet"]["ttm"]
+    conn.close()
+    return "migration, high-capex/negative-FCF, bank/insurer exclusion, live scaling, Screener, Sectors & AI ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -2317,6 +2408,7 @@ def main():
     check("cloud auth, per-user isolation & earnings calendar (offline)", cloud_auth_isolation)
     check("cloud Phase 3 hardening, coalescing & encrypted backups (offline)", cloud_phase3_hardening)
     check("cloud Phase 4 clean URLs & OpenGraph previews (offline)", cloud_phase4_web_polish)
+    check("P/OCF valuation ratio (offline)", pocf_ratio)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

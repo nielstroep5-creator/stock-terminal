@@ -32,7 +32,7 @@ type Row = {
   price: N; price_live?: boolean; change: N
   extended?: { session: 'pre' | 'post' | 'overnight'; price: number; change_pct: number; live?: boolean } | null
   spark?: number[]; r_1w?: N; r_1m?: N; r_3m?: N; r_6m?: N; r_ytd?: N; r_1y?: N; from_high?: N
-  market_cap: N; assets: N; pe: N; fwd_pe: N; ps: N; pfcf: N; ev_ebitda: N; fcf_yield: N; div_yield: N
+  market_cap: N; assets: N; pe: N; fwd_pe: N; ps: N; pfcf: N; pocf: N; ev_ebitda: N; fcf_yield: N; div_yield: N
   rev_growth: N; eps_growth: N; net_margin: N; expense_ratio: N; target_upside: N; target: N; rating: N
   earnings_date?: string | null; sector?: string | null; added?: string | null; since_added?: N
   buy_below: N; to_buy?: N; note?: string | null
@@ -69,6 +69,7 @@ const COLS: Col[] = [
   { k: 'fwd_pe', label: 'Fwd P/E', cell: (r) => fmt(r.fwd_pe, 'x'), sort: (r) => r.fwd_pe, tip: "Price / analysts' expected earnings for the next 12 months" },
   { k: 'ps', label: 'P/S', cell: (r) => fmt(r.ps, 'x'), sort: (r) => r.ps, tip: 'Price / sales, last 12 months' },
   { k: 'pfcf', label: 'P/FCF', cell: (r) => fmt(r.pfcf, 'x'), sort: (r) => r.pfcf, tip: 'Price / free cash flow, last 12 months' },
+  { k: 'pocf', label: 'P/OCF', cell: (r) => fmt(r.pocf, 'x'), sort: (r) => r.pocf, tip: 'Price / operating cash flow, last 12 months' },
   { k: 'ev_ebitda', label: 'EV/EBITDA', cell: (r) => fmt(r.ev_ebitda, 'x'), sort: (r) => r.ev_ebitda, tip: 'Enterprise value / EBITDA, last 12 months' },
   { k: 'fcf_yield', label: 'FCF yield', cell: (r) => fmt(r.fcf_yield, 'pct2'), sort: (r) => r.fcf_yield, tip: 'Free cash flow / market cap' },
   { k: 'div_yield', label: 'Div. yield', cell: (r) => (r.div_yield === 0 ? <span className="text-muted-foreground">No dividend</span> : fmt(r.div_yield, 'pct2')), sort: (r) => r.div_yield, def: true, tip: 'Forward dividend yield: the latest regular dividend x payments a year / price' },

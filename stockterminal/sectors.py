@@ -23,6 +23,7 @@ METRICS = [
     ("ps", "P/S", "Valuation", "x", "low"),
     ("ev_ebitda", "EV/EBITDA", "Valuation", "x", "low"),
     ("pfcf", "P/FCF", "Valuation", "x", "low"),
+    ("pocf", "P/OCF", "Valuation", "x", "low"),
     ("pb", "P/B", "Valuation", "x", "low"),
     ("fcf_yield", "FCF yield", "Valuation", "pct", "high"),
     ("div_yield", "Dividend yield", "Valuation", "pct", "high"),

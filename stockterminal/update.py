@@ -151,7 +151,7 @@ def update_prices(conn, t):
         else:
             metrics.compute_valuation(conn, cik, t)
     after = _q(conn, "SELECT date, close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 1", (t,))
-    if before != after:
+    if before != after or cik is not None:
         db.bump_data_version(conn, [t])
     return dict(rows=n, changed=before != after)
 

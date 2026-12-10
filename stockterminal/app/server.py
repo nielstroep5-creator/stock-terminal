@@ -460,7 +460,7 @@ METRICS = [
     ("ffo_payout_ratio", "Dividends / FFO", "REIT", "pct"),
 ]
 VALUATION = [
-    ("pe_ttm", "P/E", "x"), ("ps_ttm", "P/S", "x"), ("pfcf_ttm", "P/FCF", "x"),
+    ("pe_ttm", "P/E", "x"), ("ps_ttm", "P/S", "x"), ("pfcf_ttm", "P/FCF", "x"), ("pocf_ttm", "P/OCF", "x"),
     ("ev_ebitda_ttm", "EV/EBITDA", "x"), ("ev_sales_ttm", "EV/Sales", "x"), ("pb", "P/B", "x"),
     ("earnings_yield", "Earnings yield", "pct"), ("fcf_yield", "FCF yield", "pct"),
     ("dividend_yield", "Dividend yield", "pct"), ("market_cap", "Market cap", "usd"),
@@ -959,7 +959,7 @@ def latest_by_item(table, col, cik, ptype, keys):
 
 # --------------------------------------------------------------------------- live (regular-session) price
 # Multiples whose numerator is the price / market cap scale with price; yields scale inversely.
-SCALE = ("close", "market_cap", "pe_ttm", "ps_ttm", "pfcf_ttm", "pb", "p_ffo_ttm")
+SCALE = ("close", "market_cap", "pe_ttm", "ps_ttm", "pfcf_ttm", "pocf_ttm", "pb", "p_ffo_ttm")
 INVERSE = ("earnings_yield", "fcf_yield", "dividend_yield")
 
 
@@ -2965,7 +2965,7 @@ def _wl_row(t, item, info, hist, etf_row, name_of):
                price=price, price_live=live_now, change=change, extended=(qt or {}).get("extended"),
                market_state=(qt or {}).get("market_state"),
                market_cap=v.get("market_cap"), pe=v.get("pe_ttm"), ps=v.get("ps_ttm"), pfcf=v.get("pfcf_ttm"),
-               ev_ebitda=v.get("ev_ebitda_ttm"), fcf_yield=v.get("fcf_yield"),
+               pocf=v.get("pocf_ttm"), ev_ebitda=v.get("ev_ebitda_ttm"), fcf_yield=v.get("fcf_yield"),
                div_yield=(etf_row or {}).get("yield_") if etf else v.get("dividend_yield"),
                assets=(etf_row or {}).get("total_assets"), expense_ratio=(etf_row or {}).get("expense_ratio"),
                fwd_pe=a.get("forward_pe"), target_upside=a.get("target_upside"), target=a.get("target_mean"),

@@ -180,7 +180,8 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
 # 2 = the 3/5/10-year growth (CAGR) and ROE/ROA averages fix of 2026-11-16.
 # 3 = operating income from the stored lines. 4 = share counts filed in millions (McDonald's), a share count of 0.
 # 7 = market cap includes units exchangeable into the listed shares (Interactive Brokers, Blackstone, REIT OP units).
-METRICS_VERSION = 7
+# 8 = P/OCF (price / operating cash flow, pocf_ttm) in valuation_daily.
+METRICS_VERSION = 8
 
 
 RECALC = {"done": 0, "total": 0}     # progress of recalc_if_outdated, shown in the top bar while it runs
@@ -404,7 +405,8 @@ def recalc_if_outdated(say=print):
                     fix_share_units(conn, cik)
                 if v < 6:
                     fix_derived_counts(conn, cik)
-                compute_metrics(conn, cik)
+                if v < 7:
+                    compute_metrics(conn, cik)
                 compute_valuation(conn, cik, t)
                 n += 1
             except Exception as e:  # noqa: BLE001 - one company must not stop the rest
@@ -627,7 +629,7 @@ def compute_valuation(conn, cik, ticker, write=True):
     flow = ["TTM", "FY"]
     bal = ["Q", "FY"]
     ttm = {i: _asof_series(fin, i, flow, d) for i in
-           ("revenue", "net_income", "fcf", "ebitda", "shares_diluted", "shares_basic", "dps")}
+           ("revenue", "net_income", "operating_cf", "fcf", "ebitda", "shares_diluted", "shares_basic", "dps")}
     # EPS is not additive, so a quarter's EPS cannot be derived from the year minus 9 months and
     # TTM EPS can lag. When net income for a later period is already public, use
     # net income to common / diluted shares for that period instead of an older EPS.
@@ -645,7 +647,7 @@ def compute_valuation(conn, cik, ticker, write=True):
         # statements still in another currency (standardize converts them to dollars, unless no exchange
         # rate could be downloaded): convert at each day's rate so P/E, EV etc. compare like with like
         rate = fx_to_usd(conn, cur, d, offline=not write)
-        for k in ("revenue", "net_income", "fcf", "ebitda", "eps_diluted", "dps"):
+        for k in ("revenue", "net_income", "operating_cf", "fcf", "ebitda", "eps_diluted", "dps"):
             ttm[k] = ttm[k] * rate
         for k in ("total_debt", "cash_and_sti", "noncontrolling_interest", "total_equity"):
             b[k] = b[k] * rate
@@ -708,6 +710,7 @@ def compute_valuation(conn, cik, ticker, write=True):
         "pe_ttm": px.close / pos(ttm["eps_diluted"]),
         "ps_ttm": mcap / pos(ttm["revenue"]),
         "pfcf_ttm": mcap / pos(ttm["fcf"]),
+        "pocf_ttm": mcap / pos(ttm["operating_cf"]),
         "pb": mcap / pos(b["total_equity"]),
         "ev_ebitda_ttm": ev / pos(ttm["ebitda"]),
         "ev_sales_ttm": ev / pos(ttm["revenue"]),
@@ -718,9 +721,9 @@ def compute_valuation(conn, cik, ticker, write=True):
     }).replace([np.inf, -np.inf], np.nan)
     insurer = (fin.item == "premiums_earned").any()
     if bank or insurer:
-        # EV, EBITDA and free cash flow have no meaning for a bank; for an insurer the float
-        # (premiums held until claims are paid) makes EV, EBITDA and free cash flow misleading
-        out[["enterprise_value", "pfcf_ttm", "ev_ebitda_ttm", "ev_sales_ttm", "fcf_yield"]] = np.nan
+        # EV, EBITDA and cash flow multiples have no meaning for a bank; for an insurer the float
+        # (premiums held until claims are paid) makes EV, EBITDA and cash flow multiples misleading
+        out[["enterprise_value", "pfcf_ttm", "pocf_ttm", "ev_ebitda_ttm", "ev_sales_ttm", "fcf_yield"]] = np.nan
     out = out[out.market_cap.notna()]
     if not write:
         return out

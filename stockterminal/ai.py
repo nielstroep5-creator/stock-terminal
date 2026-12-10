@@ -144,7 +144,7 @@ Respond with a single valid JSON object matching this exact schema (no extra key
 {
   "headline": "One crisp sentence capturing the company's current business quality and valuation setup.",
   "snapshot": "2-3 sentences on the business model, multi-year growth trajectory, profitability, and balance sheet.",
-  "valuation": "2-3 sentences putting current multiples (P/E, EV/EBITDA, P/FCF, etc.) in context of growth, margins, and analyst price targets.",
+  "valuation": "2-3 sentences putting current multiples (P/E, EV/EBITDA, P/FCF, P/OCF, etc.) in context of growth, margins, and analyst price targets.",
   "strengths": ["2 to 4 short, specific strengths backed by numbers from the packet"],
   "risks": ["2 to 4 short, specific risks or watch items backed by numbers or data notes"],
   "catalysts": ["2 to 3 recent news developments or near-term watch items from recent_news / earnings"]

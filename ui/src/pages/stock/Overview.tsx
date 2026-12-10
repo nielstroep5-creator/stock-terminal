@@ -314,7 +314,7 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
     ]
   } else {
     groups = [
-      ['Valuation', [mcap, ['Enterprise value', v.enterprise_value ? big(v.enterprise_value) : '–'], ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['P/FCF (TTM)', fmt(v.pfcf_ttm, 'x')], ['EV/EBITDA', fmt(v.ev_ebitda_ttm, 'x')], ['P/B', fmt(v.pb, 'x')]]],
+      ['Valuation', [mcap, ['Enterprise value', v.enterprise_value ? big(v.enterprise_value) : '–'], ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['P/FCF (TTM)', fmt(v.pfcf_ttm, 'x')], ['P/OCF (TTM)', fmt(v.pocf_ttm, 'x')], ['EV/EBITDA', fmt(v.ev_ebitda_ttm, 'x')], ['P/B', fmt(v.pb, 'x')]]],
       ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, [<Hint key="fcf" label="Cash from operations minus what was spent on property and equipment, last 12 months. Money from selling equipment is not counted back, so it can be lower than the company's own free cash flow."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Free cash flow (TTM)</span></Hint>, ttm.fcf ? big(ttm.fcf) : '–'] as Stat, ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
       ['Growth', [revGrowth, ['EPS growth (TTM)', col(m.eps_diluted_yoy, fmt(m.eps_diluted_yoy, 'pct'))], ...estGrowth]],
       ['Balance and dividend', [netCash(m.net_cash), divYield, beta]],
@@ -650,7 +650,7 @@ function PeersCard({ t }: { t: string }) {
 }
 
 type ValuationData = { dates: string[]; series: Record<string, (number | null)[]> }
-const BAND_FIELDS: [string, string][] = [['pe_ttm', 'P/E'], ['p_ffo_ttm', 'P/FFO'], ['ps_ttm', 'P/S'], ['pfcf_ttm', 'P/FCF'], ['ev_ebitda_ttm', 'EV/EBITDA'], ['pb', 'P/B']]
+const BAND_FIELDS: [string, string][] = [['pe_ttm', 'P/E'], ['p_ffo_ttm', 'P/FFO'], ['ps_ttm', 'P/S'], ['pfcf_ttm', 'P/FCF'], ['pocf_ttm', 'P/OCF'], ['ev_ebitda_ttm', 'EV/EBITDA'], ['pb', 'P/B']]
 
 /** Where today's multiples sit in their own 5-year range: "P/E 24x, range 18x to 35x, higher than 62% of days". */
 function band(d: ValuationData, key: string) {

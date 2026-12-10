@@ -19,7 +19,8 @@ type RowDef = [string, ((x: Info) => N)?, string?, number?]
 const ROWS: RowDef[] = [
   ['Price', (x) => x.price, 'usdps', 0], ['Market cap', (x) => x.valuation?.market_cap, 'usd', 0],
   ['P/E (TTM)', (x) => x.valuation?.pe_ttm, 'x', -1], ['P/S', (x) => x.valuation?.ps_ttm, 'x', -1],
-  ['P/FCF', (x) => x.valuation?.pfcf_ttm, 'x', -1], ['EV/EBITDA', (x) => x.valuation?.ev_ebitda_ttm, 'x', -1],
+  ['P/FCF', (x) => x.valuation?.pfcf_ttm, 'x', -1], ['P/OCF', (x) => x.valuation?.pocf_ttm, 'x', -1],
+  ['EV/EBITDA', (x) => x.valuation?.ev_ebitda_ttm, 'x', -1],
   ['Dividend yield', (x) => x.valuation?.dividend_yield, 'pct2', 1],
   ['Revenue (TTM)', (x) => x.ttm?.revenue, 'usd', 0], ['Revenue growth', (x) => x.metrics?.revenue_yoy, 'pct', 1],
   ['EPS growth', (x) => x.metrics?.eps_diluted_yoy, 'pct', 1],

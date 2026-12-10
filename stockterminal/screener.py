@@ -50,6 +50,7 @@ FIELDS = [
     ("fwd_pe", "Forward P/E", "Valuation", "x", "Price / analysts' expected earnings per share"),
     ("ps", "P/S", "Valuation", "x", "Market cap / revenue, last 12 months"),
     ("pfcf", "P/FCF", "Valuation", "x", "Market cap / free cash flow, last 12 months"),
+    ("pocf", "P/OCF", "Valuation", "x", "Market cap / operating cash flow, last 12 months"),
     ("pb", "P/B", "Valuation", "x", "Market cap / book value (equity)"),
     ("ev_ebitda", "EV/EBITDA", "Valuation", "x", "Enterprise value / EBITDA, last 12 months"),
     ("ev_sales", "EV/Sales", "Valuation", "x", "Enterprise value / revenue, last 12 months"),
@@ -120,7 +121,7 @@ METRICS_FY = ["revenue_cagr_3y", "revenue_cagr_5y", "revenue_cagr_10y", "operati
 FIN_TTM = ["revenue", "net_income", "fcf", "ebitda"]
 FIN_Q = ["cash_and_sti", "total_debt", "total_equity"]
 VAL = {"close": "close", "market_cap": "market_cap", "enterprise_value": "enterprise_value", "pe_ttm": "pe",
-       "ps_ttm": "ps", "pfcf_ttm": "pfcf", "pb": "pb", "ev_ebitda_ttm": "ev_ebitda", "ev_sales_ttm": "ev_sales",
+       "ps_ttm": "ps", "pfcf_ttm": "pfcf", "pocf_ttm": "pocf", "pb": "pb", "ev_ebitda_ttm": "ev_ebitda", "ev_sales_ttm": "ev_sales",
        "earnings_yield": "earnings_yield", "fcf_yield": "fcf_yield", "dividend_yield": "div_yield",
        "p_ffo_ttm": "p_ffo"}
 RETURNS = [("r_1m", 30), ("r_3m", 91), ("r_6m", 182), ("r_1y", 365), ("r_3y", 1096), ("r_5y", 1826)]
@@ -331,7 +332,7 @@ def build(conn=None):
         return rows
 
 
-SHARE_BASED = ("market_cap", "enterprise_value", "pe", "ps", "pfcf", "pb", "p_ffo", "ev_ebitda", "ev_sales",
+SHARE_BASED = ("market_cap", "enterprise_value", "pe", "ps", "pfcf", "pocf", "pb", "p_ffo", "ev_ebitda", "ev_sales",
                "earnings_yield", "fcf_yield")
 
 
@@ -368,7 +369,7 @@ def _price_fields(r, px):
     _hide_impossible(r)
 
 
-SCALE = ("market_cap", "pe", "ps", "pfcf", "pb", "p_ffo", "fwd_pe", "peg")
+SCALE = ("market_cap", "pe", "ps", "pfcf", "pocf", "pb", "p_ffo", "fwd_pe", "peg")
 INVERSE = ("earnings_yield", "fcf_yield", "div_yield", "div_yield_ttm")
 
 

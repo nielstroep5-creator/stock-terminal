@@ -19,7 +19,7 @@ type Field = { key: string; label: string; fmt: string }
 type ValuationData = { dates: string[]; series: Record<string, (number | null)[]>; fields: Field[] }
 type Range = '1Y' | '3Y' | '5Y' | '10Y' | 'Max'
 const YEARS: Record<Range, number> = { '1Y': 1, '3Y': 3, '5Y': 5, '10Y': 10, Max: 100 }
-const WHY: Record<string, string> = { pe_ttm: 'loss-making', pfcf_ttm: 'negative free cash flow', ev_ebitda_ttm: 'negative EBITDA', pb: 'negative equity' }
+const WHY: Record<string, string> = { pe_ttm: 'loss-making', pfcf_ttm: 'negative free cash flow', pocf_ttm: 'negative operating cash flow', ev_ebitda_ttm: 'negative EBITDA', pb: 'negative equity' }
 
 function stats(d: ValuationData, key: string, years: number) {
   const last = d.dates[d.dates.length - 1]
