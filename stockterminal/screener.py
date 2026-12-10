@@ -47,7 +47,7 @@ FIELDS = [
     ("from_low", "From 52W low", "Price & returns", "pct", "How far above its lowest close of the last 52 weeks"),
     # valuation
     ("pe", "P/E", "Valuation", "x", "Price / earnings per share, last 12 months (empty when earnings are negative)"),
-    ("fwd_pe", "Forward P/E", "Valuation", "x", "Price / analysts' expected earnings per share"),
+    ("fwd_pe", "Forward P/E", "Valuation", "x", "Price / analysts' expected earnings per share (empty when expected earnings are negative)"),
     ("ps", "P/S", "Valuation", "x", "Market cap / revenue, last 12 months"),
     ("pfcf", "P/FCF", "Valuation", "x", "Market cap / free cash flow, last 12 months"),
     ("pocf", "P/OCF", "Valuation", "x", "Market cap / operating cash flow, last 12 months"),
@@ -322,7 +322,10 @@ def build(conn=None):
                     bases["hi"], bases["lo"] = max(year), min(year)
             r["_bases"] = bases
             a = est_by_t.get(t.upper()) or {}
-            r.update(fwd_pe=a.get("forward_pe"), peg=a.get("peg"), target=a.get("target_mean"),
+            fpe = a.get("forward_pe")
+            if fpe is not None and fpe <= 0:
+                fpe = None
+            r.update(fwd_pe=fpe, peg=a.get("peg"), target=a.get("target_mean"),
                      rating=a.get("rating_mean"), analysts=a.get("analysts"),
                      rev_growth_next=a.get("rev_growth_next"), eps_growth_next=a.get("eps_growth_next"),
                      earnings_date=a.get("earnings_date") if a.get("earnings_upcoming") else None)

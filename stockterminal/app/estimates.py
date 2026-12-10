@@ -439,6 +439,8 @@ def brief_from(snap, res, fy_rep, price=None, adj=None):
     fpe = _num(s.get("forwardPE"))
     if fpe is None and cur and _num(s.get("forwardEps")):
         fpe = cur / s["forwardEps"] if s["forwardEps"] > 0 else None
+    if fpe is not None and fpe <= 0:
+        fpe = None
     return dict(
         forward_pe=fpe, forward_eps=_num(s.get("forwardEps")),
         peg=_num(s.get("trailingPegRatio")) or _num(s.get("pegRatio")),

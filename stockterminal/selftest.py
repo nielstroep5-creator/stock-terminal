@@ -1500,7 +1500,7 @@ def ai_overview_checks():
 
     old_path = ai.PATH
     try:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             ai.PATH = Path(tmp) / "ai.json"
             assert not ai.status()["connected"]
 
@@ -1720,7 +1720,7 @@ def cloud_auth_isolation():
     old_t212_cache = dict(trading212._cache)
 
     try:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             tmp_p = Path(tmp)
             mkt_db = tmp_p / "terminal.db"
             c = sqlite3.connect(mkt_db)
@@ -2377,6 +2377,202 @@ def pocf_ratio():
     return "migration, high-capex/negative-FCF, bank/insurer exclusion, live scaling, Screener, Sectors & AI ok"
 
 
+def wave1_api_fixes():
+    """Offline regression checks for dotted NYSE ticker aliases (BRK.B -> BRK-B), negative Forward P/E exclusion
+    in Screener/estimates, and AI enabled / quota reporting on /api/auth/me and /api/ai/status."""
+    import asyncio
+    import sqlite3
+    import tempfile
+    from stockterminal import ai, auth, db, screener
+    from stockterminal.app import estimates, server as srv
+
+    old_db_path = srv.DB_PATH
+    old_db_mod = db.DB_PATH
+    old_est_db = estimates.DB_PATH
+    old_ai_path = ai.PATH
+    old_env = {k: os.environ.get(k) for k in (
+        "STOCKTERMINAL_MODE", "STOCKTERMINAL_PUBLIC_ORIGIN", "STOCKTERMINAL_AI_KEY",
+        "STOCKTERMINAL_AI_DAILY_LIMIT",
+    )}
+    old_users_db = auth.USERS_DB_PATH
+    old_users_dir = auth.USERS_DIR
+
+    def _asgi(path, cookie=None):
+        sent = {}
+        body_parts = []
+        headers = [(b"host", b"127.0.0.1")]
+        if cookie:
+            headers.append((b"cookie", f"{auth.SESSION_COOKIE}={cookie}".encode()))
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "GET", "scheme": "http", "path": path, "raw_path": path.encode(),
+            "query_string": b"", "headers": headers,
+            "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8765),
+        }
+
+        async def _recv():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def _send(msg):
+            if msg["type"] == "http.response.start":
+                sent["status"] = msg["status"]
+            elif msg["type"] == "http.response.body":
+                body_parts.append(msg.get("body", b""))
+
+        asyncio.run(srv.app(scope, _recv, _send))
+        return sent.get("status", 0), b"".join(body_parts).decode("utf-8", errors="replace")
+
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tmp_p = Path(tmp)
+            tdb = tmp_p / "terminal.db"
+            conn = sqlite3.connect(tdb)
+            conn.executescript(db.SERVING_SCHEMA)
+            db._migrate(conn)
+
+            # 1. Seed BRK-B, BF-B, and a loss-making company LOSS + profitable PROF for Screener fwd_pe test
+            conn.executemany(
+                "INSERT INTO companies (cik, ticker, name, sector, industry) VALUES (?,?,?,?,?)",
+                [
+                    (1067983, "BRK-B", "Berkshire Hathaway Inc.", "Financial Services", "Insurance—Diversified"),
+                    (14693, "BF-B", "Brown-Forman Corporation", "Consumer Defensive", "Beverages—Wineries & Distilleries"),
+                    (9001, "LOSS", "Loss Maker Corp", "Technology", "Software"),
+                    (9002, "PROF", "Profitable Co", "Technology", "Software"),
+                ],
+            )
+            for t, px, mc in (("BRK-B", 450.0, 980e9), ("BF-B", 42.0, 20e9), ("LOSS", 50.0, 10e9), ("PROF", 100.0, 25e9)):
+                conn.execute("INSERT INTO prices (ticker, date, close) VALUES (?, '2026-12-09', ?)", (t, px))
+                conn.execute("INSERT INTO valuation_daily (ticker, date, close, market_cap, pe_ttm) VALUES (?, '2026-12-09', ?, ?, ?)",
+                             (t, px, mc, 20.0 if t != "LOSS" else None))
+            for cik, rev in ((1067983, 360e9), (14693, 4.2e9), (9001, 2e9), (9002, 5e9)):
+                conn.execute(
+                    "INSERT INTO financials (cik, item, period_type, fiscal_year, end_date, value, unit, filed, original_filed) "
+                    "VALUES (?, 'revenue', 'FY', 2025, '2025-12-31', ?, 'USD', '2026-02-20', '2026-02-20')",
+                    (cik, rev),
+                )
+                conn.execute(
+                    "INSERT INTO financials (cik, item, period_type, fiscal_year, end_date, value, unit, filed, original_filed) "
+                    "VALUES (?, 'revenue', 'TTM', 2026, '2026-09-30', ?, 'USD', '2026-10-30', '2026-10-30')",
+                    (cik, rev),
+                )
+            conn.execute("INSERT INTO dividends (ticker, date, amount) VALUES ('BF-B', '2026-10-01', 0.22)")
+            conn.execute(
+                "INSERT INTO ai_cache (ticker, kind, model, data_hash, content, created_at) "
+                "VALUES ('BRK-B', 'overview', 'gemini-3.5-flash-lite', 'h1', ?, ?)",
+                (json.dumps({"headline": "Berkshire summary.", "snapshot": "S", "valuation": "V",
+                             "strengths": [], "risks": [], "catalysts": []}), time.time()),
+            )
+            # Analyst snapshots: LOSS has negative forwardPE (-61.8), PROF has positive forwardPE (18.5), BRK-B has 0.0
+            conn.executemany(
+                "INSERT INTO analyst_estimates (ticker, snapshot_date, section, period, field, value, text) VALUES (?,?,?,?,?,?,?)",
+                [
+                    ("LOSS", "2026-12-09", "summary", "", "forwardPE", -61.8, None),
+                    ("LOSS", "2026-12-09", "summary", "", "forwardEps", -0.81, None),
+                    ("PROF", "2026-12-09", "summary", "", "forwardPE", 18.5, None),
+                    ("PROF", "2026-12-09", "summary", "", "forwardEps", 5.4, None),
+                    ("BRK-B", "2026-12-09", "summary", "", "forwardPE", 0.0, None),
+                ],
+            )
+            conn.commit()
+
+            # Check Screener & estimates negative Forward P/E exclusion
+            srows = screener.build(conn)
+            by_t = {r["ticker"]: r for r in srows}
+            assert by_t["LOSS"]["fwd_pe"] is None, f"expected None for negative fwd_pe, got {by_t['LOSS']['fwd_pe']}"
+            assert by_t["BRK-B"]["fwd_pe"] is None, f"expected None for zero fwd_pe, got {by_t['BRK-B']['fwd_pe']}"
+            assert abs(by_t["PROF"]["fwd_pe"] - 18.5) < 1e-6, by_t["PROF"]["fwd_pe"]
+            b_neg = estimates.brief_from({"summary": {"forwardPE": -35.0}}, {"rows": {"year": {"eps": {}, "revenue": {}}}}, {})
+            assert b_neg["forward_pe"] is None, b_neg
+            conn.close()
+
+            # Point server & helpers to temp DB
+            srv.DB_PATH = tdb
+            db.DB_PATH = tdb
+            estimates.DB_PATH = tdb
+            ai.PATH = tmp_p / "ai.json"
+            auth.USERS_DB_PATH = tmp_p / "users.db"
+            auth.USERS_DIR = tmp_p / "users"
+            db.close_read_conns()
+            with srv._snap_lock:
+                srv._snap_mem.clear()
+
+            # 2. Dotted ticker alias resolution across API + SSR routes
+            assert srv._resolve_ticker("BRK.B") == "BRK-B"
+            assert srv._resolve_ticker("brk.b") == "BRK-B"
+            assert srv._resolve_ticker("BF.B") == "BF-B"
+            assert srv._resolve_ticker("FOO.BAR") == "FOO.BAR"
+
+            code, raw = _asgi("/api/company/BRK.B")
+            assert code == 200 and json.loads(raw)["company"]["ticker"] == "BRK-B" and json.loads(raw)["has_financials"]
+            code, raw = _asgi("/api/prices/BRK.B")
+            assert code == 200 and json.loads(raw)["close"] == [450.0]
+            code, raw = _asgi("/api/statements/BRK.B")
+            assert code == 200 and len(json.loads(raw)["rows"]) >= 1
+            code, raw = _asgi("/api/valuation/BRK.B")
+            assert code == 200 and json.loads(raw)["dates"] == ["2026-12-09"]
+            code, raw = _asgi("/api/dividends/BF.B")
+            assert code == 200 and json.loads(raw)["has_dividends"]
+            code, raw = _asgi("/api/ai/overview/BRK.B")
+            assert code == 200 and json.loads(raw)["overview"]["headline"] == "Berkshire summary."
+
+            os.environ["STOCKTERMINAL_MODE"] = "cloud"
+            os.environ["STOCKTERMINAL_PUBLIC_ORIGIN"] = "https://terminal.example.com"
+            code, html = _asgi("/stock/BRK.B")
+            assert code == 200 and "Berkshire Hathaway" in html and "BRK-B" in html
+            assert 'property="og:url" content="https://terminal.example.com/stock/BRK-B"' in html
+
+            # 3. AI enabled state & quota gating on /api/auth/me and /api/ai/status
+            os.environ.pop("STOCKTERMINAL_AI_KEY", None)
+            os.environ["STOCKTERMINAL_AI_DAILY_LIMIT"] = "5"
+            import uuid
+            uid = uuid.uuid4().hex
+            uconn = auth.connect()
+            try:
+                now = db.now_iso()
+                uconn.execute(
+                    "INSERT INTO users (id, google_sub, email, name, role, created_at, last_login) "
+                    "VALUES (?, 'sub1', 'u1@example.com', 'User One', 'user', ?, ?)",
+                    (uid, now, now),
+                )
+                uconn.commit()
+            finally:
+                uconn.close()
+            tok = auth.create_session(uid, "selftest")
+
+            code, raw = _asgi("/api/auth/me", cookie=tok)
+            me_off = json.loads(raw)
+            assert code == 200 and me_off["ai_enabled"] is False and me_off["ai_quota"] is None, me_off
+            code, raw = _asgi("/api/ai/status", cookie=tok)
+            st_off = json.loads(raw)
+            assert code == 200 and st_off["connected"] is False and st_off["quota"] is None, st_off
+
+            os.environ["STOCKTERMINAL_AI_KEY"] = "AIzaSyTestKey1234"
+            code, raw = _asgi("/api/auth/me", cookie=tok)
+            me_on = json.loads(raw)
+            assert code == 200 and me_on["ai_enabled"] is True and me_on["ai_quota"]["limit"] == 5, me_on
+            code, raw = _asgi("/api/ai/status", cookie=tok)
+            st_on = json.loads(raw)
+            assert code == 200 and st_on["connected"] is True and st_on["quota"]["limit"] == 5, st_on
+            db.close_read_conns()
+    finally:
+        srv.DB_PATH = old_db_path
+        db.DB_PATH = old_db_mod
+        estimates.DB_PATH = old_est_db
+        ai.PATH = old_ai_path
+        auth.USERS_DB_PATH = old_users_db
+        auth.USERS_DIR = old_users_dir
+        db.close_read_conns()
+        with srv._snap_lock:
+            srv._snap_mem.clear()
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    return "dotted aliases (BRK.B/BF.B + SSR), negative fwd_pe exclusion, and AI enabled/quota gating ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -2409,6 +2605,7 @@ def main():
     check("cloud Phase 3 hardening, coalescing & encrypted backups (offline)", cloud_phase3_hardening)
     check("cloud Phase 4 clean URLs & OpenGraph previews (offline)", cloud_phase4_web_polish)
     check("P/OCF valuation ratio (offline)", pocf_ratio)
+    check("Wave 1 API fixes (dotted aliases, negative fwd_pe, AI enabled)", wave1_api_fixes)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

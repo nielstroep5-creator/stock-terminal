@@ -240,11 +240,13 @@ def auth_me(request: Request):
     from fastapi.responses import JSONResponse
     cloud = config.is_cloud()
     user = _current_user(request) if cloud else None
-    quota = auth.ai_quota_status(user["id"], user["role"]) if (cloud and user) else None
+    ai_enabled = bool(ai.status().get("connected"))
+    quota = auth.ai_quota_status(user["id"], user["role"]) if (cloud and user and ai_enabled) else None
     payload = {
         "mode": config.app_mode(),
         "oauth_enabled": auth.oauth_configured() if cloud else False,
         "invite_only": auth.invite_only() if cloud else False,
+        "ai_enabled": ai_enabled,
         "user": user,
         "ai_quota": quota,
     }
@@ -485,8 +487,37 @@ def q(sql, params=()):
     return db.read_query(sql, params, path=DB_PATH)
 
 
+def _has_ticker(t: str) -> bool:
+    for tbl in ("companies", "etfs", "prices", "tickers"):
+        try:
+            if q(f"SELECT 1 FROM {tbl} WHERE ticker=? LIMIT 1", (t,)):
+                return True
+        except sqlite3.Error:
+            pass
+    return False
+
+
+def _resolve_ticker(ticker: str) -> str:
+    """Upper-case ticker; normalize dotted NYSE class-share aliases (BRK.B -> BRK-B, BF.B -> BF-B)
+    when the dotted form is not in the database and the hyphenated form is."""
+    t = (ticker or "").strip().upper()
+    if not t or "." not in t:
+        return t
+    for tbl in ("companies", "etfs", "prices"):
+        try:
+            if q(f"SELECT 1 FROM {tbl} WHERE ticker=? LIMIT 1", (t,)):
+                return t
+        except sqlite3.Error:
+            pass
+    alt = t.replace(".", "-")
+    if _has_ticker(alt):
+        return alt
+    return t
+
+
 def company(ticker):
-    rows = q("SELECT * FROM companies WHERE ticker=?", (ticker.upper(),))
+    t = _resolve_ticker(ticker)
+    rows = q("SELECT * FROM companies WHERE ticker=?", (t,))
     if rows:
         rows[0]["name"] = rows[0].get("display_name") or db.readable_name(rows[0]["name"])
         rows[0]["sector"] = db.sector_of(rows[0].get("sector"), rows[0].get("sic"))
@@ -1289,7 +1320,7 @@ def _apply_live_company_info(static_info: dict, qt) -> dict:
 def company_info(ticker: str, live: int = 0):
     """live=0: database snapshot (instant). live=1: plus the live regular-session price (Yahoo, cached 30 s)
     and every price-based statistic recalculated with it."""
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     snap = _get_company_snapshots([t])[t]
     qt = quote.get_quote(t) if live else None
     return _apply_live_company_info(snap["info"], qt)
@@ -1300,7 +1331,7 @@ def peers(ticker: str, n: int = 5, live: int = 0):
     """Similar companies for the Overview: same industry (else same sector), closest in market cap, with a few
     numbers from the Screener table (kept in memory, so this is instant once the Screener has been built).
     live=1: market cap, P/E and 1-year return at live prices, like the page header."""
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     rows = screener.rows()
     me = next((r for r in rows if r["ticker"] == t), None)
     if not me:
@@ -1326,7 +1357,7 @@ def peers(ticker: str, n: int = 5, live: int = 0):
 def chart_events(ticker: str):
     """Markers for the price chart: the days results were filed with the SEC (10-Q / 10-K, with the reported
     EPS where known) and every dividend (ex-date and amount)."""
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     c = company(t) or {}
     earn = []
     if c.get("cik"):
@@ -1344,7 +1375,7 @@ def chart_events(ticker: str):
 def dividend_info(ticker: str, live: int = 0):
     """Dividends tab: yield, annual dividend, growth, streaks, payout ratios, per year and every payment
     (database). live=1: with the live price and the next announced dividend (Yahoo, cached)."""
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     c = company(t) or {}
     price = None
     if live:
@@ -1373,7 +1404,7 @@ def insider_trades(ticker: str, request: Request, refresh: int = 0):
         user = _current_user(request)
         if not user or user.get("role") != "admin":
             refresh = 0
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     c = company(t) or {}
     if not c.get("cik"):
         return dict(available=False, reason="Insider trades come from the SEC; this stock has no SEC filings in the app.")
@@ -1402,7 +1433,7 @@ def big_investors(ticker: str, request: Request, refresh: int = 0):
         user = _current_user(request)
         if not user or user.get("role") != "admin":
             refresh = 0
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     c = company(t) or {}
     conn = db.connect()
     try:
@@ -1422,7 +1453,7 @@ def earnings_history(ticker: str, refresh: int = 0):
     """Earnings tab: every reported quarter against the analyst estimate (EPS and revenue), the price move and the
     next results (stockterminal/earnings_hist.py). refresh=1 asks Yahoo again when something new can be there."""
     from .. import earnings_hist
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     conn = db.connect()
     try:
         return earnings_hist.build(conn, t, company(t), refresh_now=bool(refresh))
@@ -1432,7 +1463,7 @@ def earnings_history(ticker: str, refresh: int = 0):
 
 @app.get("/api/analyst/{ticker}")
 def analyst(ticker: str, live: int = 0):
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     c = company(t)
     px = q("SELECT close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 1", (t,))
     rp = regular_price(quote.get_quote(t)) if live and px else None
@@ -1444,7 +1475,8 @@ def live_quote(ticker: str, request: Request):
     """Live regular + extended-hours (pre / post / overnight) price. Display only, may be null."""
     if config.is_cloud():
         _rate_limit("quote", _client_ip(request), limit=60, window_sec=60)
-    return dict(ticker=ticker.upper(), quote=quote.get_quote(ticker))
+    t = _resolve_ticker(ticker)
+    return dict(ticker=t, quote=quote.get_quote(t))
 
 
 @app.get("/api/quotes")
@@ -1493,9 +1525,10 @@ _NO_LOGO = bytes.fromhex("89504e470d0a1a0a0000000d494844520000000100000001080600
 @app.get("/api/etf/{ticker}")
 def etf_info(ticker: str, live: int = 0):
     """ETF page: fund profile, returns, risk and dividends (database), plus the live quote when live=1."""
+    t = _resolve_ticker(ticker)
     conn = db.connect()
     try:
-        out = etf.summary(conn, ticker)
+        out = etf.summary(conn, t)
     finally:
         conn.close()
     if live:
@@ -1512,7 +1545,7 @@ def etf_info(ticker: str, live: int = 0):
 def etf_holdings(ticker: str, live: int = 0):
     """Every holding of an ETF with today's price. A list from the SEC report (months old) is re-weighted
     with today's prices: shares x price now, compared with the value on the report date."""
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     e = q("SELECT name, category, total_assets, pe, holdings_as_of, holdings_source, sectors, countries, asset_mix "
           "FROM etfs WHERE ticker=?", (t,))
     if not e:
@@ -1622,9 +1655,10 @@ def etf_popular():
 def prices(ticker: str, ohlc: int = 0, since: str = ""):
     """Daily closes; ohlc=1 adds open, high and low (the candlestick chart). since=YYYY-MM-DD: only from that day
     (a Home block needs a year or five, not forty)."""
+    t = _resolve_ticker(ticker)
     since = since if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since or "") else "0000"
     rows = q("SELECT date, open, high, low, close, adj_close, volume FROM prices WHERE ticker=? AND close IS NOT NULL "
-             "AND date >= ? ORDER BY date", (ticker.upper(), since))
+             "AND date >= ? ORDER BY date", (t, since))
     out = dict(dates=[r["date"] for r in rows], close=[r["close"] for r in rows],
                adj=[r["adj_close"] for r in rows], volume=[r["volume"] for r in rows])
     if ohlc:
@@ -1739,9 +1773,10 @@ def annual_only(cik):
 
 @app.get("/api/statements/{ticker}")
 def statements(ticker: str, period: str = "FY"):
-    cik = cik_of(ticker)
+    t = _resolve_ticker(ticker)
+    cik = cik_of(t)
     rows = q("SELECT * FROM financials WHERE cik=? AND period_type=?", (cik, period))
-    periods, values = _table(rows, "item", period, flags_for(cik, ticker))
+    periods, values = _table(rows, "item", period, flags_for(cik, t))
     out = []
     for i in ITEMS:
         if i["key"] in values:
@@ -1754,7 +1789,7 @@ def statements(ticker: str, period: str = "FY"):
 
 @app.get("/api/metrics/{ticker}")
 def metrics(ticker: str, period: str = "FY"):
-    cik = cik_of(ticker)
+    cik = cik_of(_resolve_ticker(ticker))
     rows = q("SELECT * FROM metrics WHERE cik=? AND period_type=?", (cik, period))
     periods, values = _table(rows, "metric", period, {})
     out = [dict(key=k, label=l, group=g, fmt=f, values=values[k]) for k, l, g, f in METRICS if k in values]
@@ -1764,7 +1799,8 @@ def metrics(ticker: str, period: str = "FY"):
 
 @app.get("/api/segments/{ticker}")
 def segments(ticker: str, period: str = "FY", breakdown: str = "", item: str = "revenue"):
-    cik = cik_of(ticker)
+    t = _resolve_ticker(ticker)
+    cik = cik_of(t)
     avail = q("SELECT breakdown, item, COUNT(*) n FROM segment_financials WHERE cik=? AND in_partition=1 "
               "GROUP BY breakdown, item", (cik,))
     bds = [b for b in BREAKDOWNS if any(a["breakdown"] == b and a["item"] == "revenue" for a in avail)]
@@ -1773,7 +1809,7 @@ def segments(ticker: str, period: str = "FY", breakdown: str = "", item: str = "
     bd = breakdown if breakdown in bds else bds[0]
     rows = q("SELECT * FROM segment_financials WHERE cik=? AND breakdown=? AND item=? AND period_type=?",
              (cik, bd, item, period))
-    flags = flags_for(cik, ticker)
+    flags = flags_for(cik, t)
     periods = {}
     members = {}
     for r in rows:
@@ -1793,10 +1829,11 @@ def segments(ticker: str, period: str = "FY", breakdown: str = "", item: str = "
 
 @app.get("/api/valuation/{ticker}")
 def valuation(ticker: str, live: int = 0):
-    rows = q("SELECT * FROM valuation_daily WHERE ticker=? ORDER BY date", (ticker.upper(),))
+    t = _resolve_ticker(ticker)
+    rows = q("SELECT * FROM valuation_daily WHERE ticker=? ORDER BY date", (t,))
     if not rows:
         return dict(dates=[], series={}, fields=[])
-    rp = regular_price(quote.get_quote(ticker)) if live else None
+    rp = regular_price(quote.get_quote(t)) if live else None
     if rp:   # today's point at the live regular-session price (replaces a stored row for the same day)
         price, day, _ = rp
         last = rows[-1]
@@ -1813,7 +1850,7 @@ def dcf(ticker: str, live: int = 0):
     """Everything the DCF on the Valuation tab starts from: free cash flow (TTM and per fiscal year), stock-based
     pay, shares, debt, cash and the growth rates the defaults come from. The model itself runs in the screen,
     so moving a number answers at once. Shares and net debt are the ones behind the app's market cap and EV."""
-    t = ticker.upper()
+    t = _resolve_ticker(ticker)
     c = company(t)
     if not c or not c.get("cik"):
         return dict(ok=False, reason="no_financials")
@@ -1926,7 +1963,7 @@ def fields(tickers: str = ""):
                        fields=[dict(key=f"val:{k}", label=l, fmt=f) for k, l, f in VALUATION]))
     groups.append(dict(group="Analyst estimates (daily snapshots)", fields=[
         dict(key=f"est:{k}", label=l, fmt=f) for k, l, f in ANALYST_FIELDS]))
-    ts = [x for x in tickers.upper().split(",") if x]
+    ts = [_resolve_ticker(x) for x in tickers.upper().split(",") if x]
     if ts:
         snaps = _get_company_snapshots(ts)
         seg = [s for t in ts for s in (snaps.get(t, {}).get("segments_fy") or [])]
@@ -2074,7 +2111,7 @@ def series(tickers: str, field: str, period: str = "TTM"):
 @app.get("/api/peers")
 def peers(tickers: str, n: int = 5):
     """Compare's "Add peers": the largest companies in the same industry (then sector) as these tickers."""
-    ts = [x for x in tickers.upper().split(",") if x][:20]
+    ts = [_resolve_ticker(x) for x in tickers.upper().split(",") if x][:20]
     return sectors.peers(screener.rows(), ts, max(1, min(n, 10)))
 
 
@@ -2082,9 +2119,10 @@ def peers(tickers: str, n: int = 5):
 def estimates_annual(tickers: str):
     """Per ticker the yearly revenue / EPS list of the Estimates tab: reported years plus analyst estimates
     (est=True) for the coming fiscal years. Compare draws the estimates as (E) bars."""
-    ts = [x for x in tickers.upper().split(",") if x]
-    snaps = _get_company_snapshots(ts)
-    return {t: snaps[t].get("estimates_annual", []) for t in ts}
+    raw_ts = [x for x in tickers.upper().split(",") if x]
+    canon = {t: _resolve_ticker(t) for t in raw_ts}
+    snaps = _get_company_snapshots(list(dict.fromkeys(canon.values())))
+    return {t: snaps[canon[t]].get("estimates_annual", []) for t in raw_ts}
 
 
 # ---------------------------------------------------------------- export (Compare: chart as PNG, data as CSV)
@@ -2244,7 +2282,7 @@ def sectors_group(sector: str, industry: str | None = None):
 @app.get("/api/sectors/rank/{ticker}")
 def sectors_rank(ticker: str):
     """Where one company ranks in its industry and sector (the stock page)."""
-    out = sectors.position(screener.rows(), ticker)
+    out = sectors.position(screener.rows(), _resolve_ticker(ticker))
     if out is None:
         raise HTTPException(404, "Company not in the Screener table")
     return out
@@ -2252,10 +2290,12 @@ def sectors_rank(ticker: str):
 
 @app.get("/api/compare_table")
 def compare_table(tickers: str, live: int = 0):
-    ts = [t for t in tickers.upper().split(",") if t]
-    snaps = _get_company_snapshots(ts)
-    qs = quote.get_quotes(ts) if (live and ts) else {}
-    return {t: _apply_live_company_info(snaps[t]["info"], qs.get(t) if live else None) for t in ts}
+    raw_ts = [t for t in tickers.upper().split(",") if t]
+    canon = {t: _resolve_ticker(t) for t in raw_ts}
+    uniq = list(dict.fromkeys(canon.values()))
+    snaps = _get_company_snapshots(uniq)
+    qs = quote.get_quotes(uniq) if (live and uniq) else {}
+    return {t: _apply_live_company_info(snaps[canon[t]]["info"], qs.get(canon[t]) if live else None) for t in raw_ts}
 
 
 # ---------------------------------------------------------------- settings (see stockterminal/settings.py)
@@ -2562,7 +2602,7 @@ def alerts_stocks(_user: dict | None = Depends(_require_user)):
 @app.get("/api/alerts/stock/{ticker}")
 def alerts_stock(ticker: str, _user: dict | None = Depends(_require_user)):
     """One stock for the bell on its page: its own settings, where it comes from, its latest alerts."""
-    return alerts.stock(ticker)
+    return alerts.stock(_resolve_ticker(ticker))
 
 
 @app.post("/api/alerts/read")
@@ -2629,7 +2669,7 @@ def ai_status(request: Request):
     st = ai.status()
     if config.is_cloud():
         user = _current_user(request)
-        st["quota"] = auth.ai_quota_status(user["id"], user["role"]) if user else None
+        st["quota"] = auth.ai_quota_status(user["id"], user["role"]) if (user and st.get("connected")) else None
     return st
 
 
@@ -2677,12 +2717,13 @@ def ai_refresh_models():
 @app.get("/api/ai/overview/{ticker}")
 def ai_overview_get(ticker: str):
     """Cached AI overview for one stock (offline; never contacts Google AI Studio)."""
-    return ai.get_overview(ticker)
+    return ai.get_overview(_resolve_ticker(ticker))
 
 
 @app.post("/api/ai/overview/{ticker}")
 def ai_overview_generate(ticker: str, request: Request, user: dict | None = Depends(_require_user)):
     """Generate (or regenerate) an AI overview for one stock via Google AI Studio."""
+    t = _resolve_ticker(ticker)
     quota = None
     if config.is_cloud() and user:
         _rate_limit("ai_overview", user["id"], limit=12, window_sec=600)
@@ -2691,7 +2732,7 @@ def ai_overview_generate(ticker: str, request: Request, user: dict | None = Depe
         except auth.QuotaExceededError as e:
             raise HTTPException(429, str(e))
     try:
-        res = ai.generate_overview(ticker)
+        res = ai.generate_overview(t)
     except ai.AIError as e:
         if config.is_cloud() and user:
             auth.refund_ai_quota(user["id"])
@@ -2735,7 +2776,7 @@ def earnings_latest(ticker: str):
     """The company's latest results seen by the earnings watch (last 14 days): the stock page's results bar.
     {report: null} when there is none."""
     from .. import earnings_watch
-    return dict(report=earnings_watch.for_ticker(ticker))
+    return dict(report=earnings_watch.for_ticker(_resolve_ticker(ticker)))
 
 
 @app.get("/api/tax")
@@ -3332,8 +3373,11 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
     )
 
     if head == "stock" and len(parts) >= 2:
-        ticker = re.sub(r"[^A-Za-z0-9.\-]", "", parts[1]).upper()[:12]
+        raw_ticker = re.sub(r"[^A-Za-z0-9.\-]", "", parts[1]).upper()[:12]
+        ticker = _resolve_ticker(raw_ticker)
         tab = parts[2].lower() if len(parts) >= 3 else ""
+        if ticker and ticker != raw_ticker:
+            clean = f"/stock/{ticker}" + (f"/{'/'.join(parts[2:])}" if len(parts) > 2 else "")
         if ticker:
             try:
                 row = q("SELECT ticker, name, sector FROM companies WHERE ticker=? LIMIT 1", (ticker,))
@@ -3373,7 +3417,10 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
                 title = f"{ticker} — Stock Terminal"
                 desc = f"Research {ticker} financial statements, valuation, earnings, and metrics on Stock Terminal."
     elif head == "etf" and len(parts) >= 2:
-        ticker = re.sub(r"[^A-Za-z0-9.\-]", "", parts[1]).upper()[:12]
+        raw_ticker = re.sub(r"[^A-Za-z0-9.\-]", "", parts[1]).upper()[:12]
+        ticker = _resolve_ticker(raw_ticker)
+        if ticker and ticker != raw_ticker:
+            clean = f"/etf/{ticker}" + (f"/{'/'.join(parts[2:])}" if len(parts) > 2 else "")
         if ticker:
             try:
                 row = q("SELECT ticker, name, category, expense_ratio FROM etfs WHERE ticker=? LIMIT 1", (ticker,))
