@@ -1,15 +1,24 @@
-# Stock Terminal: rules for working on this project
+# Stock Terminal (Tenkra): rules for working on this project
 
-This repository is public and open source (MIT). Niels and TvR maintain it, each with Claude; others may send
-pull requests. Follow these rules so the app keeps working for everyone who downloads it.
+This repository is public and open source (MIT). Niels and TvR maintain it, each with Claude or Gemini (Antigravity
+reads these rules through `AGENTS.md`); others may send pull requests. Follow these rules so the app keeps working.
+
+## Direction: cloud first (since 2026-12)
+- The product is now the **website Tenkra at https://tenkra.app**: one server runs the app in cloud mode
+  (`STOCKTERMINAL_MODE=cloud`) for guests and signed-in users. Build and test every feature for the website first.
+- The desktop app (installer, update pop-ups, `.bat` / `.command` files, Releases) is **paused**, not deleted: Niels may
+  release a standalone app again later. Keep local mode starting and working (`python -m stockterminal.app`), but
+  don't spend work on desktop-only parts unless asked.
+- The code, package and repo are still called Stock Terminal (`stockterminal/`). Use the name Tenkra in text people
+  see on the website only when Niels asks for the rename; don't rename modules or paths.
 
 ## Stable and development
-- `master` = development. Releases are tags `vX.Y.Z` (must match `__version__`); the build publishes them under
-  Releases, and installed apps only update to those. `vX.Y.Z-rc1` = pre-release (test version).
-- Urgent fix for a released version while `master` holds unfinished work: branch `release/X.Y` from the tag,
-  fix there, tag `vX.Y.Z+1`, and merge the fix back into `master`.
+- `master` = development. tenkra.app runs `master`: the server picks up changes when it pulls and restarts
+  (`deploy/README.md`, section 10). So only push to `master` what may go live on the website.
+- Releases are tags `vX.Y.Z` (must match `__version__`); the build publishes them under Releases for the paused
+  desktop app. `vX.Y.Z-rc1` = pre-release (test version). Last release: 1.6.0.
 - Niels decides when a version is released: never tag or publish a release (or bump the version to a final
-  number) unless he says so. Until then `__version__` is the coming version with `-dev` (now `1.3.0-dev`).
+  number) unless he says so. Until then `__version__` is the coming version with `-dev` (now `1.7.0-dev`).
 - Everything here is public: no personal data, emails, portfolios or tokens in code, commits, issues or PRs.
 
 ## Every time
@@ -27,11 +36,10 @@ pull requests. Follow these rules so the app keeps working for everyone who down
    say so to the user.
    Safety net: after downloading a new version, `Start Stock Terminal.bat` runs the self-test and goes
    back to the previous version (with a message) when it fails, so a broken push never stops the app.
-5. **Where work goes:** Niels's test copy (a git copy) pulls `master` at every start, so what he asks for
-   reaches it only once it is on `master`. Small and medium work he asks for: push straight to `master` once
-   the self-test passes, no pull request needed. Big or risky changes (a new page or feature, a database or
-   data-rule change, many files): a branch and a pull request, so he (or the other person) can look first.
-   Installed apps never see `master`: they update only from published releases.
+5. **Where work goes:** what Niels asks for reaches the website (and his test copy) only once it is on `master`.
+   Small and medium work he asks for: push straight to `master` once the self-test passes, no pull request
+   needed. Big or risky changes (a new page or feature, a database or data-rule change, sign-in / accounts /
+   security, many files): a branch and a pull request, so he (or the other person) can look first.
 6. Short, clear commit messages that say what changed for the user.
 
 ## Never
@@ -43,10 +51,28 @@ pull requests. Follow these rules so the app keeps working for everyone who down
   installed app (no Python there). Data paths come from `config.DATA_DIR` (the user's own folder in the installed app).
 - Break the app for someone who just downloaded it: a fresh install without data must start
   (`Start Stock Terminal.bat` pulls, installs packages and starts it).
+- Commit server secrets or real hostnames' settings: `/etc/stockterminal.env` stays on the server; only
+  `deploy/stockterminal.env.example` (with placeholders like `app.example.com`) is in git.
+- Mix users' data: in cloud mode, personal things (portfolio, watchlists, alerts, settings, Trading 212 key) live
+  per user in `data/users/<user_id>/` (`auth.user_dir`, `auth.current_user_id()`); shared company data in
+  `data/terminal.db`. Never read or write another user's folder or the server's own `data/settings.json` for a user.
+
+## Cloud mode (tenkra.app)
+- `config.is_cloud()` tells which mode runs. Cloud mode hides local-PC settings, blocks desktop-only endpoints,
+  sends exports as browser downloads and rate-limits expensive routes. Anything that touches the PC (files,
+  scheduled tasks, app updates, opening folders) must be local-only.
+- Accounts: Google sign-in (`auth.py`), invite-only while `STOCKTERMINAL_INVITE_ONLY=1`, admins in
+  `STOCKTERMINAL_ADMIN_EMAILS` (only admins load new tickers or force refreshes), optional
+  `STOCKTERMINAL_REQUIRE_LOGIN=1` locks every page. Guests can read stock research; personal pages need sign-in.
+- AI overviews: one server key (`STOCKTERMINAL_AI_KEY`), per-user daily limits, cached results shared by everyone.
+- Every new feature: check it as a guest, signed in, on a phone-width screen, and still in local mode.
+- Server setup, env settings, Cloudflare Tunnel and encrypted backups: `deploy/README.md` and
+  `deploy/stockterminal.env.example`.
 
 ## Settings and view choices
-- Per-user settings live in `data/settings.json` (`stockterminal/settings.py`), not in the browser:
-  the app window forgets browser storage when it closes.
+- Per-user settings live in `settings.json` (`stockterminal/settings.py`): in cloud mode in the signed-in user's
+  folder `data/users/<user_id>/`, in local mode in `data/`. Not in browser storage (guests excepted: their view
+  choices are kept in the browser by `useSettings()` itself).
 - Every new switch / toggle / view choice must be remembered: `useSettings()` in `ui/src/lib/settings.tsx`
   (`update` for a real setting, `pref` / `setPref` for a view choice, group `ui2`). Never browser storage.
 - A real setting (in the Settings menu): add it to `DEFAULTS` / `CHOICES` in `settings.py` and a row in
@@ -82,6 +108,9 @@ pull requests. Follow these rules so the app keeps working for everyone who down
   - `db.py`: SQLite schema (`data/terminal.db`); `config.py`: paths
   - `app/server.py`: local web server (FastAPI) used by the app window; `app/__main__.py`: starts it
   - `app/static/new/`: the screen, **built files, never edit by hand** (made from `ui/`, see above); `app/static/logo.svg`
+  - `auth.py`: cloud accounts (Google sign-in, sessions, invite list, per-user folders, encryption of saved keys);
+    `migrate_user.py`: moves existing server data into one user's folder; `splitdb.py`: splits `terminal.db` (served data)
+    from `raw_facts.db` (raw SEC facts)
   - `selftest.py`: the self-test
   - `appupdate.py`: updates of the app itself (Settings > About, pop-up at start): git copy = pull + packages + self-test
     with rollback; installed app = newest release in this repository's Releases (`RELEASES_REPO`)
@@ -100,6 +129,7 @@ pull requests. Follow these rules so the app keeps working for everyone who down
 - `docs/`: the download page (GitHub Pages, branch master, folder /docs) and the screenshots of the README
 - `ui/`: source of the screen (React + TypeScript + Tailwind, shadcn-style parts in `src/components/ui/`,
   shared page parts in `src/components/app/`, pages in `src/pages/`). `ui/DESIGN.md`: how to build in it.
+- `deploy/`: the cloud server (systemd units, env example, Cloudflare Tunnel config, Google Drive backups, runbook)
 - `.bat` files: double-click helpers for Windows (start, daily update, recalculate, self-test)
 - `.command` files: the same helpers for macOS (start, daily update, self-test); keep both in step when you change one
 
