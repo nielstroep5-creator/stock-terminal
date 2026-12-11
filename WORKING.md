@@ -9,4 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels: Cloud review Wave 3 performance, skeletons & data rules (stockterminal/, ui/) - since 2026-12-11
 
