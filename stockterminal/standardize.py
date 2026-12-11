@@ -1922,7 +1922,7 @@ def standardize_company(conn, cik, ticker, write=True):
     # health insurers (UnitedHealth, Elevance, Cigna) report an operating income line of their own: keep it
     own_oi = industry == "insurer" and any(
         (v.get("operating_income") is not None and v["operating_income"].method == "reported") for v in results.values())
-    for vals in results.values():
+    for pk, vals in results.items():
         for k in drop:
             if own_oi and k in ("operating_income", "operating_expenses", "ebitda"):
                 continue
@@ -1941,6 +1941,35 @@ def standardize_company(conn, cik, ticker, write=True):
             rev = vals.get("revenue")
             if r is not None and (rev is None or _off(rev.value, r.value, 0.02)):
                 vals["revenue"] = r
+        # a bank's Loans (net) can never exceed Loans (gross): when loans_gross came from a narrower
+        # footnote tag (e.g. amortized-cost / held-for-investment financing receivables) while loans
+        # is the balance-sheet total (incl. held-for-sale / fair-value loans), pick a gross candidate
+        # that ties to loans + allowance, else derive loans_gross = loans + allowance (or drop it).
+        if bank and vals.get("loans") and vals.get("loans_gross") and vals["loans"].value > vals["loans_gross"].value:
+            ln, al = vals["loans"], vals.get("loan_loss_allowance")
+            al_v = al.value if (al and al.value is not None and al.value >= 0) else None
+            picked = None
+            if pk in meta:
+                s_, e_ = meta[pk]
+                for _, ser in cand_series.get("loans_gross", []):
+                    r = ser.find(s_, e_)
+                    if r is None or r.value is None or r.value < ln.value:
+                        continue
+                    if al_v is not None:
+                        tol = max(5e6, 0.02 * abs(ln.value))
+                        if abs((r.value - al_v) - ln.value) <= tol:
+                            picked = r
+                            break
+                    elif picked is None:
+                        picked = r
+            if picked is not None:
+                vals["loans_gross"] = picked
+            elif al_v is not None:
+                r = eval_formula("loans + loan_loss_allowance", vals)
+                if r is not None:
+                    vals["loans_gross"] = r
+            else:
+                vals.pop("loans_gross", None)
     standardize_company.is_bank = bank
     standardize_company.industry = "bank" if bank else industry
 

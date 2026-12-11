@@ -18,7 +18,7 @@ import threading
 import time
 
 from . import db, dividends
-from .mapping import INDUSTRY_SIC
+from .mapping import INDUSTRY_SIC, is_broker_dealer
 from .metrics import NEEDS_POSITIVE_BASE
 
 FIELDS = [
@@ -277,7 +277,8 @@ def build(conn=None):
             h = hist.get(t)
             kind = ("bank" if cik in banks else
                     "insurer" if re.match(INDUSTRY_SIC["insurer"], str(c["sic"] or "")) else
-                    "reit" if str(c["sic"] or "") == "6798" else "")
+                    "reit" if str(c["sic"] or "") == "6798" else
+                    "broker" if is_broker_dealer(c["sic"], c["industry"]) else "")
             r = dict(ticker=t, name=c["name"], sector=c["sector"], industry=c["industry"], kind=kind,
                      employees=c["employees"], beta=c["beta"], as_of=v.get("date"))
             r.update({k: x for k, x in v.items() if k != "date"})
@@ -291,12 +292,15 @@ def build(conn=None):
             for k in ("revenue", "net_income", "fcf"):
                 r[k] = fin.get(k)
             debt, cash, ebitda = fin.get("total_debt"), fin.get("cash_and_sti"), fin.get("ebitda")
-            r["net_debt_ebitda"] = ((debt or 0) - cash) / ebitda if cash is not None and ebitda and ebitda > 0 and not kind else None
+            r["net_debt_ebitda"] = ((debt or 0) - cash) / ebitda if cash is not None and ebitda and ebitda > 0 and kind not in ("bank", "insurer", "broker") else None
             eq = fin.get("total_equity")
             if eq is not None and eq <= 0:    # negative equity (big buybacks): D/E, ROE and P/B mean nothing
                 r["debt_to_equity"] = r["roe"] = r["pb"] = None
             if kind == "bank":            # bank balance-sheet numbers do not mean the same thing
                 r["net_cash"] = r["net_debt_ebitda"] = r["current_ratio"] = None
+            if kind == "broker":          # customer cash / margin swings distort broker-dealer cash flow ratios
+                for k in ("fcf", "fcf_margin", "fcf_yoy", "fcf_cagr_5y", "pfcf", "pocf", "fcf_yield"):
+                    r[k] = None
             r["quality"] = quality[cik] / 100 if quality.get(cik) is not None else None
             r["yahoo_match"] = ymatch.get(t)
             r.update(divs.get(t, dict(div_years_growth=0, div_years_paid=0)))

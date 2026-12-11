@@ -1,4 +1,5 @@
 """Local web API for the Stock Terminal app (served only on 127.0.0.1)."""
+import bisect
 import datetime as dt
 import difflib
 import html as html_mod
@@ -19,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import ai, alerts, allocation, analysis, auth, config, costs, db, quality, dividends, etf, events, intraday, market, own, pf_history, portfolio, quote, screener, sectors, settings, tax, trading212, watchlist, xray
 from ..config import DATA_DIR, DB_PATH, ROOT, module_cmd
-from ..mapping import INDUSTRY_SIC, ITEMS
+from ..mapping import INDUSTRY_SIC, ITEMS, is_broker_dealer
 from ..metrics import NEEDS_POSITIVE_BASE
 from . import estimates
 
@@ -455,6 +456,7 @@ METRICS = [
     ("roa", "Return on assets (ROA)", "Returns", "pct"),
     ("roic", "Return on invested capital (ROIC)", "Returns", "pct"),
     ("net_cash", "Net cash (debt)", "Balance sheet", "usd"),
+    ("net_debt_ebitda", "Net debt / EBITDA", "Balance sheet", "x"),
     ("debt_to_equity", "Debt / equity", "Balance sheet", "x"),
     ("current_ratio", "Current ratio", "Balance sheet", "x"),
     ("fcf_per_share", "FCF per share", "Per share", "usdps"),
@@ -1014,7 +1016,7 @@ def latest_by_item(table, col, cik, ptype, keys):
 
 # --------------------------------------------------------------------------- live (regular-session) price
 # Multiples whose numerator is the price / market cap scale with price; yields scale inversely.
-SCALE = ("close", "market_cap", "pe_ttm", "ps_ttm", "pfcf_ttm", "pocf_ttm", "pb", "p_ffo_ttm")
+SCALE = ("close", "market_cap", "pe_ttm", "ps_ttm", "pfcf_ttm", "pocf_ttm", "pb", "p_ffo_ttm", "p_ffo")
 INVERSE = ("earnings_yield", "fcf_yield", "dividend_yield")
 
 
@@ -1119,9 +1121,9 @@ def _compute_company_info_static(t: str) -> dict:
         out["balance"] = bal
         out["metrics"] = latest_by_item("metrics", "metric", cik, "TTM",
                                         ["revenue_yoy", "eps_diluted_yoy", "gross_margin", "operating_margin",
-                                         "net_margin", "fcf_margin", "roe", "roic", "net_cash", "debt_to_equity",
-                                         "current_ratio", "efficiency_ratio", "rotce", "loans_to_deposits",
-                                         "tangible_book_value_per_share", "nii_to_assets"])
+                                         "net_margin", "fcf_margin", "roe", "roic", "net_cash", "net_debt_ebitda",
+                                         "debt_to_equity", "current_ratio", "efficiency_ratio", "rotce",
+                                         "loans_to_deposits", "tangible_book_value_per_share", "nii_to_assets"])
         # banks get bank key stats instead of FCF / margins / EV (see mapping.BANK_MARKERS)
         out["is_bank"] = bool(q("SELECT 1 FROM financials WHERE cik=? AND item='deposits' LIMIT 1", (cik,)))
         if out["is_bank"]:
@@ -1134,6 +1136,36 @@ def _compute_company_info_static(t: str) -> dict:
             out["ttm"].update(latest_by_item("financials", "item", cik, "TTM", ["premiums_earned", "net_investment_income"]))
             out["metrics"].update(latest_by_item("metrics", "metric", cik, "TTM",
                                                  ["loss_ratio", "premiums_earned_yoy", "book_value_per_share"]))
+        # REITs (SIC 6798): expose FFO, FFO per share, P/FFO and REIT ratios on Overview
+        out["is_reit"] = (not out["is_bank"] and not out["is_insurer"]
+                          and bool(re.match(INDUSTRY_SIC["reit"], str(c.get("sic") or ""))))
+        if out["is_reit"]:
+            out["ttm"].update(latest_by_item("financials", "item", cik, "TTM", ["ffo", "ffo_per_share"]))
+            if out["ttm"].get("ffo_per_share") is None and out["ttm"].get("ffo") is not None and (out["ttm"].get("shares_diluted") or 0) > 0:
+                out["ttm"]["ffo_per_share"] = out["ttm"]["ffo"] / out["ttm"]["shares_diluted"]
+            out["metrics"].update(latest_by_item("metrics", "metric", cik, "TTM",
+                                                 ["ffo_yoy", "ffo_per_share_yoy", "ffo_margin", "ffo_payout_ratio"]))
+            if out["valuation"]:
+                v = out["valuation"] = dict(out["valuation"])
+                if v.get("p_ffo_ttm") is None and out.get("price") and (out["ttm"].get("ffo_per_share") or 0) > 0:
+                    v["p_ffo_ttm"] = out["price"] / out["ttm"]["ffo_per_share"]
+                if v.get("p_ffo_ttm") is not None:
+                    v["p_ffo"] = v["p_ffo_ttm"]
+        # broker-dealers (SIC 6211): customer cash / margin-loan swings distort FCF and OCF ratios
+        out["is_broker"] = (not out["is_bank"] and not out["is_insurer"] and not out["is_reit"]
+                            and is_broker_dealer(c.get("sic"), c.get("industry")))
+        if out["is_broker"]:
+            out["metrics"].pop("fcf_margin", None)
+            out["metrics"].pop("net_debt_ebitda", None)
+            if out["valuation"]:
+                v = out["valuation"] = dict(out["valuation"])
+                for k in ("pfcf_ttm", "pocf_ttm", "fcf_yield"):
+                    if k in v:
+                        v[k] = None
+        if (not out["is_bank"] and not out["is_insurer"] and not out["is_broker"]
+                and out["metrics"].get("net_debt_ebitda") is None
+                and bal.get("cash_and_sti") is not None and (out["ttm"].get("ebitda") or 0) > 0):
+            out["metrics"]["net_debt_ebitda"] = ((bal.get("total_debt") or 0) - bal["cash_and_sti"]) / out["ttm"]["ebitda"]
         out["has_financials"] = bool(out["ttm"])
         out["currency"] = reporting_currency(cik)
         out["annual_only"] = annual_only(cik)
@@ -1617,18 +1649,57 @@ def etf_holdings(ticker: str, live: int = 0):
                 holdings=rows)
 
 
+_etf_list_cache = {}
+_etf_lock = threading.Lock()
+_etf_inflight: dict[tuple, threading.Event] = {}
+_ETF_TTL = 300.0
+
+
+def _etf_list_base():
+    """Cached, single-flight coalesced static ETF list (DB rows + returns/yield). Invalidated on data_version."""
+    key = (str(DB_PATH), db.data_version(path=DB_PATH))
+    now = time.monotonic()
+    with _etf_lock:
+        if _etf_list_cache.get("key") == key and (now - _etf_list_cache.get("at", 0.0)) < _ETF_TTL:
+            return _etf_list_cache["rows"]
+        ev = _etf_inflight.get(key)
+        if ev is None:
+            ev = threading.Event()
+            _etf_inflight[key] = ev
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        ev.wait(timeout=30.0)
+        with _etf_lock:
+            if _etf_list_cache.get("key") == key:
+                return _etf_list_cache["rows"]
+    try:
+        rows = q("""SELECT e.ticker, e.name, e.family, e.category, e.expense_ratio, e.total_assets, e.yield_ AS yield,
+                    (SELECT close FROM prices p WHERE p.ticker=e.ticker AND p.close IS NOT NULL ORDER BY date DESC LIMIT 1) AS close,
+                    (SELECT close FROM prices p WHERE p.ticker=e.ticker AND p.close IS NOT NULL ORDER BY date DESC LIMIT 1 OFFSET 1) AS prev,
+                    (SELECT MAX(date) FROM prices p WHERE p.ticker=e.ticker) AS date
+                    FROM etfs e ORDER BY e.total_assets DESC""")
+        for r in rows:                 # without a live quote: the change of the last stored day (the Today column says which)
+            prev = r.pop("prev")
+            r["change"] = r["close"] / prev - 1 if r["close"] and prev else None
+        _etf_list_extra(rows)
+        with _etf_lock:
+            _etf_list_cache.clear()
+            _etf_list_cache.update(key=key, at=time.monotonic(), rows=rows)
+        return rows
+    finally:
+        if owner:
+            with _etf_lock:
+                if _etf_inflight.get(key) is ev:
+                    _etf_inflight.pop(key, None)
+            ev.set()
+
+
 @app.get("/api/etfs")
 def etf_list(live: int = 0):
-    rows = q("""SELECT e.ticker, e.name, e.family, e.category, e.expense_ratio, e.total_assets, e.yield_ AS yield,
-                (SELECT close FROM prices p WHERE p.ticker=e.ticker AND p.close IS NOT NULL ORDER BY date DESC LIMIT 1) AS close,
-                (SELECT close FROM prices p WHERE p.ticker=e.ticker AND p.close IS NOT NULL ORDER BY date DESC LIMIT 1 OFFSET 1) AS prev,
-                (SELECT MAX(date) FROM prices p WHERE p.ticker=e.ticker) AS date
-                FROM etfs e ORDER BY e.total_assets DESC""")
-    for r in rows:                 # without a live quote: the change of the last stored day (the Today column says which)
-        prev = r.pop("prev")
-        r["change"] = r["close"] / prev - 1 if r["close"] and prev else None
-    _etf_list_extra(rows)
-    if live:
+    rows = [dict(r) for r in _etf_list_base()]
+    if live and rows:
         qs = quote.get_quotes([r["ticker"] for r in rows])
         for r in rows:
             rp = regular_price(qs.get(r["ticker"]))
@@ -1644,7 +1715,7 @@ def _etf_list_extra(rows):
     """Per ETF: the dividend yield the way its own page works it out (last 12 months / price; Yahoo's figure
     differed: 1.00% on the list, 0.92% on the page) and total returns over 1, 3 and 5 years (per year for 3 and 5),
     for a sortable list. Kept until the database changes."""
-    key = db.data_version(path=DB_PATH)
+    key = (str(DB_PATH), db.data_version(path=DB_PATH))
     if _etf_extra_cache.get("key") != key:
         out = {}
         with db.read_conn(DB_PATH) as conn:
@@ -1675,19 +1746,97 @@ def etf_popular():
     return [dict(ticker=t, name=n) for t, n in etf.POPULAR.items() if t not in have]
 
 
+_prices_cache: dict[tuple, tuple[int, float, dict]] = {}
+_prices_lock = threading.Lock()
+_prices_inflight: dict[tuple, threading.Event] = {}
+_PRICES_TTL = 300.0
+_PRICES_MAX = 256
+
+
+def _slice_prices(full: dict, since: str, ohlc: int) -> dict:
+    i = bisect.bisect_left(full["dates"], since)
+    out = dict(dates=full["dates"][i:], close=full["close"][i:],
+               adj=full["adj"][i:], volume=full["volume"][i:])
+    if ohlc and "open" in full:
+        out.update(open=full["open"][i:], high=full["high"][i:], low=full["low"][i:])
+    return out
+
+
 @app.get("/api/prices/{ticker}")
 def prices(ticker: str, ohlc: int = 0, since: str = ""):
     """Daily closes; ohlc=1 adds open, high and low (the candlestick chart). since=YYYY-MM-DD: only from that day
-    (a Home block needs a year or five, not forty)."""
+    (a Home block needs a year or five, not forty). Cached in memory per data_version with single-flight coalescing."""
     t = _resolve_ticker(ticker)
+    ohlc_flag = 1 if ohlc else 0
     since = since if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since or "") else "0000"
-    rows = q("SELECT date, open, high, low, close, adj_close, volume FROM prices WHERE ticker=? AND close IS NOT NULL "
-             "AND date >= ? ORDER BY date", (t, since))
-    out = dict(dates=[r["date"] for r in rows], close=[r["close"] for r in rows],
-               adj=[r["adj_close"] for r in rows], volume=[r["volume"] for r in rows])
-    if ohlc:
-        out.update(open=[r["open"] for r in rows], high=[r["high"] for r in rows], low=[r["low"] for r in rows])
-    return out
+    db_key = str(DB_PATH)
+    dv = db.data_version(path=DB_PATH)
+    now = time.monotonic()
+    ckey = (db_key, t, ohlc_flag, since)
+
+    with _prices_lock:
+        hit = _prices_cache.get(ckey)
+        if hit is not None and hit[0] == dv and (now - hit[1]) < _PRICES_TTL:
+            return hit[2]
+        # If full history for this ticker is already warm in RAM, slice it in <0.1 ms instead of hitting SQLite
+        if since != "0000":
+            for cand_ohlc in ((ohlc_flag,) if ohlc_flag else (0, 1)):
+                fhit = _prices_cache.get((db_key, t, cand_ohlc, "0000"))
+                if fhit is not None and fhit[0] == dv and (now - fhit[1]) < _PRICES_TTL:
+                    return _slice_prices(fhit[2], since, ohlc_flag)
+        ev = _prices_inflight.get(ckey)
+        if ev is None:
+            ev = threading.Event()
+            _prices_inflight[ckey] = ev
+            owner = True
+        else:
+            owner = False
+
+    if not owner:
+        ev.wait(timeout=30.0)
+        with _prices_lock:
+            hit = _prices_cache.get(ckey)
+            if hit is not None and hit[0] == dv:
+                return hit[2]
+
+    try:
+        with db.read_conn(DB_PATH) as conn:
+            if ohlc_flag:
+                rows = conn.execute(
+                    "SELECT date, open, high, low, close, adj_close, volume FROM prices "
+                    "WHERE ticker=? AND close IS NOT NULL AND date >= ? ORDER BY date",
+                    (t, since),
+                ).fetchall()
+                out = dict(
+                    dates=[r[0] for r in rows], close=[r[4] for r in rows],
+                    adj=[r[5] for r in rows], volume=[r[6] for r in rows],
+                    open=[r[1] for r in rows], high=[r[2] for r in rows], low=[r[3] for r in rows],
+                )
+            else:
+                rows = conn.execute(
+                    "SELECT date, close, adj_close, volume FROM prices "
+                    "WHERE ticker=? AND close IS NOT NULL AND date >= ? ORDER BY date",
+                    (t, since),
+                ).fetchall()
+                out = dict(
+                    dates=[r[0] for r in rows], close=[r[1] for r in rows],
+                    adj=[r[2] for r in rows], volume=[r[3] for r in rows],
+                )
+        with _prices_lock:
+            if len(_prices_cache) >= _PRICES_MAX:
+                stale_keys = [k for k, v in _prices_cache.items() if v[0] != dv or k[0] != db_key]
+                for k in stale_keys:
+                    _prices_cache.pop(k, None)
+                if len(_prices_cache) >= _PRICES_MAX:
+                    _prices_cache.pop(next(iter(_prices_cache)), None)
+            _prices_cache[ckey] = (dv, time.monotonic(), out)
+        return out
+    finally:
+        if owner:
+            with _prices_lock:
+                if _prices_inflight.get(ckey) is ev:
+                    _prices_inflight.pop(ckey, None)
+            ev.set()
 
 
 @app.get("/api/intraday/{symbol}")

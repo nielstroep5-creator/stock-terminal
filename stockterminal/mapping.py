@@ -29,6 +29,8 @@ Each item:
   nonbank    (optional) True = dropped for banks (they have their own line for it).
 """
 
+import re
+
 # Version of the data rules in this file. Raise it when a change here gives existing companies new or different
 # lines (a new item, a new tag). A company calculated with older rules is recalculated when its refresh button is
 # pressed (server.update_one), so nobody has to run a recalculation by hand.
@@ -47,13 +49,22 @@ Each item:
 #   9 (2026-12-06): cost of revenue (so gross profit) for service companies from their direct-cost line
 #  10 (2026-12-06): those direct-cost lines only as a fallback; utilities' fuel + maintenance (AEP)
 #  11 (2026-12-06): debt given only per business segment added up (Ford, Berkshire, PACCAR, KKR), largest concept per filing (Lennar); credit line = long-term debt counted once (Blackstone)
-RULES_VERSION = 11
+#  12 (2026-12-11): bank loans_gross prefers total carrying amount over HFI-only tag and ties to loans + allowance; broker-dealers (SIC 6211) recognised for FCF suppression
+RULES_VERSION = 12
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
-# Insurers and REITs are recognised by their SEC industry code (SIC): 63xx = insurance carriers,
-# 6798 = real estate investment trusts.
-INDUSTRY_SIC = {"insurer": r"^63\d\d$", "reit": r"^6798$"}
+# Insurers, REITs and broker-dealers are recognised by their SEC industry code (SIC):
+# 63xx = insurance carriers, 6798 = real estate investment trusts, 6211 = security brokers & dealers.
+INDUSTRY_SIC = {"insurer": r"^63\d\d$", "reit": r"^6798$", "broker": r"^6211$"}
+BROKER_INDUSTRIES = {"investment banking & brokerage", "brokerage"}
+
+
+def is_broker_dealer(sic=None, industry=None) -> bool:
+    """True for securities broker-dealers (SEC SIC 6211, or Yahoo brokerage industry when SIC is missing)."""
+    if re.match(INDUSTRY_SIC["broker"], str(sic or "")):
+        return True
+    return not sic and str(industry or "").strip().lower() in BROKER_INDUSTRIES
 # Lines that mean nothing for an insurer (no cost of goods, no "operating income" in the usual sense)
 NOT_FOR_INSURERS = ("cost_of_revenue", "gross_profit", "operating_expenses", "operating_income", "ebitda")
 
@@ -283,8 +294,9 @@ ITEMS = [
          tags=["InventoryNet"]),
     dict(key="loans_gross", label="Loans (gross)", statement="balance", kind="instant", bank=True,
          tags=["LoansAndLeasesReceivableNetOfDeferredIncome",
-               "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss",
-               "LoansAndLeasesReceivableGrossCarryingAmount"]),
+               "LoansAndLeasesReceivableGrossCarryingAmount",
+               "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss"],
+         formulas=["loans + loan_loss_allowance"]),
     dict(key="loan_loss_allowance", label="Allowance for Loan Losses", statement="balance", kind="instant",
          bank=True, tags=["FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest",
                           "FinancingReceivableAllowanceForCreditLosses", "LoansAndLeasesReceivableAllowance"]),

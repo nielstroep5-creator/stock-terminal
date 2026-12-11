@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from . import db
+from .mapping import is_broker_dealer
 
 GROWTH_ITEMS = ["revenue", "gross_profit", "operating_income", "ebitda", "net_income",
                 "eps_diluted", "operating_cf", "fcf", "dps"]
@@ -71,7 +72,7 @@ def _per(a, b):
     return a / b.where(b > 0)
 
 
-def compute_for(w, ptype, w_orig=None, w_prior=None):
+def compute_for(w, ptype, w_orig=None, w_prior=None, industry=None):
     g = lambda c: _col(w, c)  # noqa: E731
     lag1 = _lag(w, 1)
     l1 = lambda c: _col(lag1, c)  # noqa: E731
@@ -121,6 +122,8 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
         out["roic"] = _div(g("operating_income") * (1 - t), avg_ic.where(avg_ic > 0))
 
     out["net_cash"] = g("cash_and_sti") - g("total_debt").fillna(0)
+    if ptype in ("FY", "TTM"):
+        out["net_debt_ebitda"] = _per(g("total_debt").fillna(0) - g("cash_and_sti"), g("ebitda"))
     out["debt_to_equity"] = _per(g("total_debt"), g("total_equity"))
     out["current_ratio"] = _div(g("total_current_assets"), g("total_current_liabilities"))
     out["fcf_per_share"] = _div(g("fcf"), g("shares_diluted"))
@@ -150,7 +153,8 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
             out["rotce"] = _div(g("net_income_common").fillna(g("net_income")),
                                 ((tbv + (_col(lag1, "total_equity") - _col(lag1, "goodwill").fillna(0)
                                          - _col(lag1, "intangibles").fillna(0))) / 2).fillna(tbv))
-        for k in ("roic", "current_ratio", "debt_to_equity", "net_cash", "gross_margin", "operating_margin", "ebitda_margin"):
+        for k in ("roic", "current_ratio", "debt_to_equity", "net_cash", "net_debt_ebitda",
+                  "gross_margin", "operating_margin", "ebitda_margin"):
             # meaningless for a bank: deposits and debt are its raw material, and it has no cost of goods
             # or operating line (Citigroup showed an operating margin above 100%)
             out.pop(k, None)
@@ -160,8 +164,15 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
         out["loss_ratio"] = _div(g("claims_incurred"), g("premiums_earned"))   # lower = better
         out["premiums_earned_yoy"] = yoy("premiums_earned")
         out["investment_income_to_revenue"] = _div(g("net_investment_income"), rev)
-        for k in ("roic", "current_ratio", "gross_margin", "operating_margin", "ebitda_margin"):
+        for k in ("roic", "current_ratio", "net_debt_ebitda", "gross_margin", "operating_margin", "ebitda_margin"):
             out.pop(k, None)   # no classified balance sheet, no cost of goods, float is not debt
+
+    # broker-dealers (SIC 6211): customer cash / margin-loan swings flow through operating cash flow,
+    # distorting FCF margins and FCF growth
+    if industry == "broker":
+        for k in ("fcf_margin", "fcf_yoy", "fcf_cagr_3y", "fcf_cagr_5y", "fcf_cagr_10y",
+                  "operating_cf_yoy", "fcf_per_share", "capital_returned_to_fcf", "net_debt_ebitda"):
+            out.pop(k, None)
 
     # REITs (ffo is only kept for REITs)
     if "ffo" in w:
@@ -181,7 +192,8 @@ def compute_for(w, ptype, w_orig=None, w_prior=None):
 # 3 = operating income from the stored lines. 4 = share counts filed in millions (McDonald's), a share count of 0.
 # 7 = market cap includes units exchangeable into the listed shares (Interactive Brokers, Blackstone, REIT OP units).
 # 8 = P/OCF (price / operating cash flow, pocf_ttm) in valuation_daily.
-METRICS_VERSION = 8
+# 9 = REIT net_debt_ebitda and broker-dealer (SIC 6211) FCF suppression.
+METRICS_VERSION = 9
 
 
 RECALC = {"done": 0, "total": 0}     # progress of recalc_if_outdated, shown in the top bar while it runs
@@ -405,7 +417,7 @@ def recalc_if_outdated(say=print):
                     fix_share_units(conn, cik)
                 if v < 6:
                     fix_derived_counts(conn, cik)
-                if v < 7:
+                if v < 9:
                     compute_metrics(conn, cik)
                 compute_valuation(conn, cik, t)
                 n += 1
@@ -423,6 +435,8 @@ def recalc_if_outdated(say=print):
 
 def compute_metrics(conn, cik):
     fin = pd.read_sql_query("SELECT * FROM financials WHERE cik=?", conn, params=(cik,))
+    co = conn.execute("SELECT sic, industry FROM companies WHERE cik=?", (cik,)).fetchone()
+    ind = "broker" if co and is_broker_dealer(co[0], co[1]) else None
     rows = []
     for ptype in ("FY", "Q", "TTM"):
         w = _wide(fin, ptype)
@@ -431,7 +445,7 @@ def compute_metrics(conn, cik):
         w_orig = _wide(fin, ptype, "original_value")
         w_prior = (_wide(fin, ptype, "prior_year_value")
                    if "prior_year_value" in fin and fin.prior_year_value.notna().any() else None)
-        for name, s in compute_for(w, ptype, w_orig, w_prior).items():
+        for name, s in compute_for(w, ptype, w_orig, w_prior, industry=ind).items():
             s = s.replace([np.inf, -np.inf], np.nan)
             for i in s.dropna().index:
                 fq = int(w.fiscal_quarter[i]) or None
@@ -720,10 +734,15 @@ def compute_valuation(conn, cik, ticker, write=True):
         "p_ffo_ttm": px.close / pos(ffo_ps),
     }).replace([np.inf, -np.inf], np.nan)
     insurer = (fin.item == "premiums_earned").any()
+    co = conn.execute("SELECT sic, industry FROM companies WHERE cik=?", (cik,)).fetchone()
+    broker = not bank and not insurer and bool(co and is_broker_dealer(co[0], co[1]))
     if bank or insurer:
         # EV, EBITDA and cash flow multiples have no meaning for a bank; for an insurer the float
         # (premiums held until claims are paid) makes EV, EBITDA and cash flow multiples misleading
         out[["enterprise_value", "pfcf_ttm", "pocf_ttm", "ev_ebitda_ttm", "ev_sales_ttm", "fcf_yield"]] = np.nan
+    elif broker:
+        # customer cash and margin-loan swings flow through operating cash flow, making FCF/OCF multiples misleading
+        out[["pfcf_ttm", "pocf_ttm", "fcf_yield"]] = np.nan
     out = out[out.market_cap.notna()]
     if not write:
         return out

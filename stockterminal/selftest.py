@@ -2076,7 +2076,7 @@ def cloud_phase3_hardening():
         assert c11 == 429, f"expected 429 after 10 client-error calls despite spoofed CF header, got {c11}"
 
         # 4. Settings rejects custom ntfy_server in cloud mode (400)
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             tmp_p = Path(tmp)
             auth.USERS_DB_PATH = tmp_p / "users.db"
             auth.USERS_DIR = tmp_p / "users"
@@ -2234,7 +2234,7 @@ def cloud_phase4_web_polish():
         os.environ["STOCKTERMINAL_PUBLIC_ORIGIN"] = "https://terminal.example.com"
         os.environ["STOCKTERMINAL_ALLOWED_HOSTS"] = "terminal.example.com,www.terminal.example.com"
         os.environ["STOCKTERMINAL_REQUIRE_LOGIN"] = "0"
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             tmp_p = Path(tmp)
             tdb_path = tmp_p / "terminal.db"
             conn = sqlite3.connect(tdb_path)
@@ -2608,6 +2608,251 @@ def wave1_api_fixes():
     return "dotted aliases (BRK.B/BF.B + SSR), negative fwd_pe exclusion, and AI enabled/quota gating ok"
 
 
+def wave3_data_and_perf():
+    """Offline checks for Wave 3: bank loans_gross >= loans, REIT net_debt_ebitda + P/FFO,
+    broker-dealer FCF suppression, and /api/prices + /api/etfs caching/invalidation."""
+    import asyncio
+    import json
+    import sqlite3
+    import tempfile
+    from . import db, health, metrics, screener, standardize
+    from .app import estimates, server as srv
+
+    # 1. Bank Loans (net) <= Loans (gross) rule (standardize_company on in-memory DB)
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(db.SCHEMA)
+    conn.execute("INSERT INTO companies (cik, ticker, name, sic) VALUES (19617, 'BANK1', 'Test Bank', '6021')")
+    # FY2024: only HFI-only gross tag (1280B < 1320B net) + balance-sheet net (1320B) + allowance (24B) -> derive 1344B
+    # FY2025: both GrossCarryingAmount (1350B) and HFI-only (1290B) + net (1326B) + allowance (24B) -> pick 1350B
+    facts = [
+        (19617, "us-gaap", "Revenues", "USD", "2024-01-01", "2024-12-31", 170e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "NetIncomeLoss", "USD", "2024-01-01", "2024-12-31", 50e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "InterestIncomeExpenseNet", "USD", "2024-01-01", "2024-12-31", 90e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "NoninterestIncome", "USD", "2024-01-01", "2024-12-31", 80e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "NoninterestExpense", "USD", "2024-01-01", "2024-12-31", 90e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "Deposits", "USD", "", "2024-12-31", 2400e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "LoansAndLeasesReceivableNetReportedAmount", "USD", "", "2024-12-31", 1320e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest", "USD", "", "2024-12-31", 24e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss", "USD", "", "2024-12-31", 1280e9, "10-K", 2024, "FY", "2025-02-15", "a1", None),
+        (19617, "us-gaap", "Revenues", "USD", "2025-01-01", "2025-12-31", 180e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "NetIncomeLoss", "USD", "2025-01-01", "2025-12-31", 55e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "InterestIncomeExpenseNet", "USD", "2025-01-01", "2025-12-31", 95e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "NoninterestIncome", "USD", "2025-01-01", "2025-12-31", 85e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "NoninterestExpense", "USD", "2025-01-01", "2025-12-31", 95e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "Deposits", "USD", "", "2025-12-31", 2500e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "LoansAndLeasesReceivableNetReportedAmount", "USD", "", "2025-12-31", 1326e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest", "USD", "", "2025-12-31", 24e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss", "USD", "", "2025-12-31", 1290e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+        (19617, "us-gaap", "LoansAndLeasesReceivableGrossCarryingAmount", "USD", "", "2025-12-31", 1350e9, "10-K", 2025, "FY", "2026-02-15", "a2", None),
+    ]
+    conn.executemany(
+        "INSERT INTO xbrl_facts (cik, taxonomy, tag, unit, start_date, end_date, value, form, fy, fp, filed, accn, frame) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        facts,
+    )
+    conn.commit()
+    standardize.standardize_company(conn, 19617, "BANK1")
+    by_fy = {}
+    for fy, item, val in conn.execute(
+        "SELECT fiscal_year, item, value FROM financials WHERE cik=19617 AND period_type='FY' "
+        "AND item IN ('loans_gross','loan_loss_allowance','loans')"
+    ):
+        by_fy.setdefault(fy, {})[item] = val
+    assert by_fy[2024]["loans"] == 1320e9 and by_fy[2024]["loans_gross"] == 1344e9, by_fy[2024]
+    assert by_fy[2025]["loans"] == 1326e9 and by_fy[2025]["loans_gross"] == 1350e9, by_fy[2025]
+    for fy, d in by_fy.items():
+        assert d["loans"] <= d["loans_gross"], f"FY{fy}: loans > loans_gross ({d})"
+    conn.close()
+
+    # 2, 3, 4. REIT net_debt_ebitda + P/FFO, broker-dealer FCF suppression, and /api/prices + /api/etfs caching
+    old_db_path, old_db_mod, old_est_db = srv.DB_PATH, db.DB_PATH, estimates.DB_PATH
+
+    def _asgi(path: str):
+        async def _run():
+            status, body = [0], []
+            qs = b""
+            p = path
+            if "?" in path:
+                p, q_str = path.split("?", 1)
+                qs = q_str.encode()
+            scope = {
+                "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                "method": "GET", "scheme": "http", "path": p, "raw_path": p.encode(),
+                "query_string": qs, "headers": [(b"host", b"127.0.0.1")],
+                "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8765),
+            }
+            async def recv():
+                return {"type": "http.request", "body": b"", "more_body": False}
+            async def send(msg):
+                if msg["type"] == "http.response.start":
+                    status[0] = msg["status"]
+                elif msg["type"] == "http.response.body":
+                    body.append(msg.get("body", b""))
+            await srv.app(scope, recv, send)
+            return status[0], b"".join(body).decode("utf-8", "replace")
+        return asyncio.run(_run())
+
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            tdb = Path(tmp) / "terminal.db"
+            srv.DB_PATH = db.DB_PATH = estimates.DB_PATH = tdb
+            c = db.connect(with_raw=False)
+            # Companies: REIT (O-like), Broker-dealer (IBKR-like, SIC 6211), Asset Manager (BLK-like, SIC 6282)
+            c.executemany(
+                "INSERT INTO companies (cik, ticker, name, sic, sector, industry) VALUES (?,?,?,?,?,?)",
+                [
+                    (726728, "REIT1", "Test Realty Corp", "6798", "Real Estate", "REIT - Retail"),
+                    (1381197, "BRKR1", "Test Brokers Inc", "6211", "Financial Services", "Capital Markets"),
+                    (1364742, "ASMG1", "Test Asset Mgmt", "6282", "Financial Services", "Asset Management"),
+                ],
+            )
+            fin_rows = [
+                # REIT1 TTM + Q
+                (726728, "revenue", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 5e9, 5e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "ebitda", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 4e9, 4e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "net_income", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 1e9, 1e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "ffo", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 3.6e9, 3.6e9, "USD", "t", "ttm", 1, "2026-02-20", "2026-02-20", "a"),
+                (726728, "ffo_per_share", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 4.0, 4.0, "USD/shares", "t", "ttm", 1, "2026-02-20", "2026-02-20", "a"),
+                (726728, "shares_diluted", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 900e6, 900e6, "shares", "t", "ttm", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "total_debt", "TTM", 2025, None, None, None, "2025-12-31", 25e9, 25e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "cash_and_sti", "TTM", 2025, None, None, None, "2025-12-31", 1e9, 1e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "total_debt", "Q", 2025, 4, "2025Q4", None, "2025-12-31", 25e9, 25e9, "USD", "t", "reported", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "cash_and_sti", "Q", 2025, 4, "2025Q4", None, "2025-12-31", 1e9, 1e9, "USD", "t", "reported", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "total_equity", "Q", 2025, 4, "2025Q4", None, "2025-12-31", 35e9, 35e9, "USD", "t", "reported", 0, "2026-02-20", "2026-02-20", "a"),
+                (726728, "shares_outstanding", "Q", 2025, 4, "2025Q4", None, "2025-12-31", 900e6, 900e6, "shares", "t", "reported", 0, "2026-02-20", "2026-02-20", "a"),
+                # BRKR1 (SIC 6211): extreme customer-cash-flow FCF (300% of revenue)
+                (1381197, "revenue", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 5e9, 5e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "b"),
+                (1381197, "net_income", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 2e9, 2e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "b"),
+                (1381197, "operating_cf", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 15e9, 15e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "b"),
+                (1381197, "fcf", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 15e9, 15e9, "USD", "t", "ttm", 1, "2026-02-20", "2026-02-20", "b"),
+                (1381197, "shares_diluted", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 100e6, 100e6, "shares", "t", "ttm", 0, "2026-02-20", "2026-02-20", "b"),
+                (1381197, "eps_diluted", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 20.0, 20.0, "USD/shares", "t", "ttm", 0, "2026-02-20", "2026-02-20", "b"),
+                (1381197, "total_equity", "Q", 2025, 4, "2025Q4", None, "2025-12-31", 15e9, 15e9, "USD", "t", "reported", 0, "2026-02-20", "2026-02-20", "b"),
+                (1381197, "shares_outstanding", "Q", 2025, 4, "2025Q4", None, "2025-12-31", 100e6, 100e6, "shares", "t", "reported", 0, "2026-02-20", "2026-02-20", "b"),
+                # ASMG1 (SIC 6282): normal asset manager keeps FCF
+                (1364742, "revenue", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 20e9, 20e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "c"),
+                (1364742, "net_income", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 6e9, 6e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "c"),
+                (1364742, "operating_cf", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 6e9, 6e9, "USD", "t", "ttm", 0, "2026-02-20", "2026-02-20", "c"),
+                (1364742, "fcf", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 5e9, 5e9, "USD", "t", "ttm", 1, "2026-02-20", "2026-02-20", "c"),
+                (1364742, "shares_diluted", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 150e6, 150e6, "shares", "t", "ttm", 0, "2026-02-20", "2026-02-20", "c"),
+                (1364742, "eps_diluted", "TTM", 2025, None, None, "2025-01-01", "2025-12-31", 40.0, 40.0, "USD/shares", "t", "ttm", 0, "2026-02-20", "2026-02-20", "c"),
+                (1364742, "total_equity", "Q", 2025, 4, "2025Q4", None, "2025-12-31", 40e9, 40e9, "USD", "t", "reported", 0, "2026-02-20", "2026-02-20", "c"),
+                (1364742, "shares_outstanding", "Q", 2025, 4, "2025Q4", None, "2025-12-31", 150e6, 150e6, "shares", "t", "reported", 0, "2026-02-20", "2026-02-20", "c"),
+            ]
+            c.executemany(
+                "INSERT INTO financials (cik, item, period_type, fiscal_year, fiscal_quarter, calendar_quarter, "
+                "start_date, end_date, value, original_value, unit, source, method, is_derived, filed, original_filed, accn) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                fin_rows,
+            )
+            c.executemany(
+                "INSERT INTO prices (ticker, date, open, high, low, close, adj_close, volume) VALUES (?,?,?,?,?,?,?,?)",
+                [
+                    ("REIT1", "2026-03-01", 59.0, 61.0, 58.0, 60.0, 60.0, 1000000),
+                    ("REIT1", "2026-03-02", 60.0, 62.0, 59.5, 60.0, 60.0, 1100000),
+                    ("BRKR1", "2026-03-02", 198.0, 202.0, 197.0, 200.0, 200.0, 500000),
+                    ("ASMG1", "2026-03-02", 790.0, 810.0, 785.0, 800.0, 800.0, 400000),
+                    ("ETF1", "2026-03-01", 100.0, 101.0, 99.0, 100.0, 100.0, 2000000),
+                    ("ETF1", "2026-03-02", 101.0, 103.0, 100.5, 102.0, 102.0, 2100000),
+                ],
+            )
+            c.execute(
+                "INSERT INTO etfs (ticker, name, family, category, expense_ratio, total_assets, yield_) "
+                "VALUES ('ETF1', 'Test ETF', 'Test', 'Large Blend', 0.0003, 100e9, 0.015)"
+            )
+            c.commit()
+            for cik, t in ((726728, "REIT1"), (1381197, "BRKR1"), (1364742, "ASMG1")):
+                metrics.compute_metrics(c, cik)
+                metrics.compute_valuation(c, cik, t)
+
+            # Screener & Data Health assertions
+            srows = {r["ticker"]: r for r in screener.build(c)}
+            assert srows["REIT1"]["kind"] == "reit"
+            assert abs(srows["REIT1"]["net_debt_ebitda"] - 6.0) < 1e-6, srows["REIT1"]
+            assert abs(srows["REIT1"]["p_ffo"] - 15.0) < 1e-6, srows["REIT1"]
+
+            assert srows["BRKR1"]["kind"] == "broker"
+            for k in ("fcf", "fcf_margin", "pfcf", "pocf", "fcf_yield", "net_debt_ebitda"):
+                assert srows["BRKR1"].get(k) is None, f"BRKR1 should suppress {k}: {srows['BRKR1'].get(k)}"
+            assert srows["ASMG1"]["kind"] == "" and abs(srows["ASMG1"]["fcf_margin"] - 0.25) < 1e-6
+            assert srows["ASMG1"]["pfcf"] is not None and srows["ASMG1"]["pocf"] is not None
+
+            flagged = {item["ticker"]: item["problems"] for item in health.scan(list(srows.values()))}
+            assert "BRKR1" not in flagged, f"Broker-dealer should not be flagged by Data Health: {flagged.get('BRKR1')}"
+
+            c.close()
+
+            # API assertions: /api/company/{reit|broker}, /api/prices cache + slice + invalidation, /api/etfs cache
+            srv.DB_PATH = db.DB_PATH = estimates.DB_PATH = tdb
+            db.close_read_conns()
+            with srv._snap_lock:
+                srv._snap_mem.clear()
+            with srv._prices_lock:
+                srv._prices_cache.clear()
+            with srv._etf_lock:
+                srv._etf_list_cache.clear()
+
+            code, raw = _asgi("/api/company/REIT1")
+            reit_info = json.loads(raw)
+            assert code == 200 and reit_info["is_reit"] is True, reit_info
+            assert abs(reit_info["ttm"]["ffo_per_share"] - 4.0) < 1e-6, reit_info["ttm"]
+            assert abs(reit_info["valuation"]["p_ffo_ttm"] - 15.0) < 1e-6, reit_info["valuation"]
+            assert abs(reit_info["valuation"]["p_ffo"] - 15.0) < 1e-6, reit_info["valuation"]
+            assert abs(reit_info["metrics"]["net_debt_ebitda"] - 6.0) < 1e-6, reit_info["metrics"]
+            lv = srv.live_valuation(reit_info["valuation"], 72.0)
+            assert abs(lv["p_ffo"] - 18.0) < 1e-6 and abs(lv["p_ffo_ttm"] - 18.0) < 1e-6
+
+            code, raw = _asgi("/api/company/BRKR1")
+            brkr_info = json.loads(raw)
+            assert code == 200 and brkr_info["is_broker"] is True, brkr_info
+            assert "fcf_margin" not in brkr_info["metrics"]
+            assert brkr_info["valuation"]["pfcf_ttm"] is None and brkr_info["valuation"]["pocf_ttm"] is None
+
+            # /api/prices caching, since-slicing from warm full cache, and data_version invalidation
+            code, raw = _asgi("/api/prices/REIT1")
+            p1 = json.loads(raw)
+            assert code == 200 and p1["dates"] == ["2026-03-01", "2026-03-02"]
+            code, raw = _asgi("/api/prices/REIT1?since=2026-03-02")
+            p_sub = json.loads(raw)
+            assert code == 200 and p_sub["dates"] == ["2026-03-02"] and p_sub["close"] == [60.0]
+
+            # /api/etfs caching and data_version invalidation
+            code, raw = _asgi("/api/etfs")
+            e1 = json.loads(raw)
+            assert code == 200 and len(e1) == 1 and e1[0]["ticker"] == "ETF1" and abs(e1[0]["close"] - 102.0) < 1e-6
+
+            # Update DB + bump data_version -> both /api/prices and /api/etfs must immediately reflect new price
+            c2 = sqlite3.connect(tdb)
+            c2.execute("INSERT INTO prices (ticker, date, open, high, low, close, adj_close, volume) "
+                       "VALUES ('REIT1', '2026-03-03', 61.0, 63.0, 60.0, 62.5, 62.5, 1200000)")
+            c2.execute("INSERT INTO prices (ticker, date, open, high, low, close, adj_close, volume) "
+                       "VALUES ('ETF1', '2026-03-03', 102.0, 105.0, 101.5, 104.0, 104.0, 2200000)")
+            db.bump_data_version(c2)
+            c2.close()
+
+            code, raw = _asgi("/api/prices/REIT1")
+            p2 = json.loads(raw)
+            assert code == 200 and p2["dates"][-1] == "2026-03-03" and p2["close"][-1] == 62.5
+            code, raw = _asgi("/api/etfs")
+            e2 = json.loads(raw)
+            assert code == 200 and abs(e2[0]["close"] - 104.0) < 1e-6
+
+            db.close_read_conns()
+    finally:
+        srv.DB_PATH = old_db_path
+        db.DB_PATH = old_db_mod
+        estimates.DB_PATH = old_est_db
+        db.close_read_conns()
+        with srv._snap_lock:
+            srv._snap_mem.clear()
+        with srv._prices_lock:
+            srv._prices_cache.clear()
+        with srv._etf_lock:
+            srv._etf_list_cache.clear()
+
+    return "bank loans_gross >= loans, REIT net_debt_ebitda + P/FFO, broker-dealer FCF suppression, and /api/prices + /api/etfs caching ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -2641,6 +2886,7 @@ def main():
     check("cloud Phase 4 clean URLs & OpenGraph previews (offline)", cloud_phase4_web_polish)
     check("P/OCF valuation ratio (offline)", pocf_ratio)
     check("Wave 1 API fixes (dotted aliases, negative fwd_pe, AI enabled)", wave1_api_fixes)
+    check("Wave 3 data rules & API caching (offline)", wave3_data_and_perf)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0
