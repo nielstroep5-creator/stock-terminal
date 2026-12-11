@@ -9,4 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Claude (part 22): rewrite CLAUDE.md for the cloud-first Tenkra website (CLAUDE.md) - since 2026-12-11
 
