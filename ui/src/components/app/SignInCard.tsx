@@ -1,10 +1,12 @@
-import { Lock, X } from 'lucide-react'
+import { Lock, Monitor, Moon, Sun, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Card } from '@/components/app/Page'
 import { Empty } from '@/components/app/bits'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { useAuth } from '@/lib/auth'
+import { useSettings } from '@/lib/settings'
+import type { Settings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
 /** Clean 4-colour Google "G" mark for the "Continue with Google" button. */
@@ -129,6 +131,59 @@ export function AuthErrorBanner() {
       <Button type="button" variant="ghost" size="icon" aria-label="Dismiss message" className="size-7 text-down hover:bg-down/10" onClick={clearAuthError}>
         <X className="size-4" />
       </Button>
+    </div>
+  )
+}
+
+const NEXT_THEME: Record<Settings['theme'], Settings['theme']> = { light: 'dark', dark: 'system', system: 'light' }
+
+/** Full-screen private preview gate shown when STOCKTERMINAL_REQUIRE_LOGIN=1 and visitor is signed out. */
+export function PrivateGate() {
+  const { oauthEnabled, inviteOnly, authError, clearAuthError } = useAuth()
+  const { settings, update } = useSettings()
+  const ThemeIcon = settings.theme === 'light' ? Sun : settings.theme === 'dark' ? Moon : Monitor
+  return (
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background p-4 sm:p-6">
+      <div className="absolute top-4 right-4">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Switch theme"
+          onClick={() => update({ theme: NEXT_THEME[settings.theme] })}
+        >
+          <ThemeIcon />
+        </Button>
+      </div>
+      <Card className="flex w-full max-w-sm flex-col items-center gap-4 p-6 text-center shadow-xs sm:p-8">
+        <div className="flex items-center gap-2.5">
+          <img src="/static/logo.svg" alt="" className="size-7 shrink-0" />
+          <span className="text-lg font-bold tracking-tight">Stock Terminal</span>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[11px] font-semibold tracking-wider text-primary uppercase">Private preview</span>
+          <h1 className="text-lg font-semibold tracking-tight">Sign in to continue</h1>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {inviteOnly
+              ? 'This workspace is currently private. Sign in with an invited Google account to continue.'
+              : 'Sign in with your Google account to access this workspace.'}
+          </p>
+        </div>
+        {authError && (
+          <div role="alert" className="flex w-full items-start gap-2 rounded-lg border border-down/30 bg-down-bg px-3 py-2 text-left text-xs text-down">
+            <span className="min-w-0 flex-1">{authError}</span>
+            <button type="button" aria-label="Dismiss message" onClick={clearAuthError} className="rounded p-0.5 hover:bg-down/10">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+        <GoogleSignInButton className="w-full justify-center" />
+        {!oauthEnabled && (
+          <p className="text-xs text-muted-foreground">
+            Google sign-in is not configured on this server yet.
+          </p>
+        )}
+      </Card>
     </div>
   )
 }

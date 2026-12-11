@@ -22,6 +22,7 @@ type AuthMeResponse = {
   mode: 'local' | 'cloud'
   oauth_enabled: boolean
   invite_only: boolean
+  require_login?: boolean
   user: AuthUser | null
   ai_quota: AiQuota | null
 }
@@ -31,6 +32,7 @@ type AuthCtx = {
   isCloud: boolean
   oauthEnabled: boolean
   inviteOnly: boolean
+  requireLogin: boolean
   user: AuthUser | null
   isAdmin: boolean
   /** True when personal features (watchlists, portfolio, alerts, tax, server settings) can be accessed. */
@@ -131,6 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isCloud,
       oauthEnabled: !!state?.oauth_enabled,
       inviteOnly: !!state?.invite_only,
+      requireLogin: isCloud && !!state?.require_login,
       user,
       isAdmin,
       canUsePersonal: !isCloud || !!user,

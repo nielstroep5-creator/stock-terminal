@@ -2196,16 +2196,23 @@ def cloud_phase4_web_polish():
 
     old_mode = os.environ.get("STOCKTERMINAL_MODE")
     old_invite = os.environ.get("STOCKTERMINAL_INVITE_ONLY")
+    old_req_login = os.environ.get("STOCKTERMINAL_REQUIRE_LOGIN")
     old_origin = os.environ.get("STOCKTERMINAL_PUBLIC_ORIGIN")
+    old_hosts = os.environ.get("STOCKTERMINAL_ALLOWED_HOSTS")
     old_db_path = srv.DB_PATH
+    from stockterminal import auth
+    old_users_db, old_users_dir = auth.USERS_DB_PATH, auth.USERS_DIR
 
-    def _get(path):
+    def _get(path, host="127.0.0.1", query="", cookie=None):
         sent = {}
         body_parts = []
+        hdrs = [(b"host", host.encode())]
+        if cookie:
+            hdrs.append((b"cookie", f"{auth.SESSION_COOKIE}={cookie}".encode()))
         scope = {
             "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
             "method": "GET", "scheme": "http", "path": path, "raw_path": path.encode(),
-            "query_string": b"", "headers": [(b"host", b"127.0.0.1")],
+            "query_string": query.encode(), "headers": hdrs,
             "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8765),
         }
 
@@ -2225,8 +2232,11 @@ def cloud_phase4_web_polish():
     try:
         os.environ["STOCKTERMINAL_MODE"] = "cloud"
         os.environ["STOCKTERMINAL_PUBLIC_ORIGIN"] = "https://terminal.example.com"
+        os.environ["STOCKTERMINAL_ALLOWED_HOSTS"] = "terminal.example.com,www.terminal.example.com"
+        os.environ["STOCKTERMINAL_REQUIRE_LOGIN"] = "0"
         with tempfile.TemporaryDirectory() as tmp:
-            tdb_path = Path(tmp) / "terminal.db"
+            tmp_p = Path(tmp)
+            tdb_path = tmp_p / "terminal.db"
             conn = sqlite3.connect(tdb_path)
             conn.executescript(db.SERVING_SCHEMA)
             db._migrate(conn)
@@ -2237,6 +2247,8 @@ def cloud_phase4_web_polish():
             conn.close()
 
             srv.DB_PATH = tdb_path
+            auth.USERS_DB_PATH = tmp_p / "users.db"
+            auth.USERS_DIR = tmp_p / "users"
             db.close_read_conns()
             try:
                 # 1. Clean stock URL with dynamic OpenGraph + HTML escaping + cloud privacy headers
@@ -2271,19 +2283,42 @@ def cloud_phase4_web_polish():
 
                 code_fav, hdrs_fav, _ = _get("/favicon.ico")
                 assert code_fav in (302, 307) and hdrs_fav.get("location") == "/static/logo.svg"
+
+                # 5. Canonical www -> apex 301 redirect (preserving path + query)
+                code_www, hdrs_www, _ = _get("/stock/ACME", host="www.terminal.example.com", query="tab=1")
+                assert code_www == 301 and hdrs_www.get("location") == "https://terminal.example.com/stock/ACME?tab=1", (code_www, hdrs_www)
+
+                # 6. Private preview gate (STOCKTERMINAL_REQUIRE_LOGIN=1)
+                os.environ["STOCKTERMINAL_REQUIRE_LOGIN"] = "1"
+                code_co, _, _ = _get("/api/companies")
+                assert code_co == 401, f"expected 401 when require_login=1, got {code_co}"
+                code_h, _, _ = _get("/api/health")
+                assert code_h == 200
+                code_me, _, body_me = _get("/api/auth/me")
+                assert code_me == 200 and '"require_login":true' in body_me.replace(" ", "")
+                code_priv, _, html_priv = _get("/stock/ACME")
+                assert code_priv == 200 and "Private Preview" in html_priv and "$125.50" not in html_priv
+                code_r3, _, txt_r3 = _get("/robots.txt")
+                assert code_r3 == 200 and "Disallow: /" in txt_r3
+                u = auth.ensure_user("priv@example.com", name="Priv")
+                tok = auth.create_session(u["id"])
+                code_ok, _, _ = _get("/api/companies", cookie=tok)
+                assert code_ok == 200, f"expected 200 for signed-in user, got {code_ok}"
             finally:
                 db.close_read_conns()
     finally:
         srv.DB_PATH = old_db_path
+        auth.USERS_DB_PATH, auth.USERS_DIR = old_users_db, old_users_dir
         db.close_read_conns()
         for k, v in (("STOCKTERMINAL_MODE", old_mode), ("STOCKTERMINAL_INVITE_ONLY", old_invite),
-                     ("STOCKTERMINAL_PUBLIC_ORIGIN", old_origin)):
+                     ("STOCKTERMINAL_REQUIRE_LOGIN", old_req_login),
+                     ("STOCKTERMINAL_PUBLIC_ORIGIN", old_origin), ("STOCKTERMINAL_ALLOWED_HOSTS", old_hosts)):
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
 
-    return "clean SPA routes, OpenGraph meta + escaping, 404 API guard & robots.txt ok"
+    return "clean SPA routes, OpenGraph meta + escaping, 404 API guard, www redirect & private gate ok"
 
 
 def pocf_ratio():

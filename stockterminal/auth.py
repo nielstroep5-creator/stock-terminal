@@ -225,6 +225,13 @@ def invite_only() -> bool:
     return bool(_csv_emails("STOCKTERMINAL_ALLOWED_EMAILS"))
 
 
+def require_login() -> bool:
+    """When enabled in cloud mode, hides even read-only research behind Google sign-in (private preview gate)."""
+    if not config.is_cloud():
+        return False
+    return (os.environ.get("STOCKTERMINAL_REQUIRE_LOGIN") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def is_email_allowed(email: str) -> bool:
     em = (email or "").strip().lower()
     if not em:

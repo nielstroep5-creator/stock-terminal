@@ -6,15 +6,16 @@ import { Sidebar } from '@/components/app/Sidebar'
 import { Topbar } from '@/components/app/Topbar'
 import { UpdatePrompt } from '@/components/app/AppUpdate'
 import { DataPrompt } from '@/components/app/DataSetup'
-import { AuthErrorBanner, SignInDialog } from '@/components/app/SignInCard'
+import { AuthErrorBanner, PrivateGate, SignInDialog } from '@/components/app/SignInCard'
 import { Welcome } from '@/components/app/Welcome'
+import { useAuth } from '@/lib/auth'
 import { useApplyTheme, useSettings } from '@/lib/settings'
 import { ComingSoon } from '@/pages/ComingSoon'
 import { HomePage } from '@/pages/Home'
 import { LoadPage } from '@/pages/Load'
 import { SettingsPage } from '@/pages/Settings'
 import { StockPage } from '@/pages/stock/StockPage'
-import { TableSkeleton } from '@/components/app/Skeleton'
+import { Bone, TableSkeleton } from '@/components/app/Skeleton'
 
 // Pages loaded when they are first opened, so the app starts with less JavaScript (Home and the stock page
 // are in the first file).
@@ -71,6 +72,7 @@ function useFocusOnPageChange() {
 
 export default function App() {
   const { settings } = useSettings()
+  const { requireLogin, user, loading: authLoading } = useAuth()
   useApplyTheme(settings.theme)
   const [searching, setSearching] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -79,6 +81,18 @@ export default function App() {
   const closeMenu = useCallback(() => setMenuOpen(false), [])
 
   useFocusOnPageChange()
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6">
+        <Bone className="h-56 w-full max-w-sm rounded-xl" />
+      </div>
+    )
+  }
+
+  if (requireLogin && !user) {
+    return <PrivateGate />
+  }
 
   return (
     <div className="flex min-h-screen overflow-x-clip">

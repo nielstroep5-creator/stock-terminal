@@ -145,17 +145,24 @@ async def only_this_app(request: Request, call_next):
     allowed = _allowed_hosts()
     host = request.headers.get("host")
     origin = request.headers.get("origin")
-    if (host and _host_of(host) not in allowed) or (origin and origin != "null" and _host_of(origin) not in allowed):
+    host_h = _host_of(host) if host else ""
+    if (host and host_h not in allowed) or (origin and origin != "null" and _host_of(origin) not in allowed):
         return Response("Only the Stock Terminal app itself can use this server.", status_code=403)
 
     cloud = config.is_cloud()
+    if cloud and request.method in ("GET", "HEAD"):
+        pub_origin = (os.environ.get("STOCKTERMINAL_PUBLIC_ORIGIN") or "").strip().rstrip("/")
+        pub_host = _host_of(pub_origin) if pub_origin else ""
+        if pub_host and not pub_host.startswith("www.") and host_h == f"www.{pub_host}":
+            qs = f"?{request.url.query}" if request.url.query else ""
+            return RedirectResponse(f"{pub_origin}{request.url.path}{qs}", status_code=301)
+
     if cloud and request.method in _STATE_CHANGING:
         sfs = (request.headers.get("sec-fetch-site") or "").strip().lower()
         if sfs == "cross-site":
             return Response("Cross-site state-changing request refused.", status_code=403)
         if origin == "null":
             return Response("Missing origin for state-changing request.", status_code=403)
-        host_h = _host_of(host) if host else ""
         if origin:
             if host_h and _host_of(origin) != host_h:
                 return Response("Origin mismatch.", status_code=403)
@@ -175,6 +182,23 @@ async def only_this_app(request: Request, call_next):
             except Exception:  # noqa: BLE001
                 user = None
     request.state.user = user
+
+    path = request.url.path
+    if cloud and auth.require_login() and user is None:
+        if path.startswith("/api/") and path != "/api/health" and not path.startswith("/api/auth/"):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(
+                {"detail": "Sign in required."},
+                status_code=401,
+                headers={
+                    "Cache-Control": "private, no-store",
+                    "Vary": "Cookie",
+                    "X-Content-Type-Options": "nosniff",
+                    "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "same-origin",
+                },
+            )
+
     tok = auth.set_current_user_id(user["id"] if user else None)
     try:
         resp = await call_next(request)
@@ -184,7 +208,6 @@ async def only_this_app(request: Request, call_next):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
-    path = request.url.path
     if path.startswith("/static/new/assets/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     elif path == "/static/logo.svg":
@@ -246,6 +269,7 @@ def auth_me(request: Request):
         "mode": config.app_mode(),
         "oauth_enabled": auth.oauth_configured() if cloud else False,
         "invite_only": auth.invite_only() if cloud else False,
+        "require_login": auth.require_login() if cloud else False,
         "ai_enabled": ai_enabled,
         "user": user,
         "ai_quota": quota,
@@ -3364,6 +3388,22 @@ def _short_mcap(v) -> str:
 def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str]:
     """Compute (title, description, canonical_url) for an SPA route from read-only market data (zero network calls)."""
     clean = "/" + path.strip("/") if path.strip("/") else "/"
+    if auth.require_login() and not auth.current_user_id():
+        canonical = clean
+        if request is not None:
+            trusted = _is_trusted_proxy(request)
+            origin = auth.public_origin(
+                request.url.scheme,
+                request.headers.get("host", "127.0.0.1"),
+                request.headers.get("x-forwarded-proto", "") if trusted else "",
+                request.headers.get("cf-visitor", "") if trusted else "",
+            )
+            canonical = f"{origin}{clean}"
+        return (
+            "Stock Terminal — Private Preview",
+            "Private preview workspace. Sign in with an authorized Google account to continue.",
+            canonical,
+        )
     parts = [p for p in clean.strip("/").split("/") if p]
     head = parts[0].lower() if parts else ""
 
@@ -3498,7 +3538,8 @@ def favicon():
 
 @app.get("/robots.txt")
 def robots_txt():
-    body = "User-agent: *\nDisallow: /\n" if (config.is_cloud() and auth.invite_only()) else "User-agent: *\nAllow: /\n"
+    private = config.is_cloud() and (auth.invite_only() or auth.require_login())
+    body = "User-agent: *\nDisallow: /\n" if private else "User-agent: *\nAllow: /\n"
     return Response(content=body, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "public, max-age=3600"})
 
 
