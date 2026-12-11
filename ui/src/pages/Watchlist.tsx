@@ -23,7 +23,7 @@ import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { useStockNote } from '@/components/app/StockNote'
 import { Spark } from '@/pages/Home'
 import { Logo } from '@/components/app/Logo'
-import { TableSkeleton } from '@/components/app/Skeleton'
+import { TableBones, TableSkeleton } from '@/components/app/Skeleton'
 import { useCombo } from '@/lib/combo'
 
 type N = number | null | undefined
@@ -569,9 +569,11 @@ function WatchlistBody() {
               })}
             </tbody>
           </table>
+        ) : stored.isLoading ? (
+          <TableBones rows={Math.min(Math.max(list.tickers.length, 3), 10)} className="rounded-none border-0" />
         ) : (
           <div className="px-4 py-10 text-center text-[13px] text-muted-foreground">
-            {stored.isLoading ? 'Loading…' : 'This list is empty. Add a ticker with the box above, or with the star on a stock page.'}
+            This list is empty. Add a ticker with the box above, or with the star on a stock page.
           </div>
         )}
       </Card>

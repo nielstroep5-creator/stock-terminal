@@ -72,3 +72,22 @@ export function TableBones({ rows = 8, className }: { rows?: number; className?:
     </div>
   )
 }
+
+/** A chart-shaped placeholder matching the chart container height while prices or series load. */
+export function ChartSkeleton({ label = 'Loading chart…', className }: { label?: string; className?: string }) {
+  return (
+    <div role="status" aria-busy="true" className={cn('relative flex w-full flex-col justify-between overflow-hidden rounded-lg bg-muted/40 p-4', className)}>
+      <span className="sr-only">{label}</span>
+      <div className="flex flex-1 flex-col justify-between py-2">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-px w-full bg-border/60" />
+        ))}
+      </div>
+      <div className="mt-3 flex justify-between gap-4">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <Bone key={i} className="h-3 w-10" />
+        ))}
+      </div>
+    </div>
+  )
+}

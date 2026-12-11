@@ -76,6 +76,8 @@ export type CompanyInfo = {
   is_etf: boolean
   is_bank?: boolean
   is_insurer?: boolean
+  is_reit?: boolean
+  kind?: string | null
   has_financials: boolean
   needs_sec?: boolean
   has_segments: boolean

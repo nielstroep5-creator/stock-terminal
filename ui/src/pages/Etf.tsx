@@ -28,7 +28,7 @@ import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
 import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
-import { StockSkeleton, TableBones } from '@/components/app/Skeleton'
+import { ChartSkeleton, StockSkeleton, TableBones } from '@/components/app/Skeleton'
 
 type N = number | null | undefined
 type EtfRow = { ticker: string; name: string; family?: string; category?: string; expense_ratio: N; total_assets: N; yield: N; close: N; change?: N; live?: boolean; date?: string | null; r_1y?: N; r_3y?: N; r_5y?: N }
@@ -70,16 +70,36 @@ const ETF_COLS: { k: keyof EtfRow; label: string; tip?: string; text?: boolean }
   { k: 'yield', label: 'Yield', tip: 'Dividends of the last 12 months divided by the price, as on the fund\'s own page.' },
 ]
 
+type LiveQuote = { market_state?: string; regular?: { price?: number; change_pct?: number; time?: number } | null }
+
 export function EtfsPage() {
   const nav = useNavigate()
   const { isCloud, isAdmin } = useAuth()
   const { pref, setPref } = useSettings()
-  const stored = useQuery({ queryKey: ['etfs'], queryFn: () => api.get<EtfRow[]>('/api/etfs') })
-  const live = useQuery({ queryKey: ['etfs', 'live'], queryFn: () => api.get<EtfRow[]>('/api/etfs?live=1'), refetchInterval: 60_000, retry: false })
+  const stored = useQuery({ queryKey: ['etfs'], queryFn: () => api.get<EtfRow[]>('/api/etfs'), staleTime: 60_000 })
+  const tickers = useMemo(() => (stored.data ?? []).slice(0, 100).map((r) => r.ticker).join(','), [stored.data])
+  const quotes = useQuery({
+    queryKey: ['quotes', 'etfs', tickers],
+    queryFn: () => api.get<Record<string, LiveQuote | null>>(`/api/quotes?tickers=${encodeURIComponent(tickers)}`),
+    enabled: tickers.length > 0,
+    refetchInterval: 60_000,
+    retry: false,
+  })
   const popular = useQuery({ queryKey: ['etfs', 'popular'], queryFn: () => api.get<{ ticker: string; name: string }[]>('/api/etfs/popular'), enabled: !isCloud || isAdmin, retry: false })
   const [sk, sd] = pref<string>('ui2', 'etfs_sort', 'total_assets:desc').split(':') as [keyof EtfRow, string]
   const rows = useMemo(() => {
-    const r = [...(live.data ?? stored.data ?? [])]
+    const q = quotes.data
+    const r = (stored.data ?? []).map((row) => {
+      const qt = q?.[row.ticker]
+      const reg = qt?.regular
+      if (!reg?.price || !reg.time) return row
+      return {
+        ...row,
+        close: reg.price,
+        live: qt?.market_state === 'REGULAR',
+        change: reg.change_pct ?? row.change,
+      }
+    })
     const s = sd === 'asc' ? 1 : -1
     return r.sort((a, b) => {
       const x = a[sk], y = b[sk]
@@ -87,11 +107,14 @@ export function EtfsPage() {
       if (y === null || y === undefined || y === '') return -1
       return typeof x === 'string' ? s * x.localeCompare(String(y)) : s * ((x as number) - (y as number))
     })
-  }, [live.data, stored.data, sk, sd])
+  }, [quotes.data, stored.data, sk, sd])
   const sortBy = (k: string, text?: boolean) => setPref('ui2', 'etfs_sort', k === sk ? `${k}:${sd === 'asc' ? 'desc' : 'asc'}` : `${k}:${text ? 'asc' : 'desc'}`)
   const lastDay = !rows.some((r) => r.live)
   return (
     <Page title="ETFs" actions={<span className="text-[13px] text-muted-foreground">{isCloud && !isAdmin ? `${rows.length} ETFs tracked` : `${rows.length} ETFs. Add one with the search (for example VOO, SCHD or XLK).`}</span>}>
+      {stored.isLoading && !rows.length ? (
+        <TableBones rows={10} />
+      ) : (
       <Card className="min-w-0 overflow-x-auto">
         <table className="tbl sticky-first left-3">
           <thead>
@@ -125,10 +148,11 @@ export function EtfsPage() {
                 <td>{fmt(r.yield, 'pct2')}</td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={ETF_COLS.length} className="py-10! text-center! text-muted-foreground">{stored.isLoading ? 'Loading…' : 'No ETFs yet. Add one with the search.'}</td></tr>}
+            {!rows.length && <tr><td colSpan={ETF_COLS.length} className="py-10! text-center! text-muted-foreground">No ETFs yet. Add one with the search.</td></tr>}
           </tbody>
         </table>
       </Card>
+      )}
       {(!isCloud || isAdmin) && !!popular.data?.length && (
         <section className="flex flex-col gap-3">
           <div className="flex items-baseline gap-3">
@@ -401,7 +425,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
           </Button>
         </Hint>
       </div>
-      {intra ? <IntradayChart symbol={t} range={range} vs={vs !== 'none' ? vs : undefined} className="h-auto min-h-[300px] flex-1" /> : option ? <EChart option={option} className="h-auto min-h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading…' : 'No prices'}</div>}
+      {intra ? <IntradayChart symbol={t} range={range} vs={vs !== 'none' ? vs : undefined} className="h-auto min-h-[300px] flex-1" /> : option ? <EChart option={option} className="h-auto min-h-[300px] flex-1" /> : px.isLoading ? <ChartSkeleton label="Loading prices…" className="h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">No prices</div>}
     </Card>
   )
 }

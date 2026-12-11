@@ -19,7 +19,7 @@ import { cn, MOD, rowFocus, rowKeys } from '@/lib/utils'
 import { GoogleMark } from '@/components/app/SignInCard'
 import type { CompanyRow } from '@/lib/api'
 import { Logo } from '@/components/app/Logo'
-import { Bone } from '@/components/app/Skeleton'
+import { Bone, TableBones } from '@/components/app/Skeleton'
 import { DataSetupBody, useDataSetup } from '@/components/app/DataSetup'
 import { EXT_ICON, EXT_LABEL, EXT_TINT, ExtendedPrice, nySession } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
@@ -454,7 +454,7 @@ function EditFrame({ b, i, n, layout, children, drag, onMove, onRemove }: { b: B
 const FEATURED_ORDER = ['NVDA', 'AAPL', 'MSFT', 'AMZN', 'GOOGL', 'META', 'AVGO', 'TSLA', 'LLY', 'JPM', 'V', 'WMT']
 
 /** Public web hero & flagship companies strip shown to logged-out visitors in cloud mode. */
-function GuestHero({ companies, onSearch }: { companies?: CompanyRow[]; onSearch?: () => void }) {
+function GuestHero({ companies, loading, onSearch }: { companies?: CompanyRow[]; loading?: boolean; onSearch?: () => void }) {
   const { oauthEnabled, signIn, openSignInPrompt } = useAuth()
   const aiStatus = useQuery({
     queryKey: ['ai', 'status'],
@@ -556,33 +556,54 @@ function GuestHero({ companies, onSearch }: { companies?: CompanyRow[]; onSearch
         </div>
       </Card>
 
-      {featured.length > 0 && (
+      {(featured.length > 0 || loading) && (
         <Section title="Popular companies" side={<MoreLink to="/screener">Open Screener</MoreLink>}>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {featured.map((r) => (
-              <Link
-                key={r.ticker}
-                to={`/stock/${r.ticker}`}
-                className="group flex flex-col gap-2 rounded-xl border bg-card p-3.5 outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <div className="flex items-center gap-2">
-                  <Logo t={r.ticker} size={22} keep />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13.5px] font-semibold group-hover:text-primary">{r.ticker}</div>
-                    <div className="truncate text-xs text-muted-foreground">{niceName(r.name)}</div>
+          {featured.length > 0 ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {featured.map((r) => (
+                <Link
+                  key={r.ticker}
+                  to={`/stock/${r.ticker}`}
+                  className="group flex flex-col gap-2 rounded-xl border bg-card p-3.5 outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <div className="flex items-center gap-2">
+                    <Logo t={r.ticker} size={22} keep />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13.5px] font-semibold group-hover:text-primary">{r.ticker}</div>
+                      <div className="truncate text-xs text-muted-foreground">{niceName(r.name)}</div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-1.5 pt-0.5">
+                    <span className="num text-[14px] font-semibold">{fmt(r.close, 'usdps')}</span>
+                    {r.change !== null && r.change !== undefined ? (
+                      <ChangePill value={r.change} arrow={false}>{pctSigned(r.change)}</ChangePill>
+                    ) : r.market_cap ? (
+                      <span className="num text-xs text-muted-foreground">{big(r.market_cap)}</span>
+                    ) : null}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <div role="status" aria-busy="true" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <span className="sr-only">Loading popular companies…</span>
+              {Array.from({ length: 8 }, (_, i) => (
+                <div key={i} className="flex flex-col gap-2 rounded-xl border bg-card p-3.5">
+                  <div className="flex items-center gap-2">
+                    <Bone className="size-[22px] shrink-0 rounded-[22%]" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <Bone className="h-3.5 w-14" />
+                      <Bone className="h-3 w-24 max-w-full" />
+                    </div>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-1.5 pt-0.5">
+                    <Bone className="h-4 w-16" />
+                    <Bone className="h-5 w-14 rounded-full" />
                   </div>
                 </div>
-                <div className="flex flex-wrap items-baseline justify-between gap-1.5 pt-0.5">
-                  <span className="num text-[14px] font-semibold">{fmt(r.close, 'usdps')}</span>
-                  {r.change !== null && r.change !== undefined ? (
-                    <ChangePill value={r.change} arrow={false}>{pctSigned(r.change)}</ChangePill>
-                  ) : r.market_cap ? (
-                    <span className="num text-xs text-muted-foreground">{big(r.market_cap)}</span>
-                  ) : null}
-                </div>
-              </Link>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </Section>
       )}
     </div>
@@ -723,8 +744,14 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
                 <MoverList title="Top gainers" rows={movers.up} />
                 <MoverList title="Top losers" rows={movers.down} />
               </div>
+            ) : companies.isLoading ? (
+              <div role="status" aria-busy="true" className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
+                <span className="sr-only">Loading biggest moves…</span>
+                <TableBones rows={6} />
+                <TableBones rows={6} />
+              </div>
             ) : (
-              <Card className="p-4 text-muted-foreground">{companies.isLoading ? 'Loading prices…' : empty ? 'No companies yet.' : 'Prices are not available right now.'}</Card>
+              <Card className="p-4 text-muted-foreground">{empty ? 'No companies yet.' : 'Prices are not available right now.'}</Card>
             )}
           </Section>
         )
@@ -794,7 +821,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
         )}
       </header>
 
-      {isGuestCloud && !editing && <GuestHero companies={companies.data} onSearch={onSearch} />}
+      {isGuestCloud && !editing && <GuestHero companies={companies.data} loading={companies.isLoading} onSearch={onSearch} />}
 
       {empty && !isCloud && <GetStarted />}
 

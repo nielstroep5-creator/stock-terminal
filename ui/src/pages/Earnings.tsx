@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { Empty, H2, HowToRead, Stat } from '@/components/app/bits'
 import { Logo } from '@/components/app/Logo'
+import { Bone, TableBones } from '@/components/app/Skeleton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
@@ -124,7 +125,25 @@ export function EarningsPage() {
     </div>
   )
 
-  if (loading) return <Page title="Earnings"><Card><Empty>Loading…</Empty></Card></Page>
+  if (loading)
+    return (
+      <Page title="Earnings">
+        <div role="status" aria-busy="true" className="flex flex-col gap-5">
+          <span className="sr-only">Loading earnings calendar…</span>
+          <Card className="grid grid-cols-2 gap-4 p-4 md:grid-cols-4">
+            {Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="flex flex-col gap-2">
+                <Bone className="h-3 w-24" />
+                <Bone className="h-7 w-16" />
+                <Bone className="h-3 w-32 max-w-full" />
+              </div>
+            ))}
+          </Card>
+          <Bone className="h-[260px] w-full rounded-xl" />
+          <TableBones rows={8} />
+        </div>
+      </Page>
+    )
   if (error || !d || !filtered) {
     const gone = String((error as Error | null)?.message || '').includes('no longer exists')
     return (

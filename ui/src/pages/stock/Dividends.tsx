@@ -3,6 +3,7 @@ import { TriangleAlert } from 'lucide-react'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Card } from '@/components/app/Page'
+import { Bone, TableBones } from '@/components/app/Skeleton'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, FOCUS_SELF, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
@@ -215,7 +216,27 @@ export function Dividends({ t }: { t: string }) {
     }
   }, [d, c])
 
-  if (!d || !top) return <div className="text-muted-foreground">{stored.isError ? 'Could not load the dividends.' : 'Loading…'}</div>
+  if (stored.isError) return <Card className="p-6 text-muted-foreground">Could not load the dividends.</Card>
+  if (!d || !top)
+    return (
+      <div role="status" aria-busy="true" className="flex flex-col gap-5">
+        <span className="sr-only">Loading dividends…</span>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+          {Array.from({ length: 7 }, (_, i) => (
+            <Card key={i} className="flex flex-col gap-2 p-3.5">
+              <Bone className="h-3 w-20" />
+              <Bone className="h-6 w-16" />
+              <Bone className="h-3 w-24" />
+            </Card>
+          ))}
+        </div>
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <Bone className="h-[310px] w-full rounded-xl" />
+          <Bone className="h-[310px] w-full rounded-xl" />
+        </div>
+        <TableBones rows={6} />
+      </div>
+    )
   if (!d.has_dividends) return <Card className="p-10 text-center text-muted-foreground">{t} has not paid a dividend.</Card>
   const g = d.growth ?? {}
   const next = d.next ?? top.next

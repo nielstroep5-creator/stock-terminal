@@ -18,6 +18,7 @@ import type { Settings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import type { AccuracyItem, ChartEvents, CompanyInfo, McapCheck, Peer, Peers, Prices, Range52, Row, Statements } from '@/pages/stock/types'
 import { Logo } from '@/components/app/Logo'
+import { ChartSkeleton } from '@/components/app/Skeleton'
 import { AiOverview } from '@/components/app/AiOverview'
 import { NewsCard } from '@/components/app/News'
 import { IndustryRankCard, sectorPath } from '@/components/app/IndustryRank'
@@ -231,7 +232,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
           </Button>
         </Hint>
       </div>
-      {intra ? <IntradayChart symbol={t} range={range} vs={vs !== 'none' ? vs : undefined} className="h-auto min-h-[320px] flex-1" /> : option ? <EChart option={option} className="h-auto min-h-[320px] flex-1" /> : <div className="flex h-[320px] items-center justify-center text-muted-foreground">{px.isLoading ? 'Loading prices…' : 'No prices for this company.'}</div>}
+      {intra ? <IntradayChart symbol={t} range={range} vs={vs !== 'none' ? vs : undefined} className="h-auto min-h-[320px] flex-1" /> : option ? <EChart option={option} className="h-auto min-h-[320px] flex-1" /> : px.isLoading ? <ChartSkeleton label="Loading prices…" className="h-[320px] flex-1" /> : <div className="flex h-[320px] items-center justify-center text-muted-foreground">No prices for this company.</div>}
     </Card>
   )
 }
@@ -295,6 +296,15 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   const revGrowth: Stat = ['Revenue growth (TTM)', col(m.revenue_yoy, pctSigned(m.revenue_yoy, 1))]
   const common: Stat[] = [['Net income (TTM)', ttm.net_income ? big(ttm.net_income) : '–'], ['EPS (TTM)', signedUsd(ttm.eps_diluted)]]
 
+  const pFfo = v.p_ffo_ttm ?? v.p_ffo ?? m.p_ffo ?? null
+  const ffoPerShare = ttm.ffo_per_share ?? m.ffo_per_share ?? (v.close && pFfo && pFfo > 0 ? v.close / pFfo : null)
+  const isReit = !info.is_bank && !info.is_insurer && (
+    !!info.is_reit ||
+    info.kind === 'reit' ||
+    /^6798$/.test(String(c.sic ?? '')) ||
+    pFfo != null
+  )
+
   let groups: [string, Stat[]][]
   if (info.is_bank) {
     const ptbv = v.close && (m.tangible_book_value_per_share ?? 0) > 0 ? v.close / (m.tangible_book_value_per_share as number) : null
@@ -312,6 +322,29 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
         ...(/^63[35]/.test(String(c.sic ?? '')) ? [[<Hint key="l" label="Claims and losses divided by premiums earned. Lower is better."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Loss ratio</span></Hint>, fmt(m.loss_ratio, 'pct')] as Stat] : [])]],
       ['Growth', [revGrowth, ['Premium growth (TTM)', col(m.premiums_earned_yoy, pctSigned(m.premiums_earned_yoy, 1))], ...estGrowth]],
       ['Balance and dividend', [divYield, beta]],
+    ]
+  } else if (isReit) {
+    const pFfoStat: Stat = [
+      <Hint key="pffo" label="Price divided by funds from operations (FFO) per share, last 12 months. For REITs, P/FFO is more meaningful than GAAP P/E because real-estate depreciation depresses net income.">
+        <span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">P/FFO (TTM)</span>
+      </Hint>,
+      fmt(pFfo, 'x'),
+    ]
+    groups = [
+      ['Valuation', [
+        mcap,
+        ['Enterprise value', v.enterprise_value ? big(v.enterprise_value) : '–'],
+        pFfoStat,
+        ...(ffoPerShare != null ? [['FFO / share (TTM)', signedUsd(ffoPerShare)] as Stat] : []),
+        ['P/S (TTM)', fmt(v.ps_ttm, 'x')],
+        ['P/OCF (TTM)', fmt(v.pocf_ttm, 'x')],
+        ['EV/EBITDA', fmt(v.ev_ebitda_ttm, 'x')],
+        ['P/B', fmt(v.pb, 'x')],
+        ...(pFfo == null ? [['P/E (TTM)', fmt(v.pe_ttm, 'x')] as Stat] : []),
+      ]],
+      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, [<Hint key="fcf" label="Cash from operations minus what was spent on property and equipment, last 12 months. Money from selling equipment is not counted back, so it can be lower than the company's own free cash flow."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Free cash flow (TTM)</span></Hint>, ttm.fcf ? big(ttm.fcf) : '–'] as Stat, ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
+      ['Growth', [revGrowth, ['EPS growth (TTM)', col(m.eps_diluted_yoy, pctSigned(m.eps_diluted_yoy, 1))], ...estGrowth]],
+      ['Balance and dividend', [netCash(m.net_cash), divYield, beta]],
     ]
   } else {
     groups = [
@@ -674,9 +707,10 @@ function ValuationBand({ t, info }: { t: string; info: CompanyInfo }) {
   const q = useQuery({ queryKey: ['company', t, 'valuation'], queryFn: () => api.get<ValuationData>(`/api/valuation/${t}?live=1`), enabled: info.has_prices, retry: false })
   const rows = useMemo(() => {
     if (!q.data) return []
-    const order = info.is_bank ? ['pe_ttm', 'pb', 'ps_ttm'] : BAND_FIELDS.map(([k]) => k)
+    const isReit = !info.is_bank && !info.is_insurer && (!!info.is_reit || info.kind === 'reit' || /^6798$/.test(String(info.company.sic ?? '')) || info.valuation?.p_ffo_ttm != null || info.valuation?.p_ffo != null)
+    const order = info.is_bank ? ['pe_ttm', 'pb', 'ps_ttm'] : isReit ? ['p_ffo_ttm', 'ps_ttm', 'ev_ebitda_ttm', 'pb', 'pe_ttm'] : BAND_FIELDS.map(([k]) => k)
     return order.map((k) => [k, BAND_FIELDS.find(([f]) => f === k)![1], band(q.data!, k)] as const).filter((r) => r[2]).slice(0, 3)
-  }, [q.data, info.is_bank])
+  }, [q.data, info.is_bank, info.is_insurer, info.is_reit, info.kind, info.company.sic, info.valuation?.p_ffo_ttm, info.valuation?.p_ffo])
   if (!rows.length) return null
   const x = (v: number) => (v.toFixed(v >= 100 ? 0 : 1) + 'x')
   return (
