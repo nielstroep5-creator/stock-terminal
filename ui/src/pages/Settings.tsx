@@ -41,6 +41,7 @@ const ROWS: Row[] = [
   { id: 'density', section: 'appearance', name: 'Density', desc: 'Comfortable: larger table text and rows, easier to read. Compact: smaller text and tighter rows, more numbers on screen.' },
   { id: 'palette', section: 'appearance', name: 'Up and down colours', desc: 'Green and red, or blue and orange (easier to tell apart with red-green colour blindness). Changes always show a + or − sign as well.' },
   { id: 'page_width', section: 'appearance', name: 'Page width', desc: 'Use the whole window, or a narrower column in the middle.' },
+  { id: 'single_keys', section: 'appearance', name: 'One-key shortcuts', desc: 'Keys like / (search), ? (all shortcuts), 1-9 (tabs), T (theme), D (density) and [ ] (previous / next stock). Turn off if you use speech input or press keys by accident. Ctrl+K always works.' },
   { id: 'show_logos', section: 'appearance', name: 'Company logos', desc: 'Show the logo next to the ticker. Downloaded once per company; without one you just see the ticker.' },
   { id: 'logo_style', section: 'appearance', name: 'Logo style', desc: 'Logos as they are, on a dark tile like app icons, or on a tile or circle in the page colour.' },
   { id: 'price_range', section: 'charts', name: 'Range when a chart opens', desc: 'You can always change it on the chart itself.' },
@@ -521,6 +522,8 @@ function Control({ id, aiEnabled }: { id: string; aiEnabled: boolean }) {
           ]}
         />
       )
+    case 'single_keys':
+      return <Switch aria-label="One-key shortcuts" checked={settings.single_keys} onCheckedChange={set('single_keys')} />
     case 'page_width':
       return (
         <Segmented

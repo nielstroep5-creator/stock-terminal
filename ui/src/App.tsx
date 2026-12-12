@@ -104,8 +104,9 @@ export default function App() {
       >
         Skip to content
       </button>
-      <Sidebar mobileOpen={menuOpen} onMobileClose={closeMenu} />
-      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
+      <Sidebar mobileOpen={menuOpen} onMobileClose={closeMenu} onSearch={openSearch} />
+      {/* the full-screen menu on phones makes the page behind it inert (no focus or clicks leaking through) */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip" inert={menuOpen || undefined} aria-hidden={menuOpen || undefined}>
         <Topbar onSearch={openSearch} onMenu={openMenu} />
         <AuthErrorBanner />
         <PageError>

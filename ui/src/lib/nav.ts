@@ -1,26 +1,49 @@
 import { Bell, Briefcase, CalendarDays, ChartLine, HeartPulse, Home, Layers, ListFilter, Receipt, Shapes, Star } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
-export type NavItem = { to: string; label: string; icon: LucideIcon; /** other paths that light up this item */ also?: string[]; /** shown indented under the item above */ sub?: boolean; /** more words the search finds it by */ words?: string }
+export type NavGroup = 'home' | 'markets' | 'research' | 'mine'
+export type NavItem = {
+  to: string
+  label: string
+  icon: LucideIcon
+  /** other paths that light up this item */
+  also?: string[]
+  /** shown indented under the item above */
+  sub?: boolean
+  /** more words the search finds it by */
+  words?: string
+  /** the sidebar group it is shown in (blueprint §2.1) */
+  group?: NavGroup
+  /** a personal page: needs sign-in on the website */
+  personal?: boolean
+  /** only for admins on the website (always shown in local mode) */
+  admin?: boolean
+}
 
-// The main pages, in the order of the sidebar. Also offered in the search palette.
+export const GROUP_LABEL: Record<NavGroup, string> = { home: '', markets: 'Markets', research: 'Research', mine: 'My Tenkra' }
+
+// The main pages, in the order of the sidebar (grouped). Also offered in the search palette.
 export const NAV: NavItem[] = [
-  { to: '/', label: 'Home', icon: Home },
-  { to: '/portfolio', label: 'Portfolio', icon: Briefcase, words: 'holdings positions trades buys sells broker import csv degiro trading 212 dividends received allocation' },
-  { to: '/tax', label: 'Tax', icon: Receipt, sub: true, words: 'box 3 tax return 1 january wealth' },
-  { to: '/watchlist', label: 'Watchlist', icon: Star, words: 'favourites favorites lists follow' },
-  { to: '/earnings', label: 'Earnings', icon: CalendarDays, sub: true, words: 'earnings calendar results dates surprises beat miss estimates reporting' },
+  { to: '/', label: 'Home', icon: Home, group: 'home', words: 'markets overview indexes movers' },
+  { to: '/sectors', label: 'Sectors & industries', icon: Shapes, group: 'markets', words: 'sector industry industries median margins valuation rank peers groups' },
+  { to: '/earnings', label: 'Earnings calendar', icon: CalendarDays, group: 'markets', words: 'earnings calendar results dates surprises beat miss estimates reporting' },
   // the Screener is also the list of all companies (the old Companies page)
-  { to: '/screener', label: 'Screener', icon: ListFilter, also: ['/load', '/companies'], words: 'find filter screen all companies p/e pe ratio valuation cheap dividend yield growth margin roic return export' },
-  { to: '/sectors', label: 'Sectors', icon: Shapes, sub: true, words: 'sector industry industries median margins valuation rank peers groups' },
-  { to: '/data-health', label: 'Data health', icon: HeartPulse, sub: true, words: 'data quality checks warnings missing numbers' },
-  { to: '/etfs', label: 'ETFs', icon: Layers, also: ['/etf'], words: 'funds index trackers etf holdings expense ratio' },
-  { to: '/compare', label: 'Compare', icon: ChartLine, words: 'chart side by side companies metrics revenue growth versus vs' },
+  { to: '/screener', label: 'Screener', icon: ListFilter, group: 'research', also: ['/load', '/companies'], words: 'find filter screen all companies p/e pe ratio valuation cheap dividend yield growth margin roic return export' },
+  { to: '/compare', label: 'Compare', icon: ChartLine, group: 'research', words: 'chart side by side companies metrics revenue growth versus vs' },
+  { to: '/etfs', label: 'ETFs', icon: Layers, group: 'research', also: ['/etf'], words: 'funds index trackers etf holdings expense ratio' },
+  { to: '/watchlist', label: 'Watchlist', icon: Star, group: 'mine', personal: true, words: 'favourites favorites lists follow' },
+  { to: '/portfolio', label: 'Portfolio', icon: Briefcase, group: 'mine', personal: true, words: 'holdings positions trades buys sells broker import csv degiro trading 212 dividends received allocation' },
+  { to: '/tax', label: 'Tax', icon: Receipt, group: 'mine', sub: true, personal: true, words: 'box 3 tax return 1 january wealth' },
+  { to: '/alerts/list', label: 'Alerts', icon: Bell, group: 'mine', personal: true, also: ['/alerts'], words: 'notifications bell' },
 ]
 
-// Pages that are not in the sidebar but that the search palette finds (the bell in the top bar opens Alerts).
+// Shown at the bottom of the sidebar, under Settings.
+export const NAV_FOOT: NavItem[] = [
+  { to: '/data-health', label: 'Data health', icon: HeartPulse, admin: true, words: 'data quality checks warnings missing numbers' },
+]
+
+// Pages that are not in the sidebar but that the search palette finds.
 export const SEARCH_PAGES: NavItem[] = [
-  { to: '/alerts/list', label: 'Alerts', icon: Bell, words: 'notifications bell' },
   { to: '/alerts/rules', label: 'Alert rules and price limits', icon: Bell, words: 'price limit quiet hours phone ntfy daily move' },
 ]
 

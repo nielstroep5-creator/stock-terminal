@@ -14,6 +14,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { big, fmt, niceName, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
+import { fromList } from '@/lib/stocklist'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
 
 // Sector and industry pages (stockterminal/sectors.py): every sector and industry with its companies, the median
@@ -207,7 +208,10 @@ function CompaniesTable({ g, cols, ranks }: { g: Group; cols: Metric[]; ranks: b
         </thead>
         <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
           {sorted.map((r, i) => (
-            <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => nav(`/stock/${r.ticker}`)}>
+            <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => {
+              fromList(sorted.map((x) => x.ticker), g.industry ?? g.sector)
+              nav(`/stock/${r.ticker}`)
+            }}>
               <td>
                 <div className="flex items-center gap-2">
                   <span className="num w-6 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>

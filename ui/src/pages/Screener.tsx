@@ -16,6 +16,7 @@ import { useAuth } from '@/lib/auth'
 import { big, day, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
+import { fromList } from '@/lib/stocklist'
 import { cn, copyRows, MOD, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
 import { TableSkeleton } from '@/components/app/Skeleton'
@@ -482,7 +483,10 @@ export function ScreenerPage() {
             </thead>
             <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
               {hits.slice(0, limit).map((r, i) => (
-                <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => nav(`/stock/${r.ticker}`)}>
+                <tr key={r.ticker} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => {
+                  fromList(hits.map((h) => h.ticker), 'Screener')
+                  nav(`/stock/${r.ticker}`)
+                }}>
                   <td className="max-w-[130px] sm:max-w-none">
                     <div className="flex max-w-[110px] items-center gap-1.5 sm:max-w-none sm:gap-2">
                       <span className="num hidden w-6 shrink-0 text-right text-xs text-muted-foreground sm:inline">{i + 1}</span>
