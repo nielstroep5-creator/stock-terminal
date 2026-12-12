@@ -152,7 +152,7 @@ function TaxBody() {
           </div>
         </div>
       )}
-      <Card className="p-4">
+      <Card className="p-card">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-semibold">{y}: {R.system === 'forfait' ? 'fictitious return (forfait) with tegenbewijs' : 'capital gains tax (vermogenswinstbelasting)'}</h2>
           <span className={cn('rounded-md px-2 py-0.5 text-xs font-medium', STATUS_CLS[R.status])}>{d.status[R.status]}</span>
@@ -233,7 +233,7 @@ function Forfait({ d, y, R, Y, m, ms, onBlocks }: { d: Tax; y: number; R: Rule; 
   return (
     <>
       <div className="grid items-start gap-4 lg:grid-cols-2">
-        <Card className="p-4">
+        <Card className="p-card">
           <H2>{W.outside} on 1 January {y}</H2>
           <div className="grid gap-3 sm:grid-cols-2">
             <MoneyField label={own ? 'Savings (bank) and broker cash' : 'Savings (bank)'} value={savings} onChange={(v) => setPref('tax', `${y}_savings`, v)} />
@@ -254,7 +254,7 @@ function Forfait({ d, y, R, Y, m, ms, onBlocks }: { d: Tax; y: number; R: Rule; 
             {isCloud ? 'Stored privately in your account.' : 'Kept on this computer only.'} Ask the Belastingdienst or check your annual statement if you are unsure how your broker cash counts.
           </p>
         </Card>
-        <Card className="p-4">
+        <Card className="p-card">
           <H2>Box 3 on the forfait, {y}</H2>
           <Kv label={W.held}>{m(Y.start_value)}</Kv>
           {!own && <Kv label="Trading 212 cash on 1 Jan">{m(Y.cash_start)}</Kv>}
@@ -268,7 +268,7 @@ function Forfait({ d, y, R, Y, m, ms, onBlocks }: { d: Tax; y: number; R: Rule; 
         </Card>
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-2">
-        <Card className="p-4">
+        <Card className="p-card">
           <H2>Actual return vs the forfait</H2>
           <Kv label="Holdings on 1 Jan">{m(Y.start_value)}</Kv>
           <Kv label={`Holdings ${end}`}>{m(Y.end_value)}</Kv>
@@ -287,7 +287,7 @@ function Forfait({ d, y, R, Y, m, ms, onBlocks }: { d: Tax; y: number; R: Rule; 
           </div>
           <p className="mt-2 text-xs text-muted-foreground">Actual return = value at the end − value at the start − bought + sold + dividends (gross){own ? '' : ' + interest'}; unrealised gains count, as in the tegenbewijsregeling.</p>
         </Card>
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <H2>Dividends {y}</H2>
           {Dv.gross && !d.withheld_known ? (
             <>
@@ -321,7 +321,7 @@ function Forfait({ d, y, R, Y, m, ms, onBlocks }: { d: Tax; y: number; R: Rule; 
           )}
         </Card>
       </div>
-      <Card className="p-4">
+      <Card className="p-card">
         <H2 side={Y.realised.length ? <span className={cn('text-[15px] font-semibold', tone(Y.realised_total))}>{ms(Y.realised_total)}</span> : undefined}>Realised gains {y}</H2>
         {Y.realised.length ? (
           <>
@@ -377,7 +377,7 @@ function Gains({ d, y, R, m, ms, onBlocks }: { d: Tax; y: number; R: Rule } & Fn
   const unreal = d.value_now - d.cost_now
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
-      <Card className="p-4">
+      <Card className="p-card">
         <H2 side={<Segmented label="Which year's numbers" value={String(base)} onChange={(v) => setPref('state', 'taxBase', v)} options={ys.map((x) => ({ value: String(x), label: String(x) }))} />}>Example: {y} rules on your {base} numbers</H2>
         <Kv label="Realised gains (shares sold)"><span className={tone(Y.realised_total)}>{ms(Y.realised_total)}</span></Kv>
         <Kv label="Dividends (gross)">{m(Y.dividends.gross)}</Kv>
@@ -388,7 +388,7 @@ function Gains({ d, y, R, m, ms, onBlocks }: { d: Tax; y: number; R: Rule } & Fn
         {taxable < 0 && result < 0 && <p className="mt-2 text-xs text-muted-foreground">A loss: under the proposal it can be set off against later years (the part above {m(R.loss_threshold!)} a year).</p>}
         <p className="mt-2 text-xs text-muted-foreground">Unrealised gains are not taxed here: only when you sell. Your own savings interest and other investments outside {d.source === 'own' ? 'your trades' : 'Trading 212'} would count too. {d.withheld_known ? `Dividend tax withheld (${m(Y.dividends.withheld)} in ${base}) can usually still be settled.` : 'Dividend tax withheld (on your broker\'s statement) can usually still be settled.'}</p>
       </Card>
-      <Card className="p-4">
+      <Card className="p-card">
         <H2>What changes for you</H2>
         <Kv label="Your holdings now">{m(d.value_now)}</Kv>
         <Kv label="Unrealised gain now"><span className={tone(unreal)}>{ms(unreal)}</span></Kv>

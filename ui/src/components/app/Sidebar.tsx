@@ -80,9 +80,9 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: { mobileOpen?: bo
           collapsed ? 'w-[57px]' : 'w-52',
         )}
       >
-        <Link to="/" aria-label="Stock Terminal, Home" className={cn('mb-3 flex h-9 items-center gap-2 whitespace-nowrap px-2 text-[15px] font-bold', collapsed && 'justify-center px-0')}>
+        <Link to="/" aria-label="Tenkra, Home" className={cn('mb-3 flex h-9 items-center gap-2 whitespace-nowrap px-2 text-[15px] font-bold', collapsed && 'justify-center px-0')}>
           <img src="/static/logo.svg" alt="" className="size-6 shrink-0" />
-          {!collapsed && 'Stock Terminal'}
+          {!collapsed && 'Tenkra'}
           {!collapsed && testCopy && (
             <Hint label="This is the test copy (code folder), not the installed app. Its data is separate: see Settings, Data folder.">
               <span className="rounded border border-flag/50 bg-flag/10 px-1 py-px text-[10px] font-semibold text-flag">TEST</span>
@@ -117,9 +117,9 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: { mobileOpen?: bo
           <button type="button" aria-label="Close navigation menu" onClick={onMobileClose} className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" />
           <aside className="relative z-10 flex h-full w-64 max-w-[82vw] flex-col gap-1 border-r bg-panel p-3 shadow-xl">
             <div className="mb-2 flex h-9 items-center justify-between px-1">
-              <Link to="/" onClick={onMobileClose} aria-label="Stock Terminal, Home" className="flex items-center gap-2 text-[15px] font-bold">
+              <Link to="/" onClick={onMobileClose} aria-label="Tenkra, Home" className="flex items-center gap-2 text-[15px] font-bold">
                 <img src="/static/logo.svg" alt="" className="size-6 shrink-0" />
-                Stock Terminal
+                Tenkra
               </Link>
               <button
                 type="button"

@@ -3463,47 +3463,47 @@ NEW_UI = STATIC / "new" / "index.html"     # the new design: built from ui/ (npm
 
 _PAGE_META = {
     "": (
-        "Stock Terminal — SEC Financials, Valuation & Research",
+        "Tenkra — SEC Financials, Valuation & Research",
         "Explore SEC-backed financial statements, valuation, segments, earnings, and AI overviews across US stocks and ETFs.",
     ),
     "screener": (
-        "Stock Screener — Filter US Stocks | Stock Terminal",
+        "Stock Screener — Filter US Stocks | Tenkra",
         "Filter and rank US companies by valuation, growth, margins, ROIC, dividends, and balance-sheet strength.",
     ),
     "compare": (
-        "Compare Stocks & ETFs Side by Side | Stock Terminal",
+        "Compare Stocks & ETFs Side by Side | Tenkra",
         "Chart revenue, margins, valuation multiples, and price performance side by side.",
     ),
     "earnings": (
-        "Earnings Calendar — Upcoming & Recent Results | Stock Terminal",
+        "Earnings Calendar — Upcoming & Recent Results | Tenkra",
         "Track upcoming earnings dates, analyst estimates, EPS and revenue surprises, and post-earnings moves.",
     ),
     "sectors": (
-        "Sectors & Industries | Stock Terminal",
+        "Sectors & Industries | Tenkra",
         "Compare sector and industry medians for valuation, growth, profitability, and returns.",
     ),
     "etfs": (
-        "ETFs — Fees, Returns & Holdings | Stock Terminal",
+        "ETFs — Fees, Returns & Holdings | Tenkra",
         "Compare index and sector ETFs by expense ratio, total return, assets, yield, and holdings.",
     ),
     "watchlist": (
-        "Watchlists | Stock Terminal",
+        "Watchlists | Tenkra",
         "Track live prices, valuation, earnings dates, and notes across your stock watchlists.",
     ),
     "portfolio": (
-        "Portfolio | Stock Terminal",
+        "Portfolio | Tenkra",
         "Track holdings, allocation, performance, dividends, and sector exposure.",
     ),
     "alerts": (
-        "Alerts | Stock Terminal",
+        "Alerts | Tenkra",
         "Price targets, big daily moves, earnings releases, and dividend notifications.",
     ),
     "tax": (
-        "Tax Overview | Stock Terminal",
+        "Tax Overview | Tenkra",
         "Annual portfolio valuation and dividend summaries.",
     ),
     "settings": (
-        "Settings | Stock Terminal",
+        "Settings | Tenkra",
         "Display preferences, account settings, and notifications.",
     ),
 }
@@ -3549,7 +3549,7 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
             )
             canonical = f"{origin}{clean}"
         return (
-            "Stock Terminal — Private Preview",
+            "Tenkra — Private Preview",
             "Private preview workspace. Sign in with an authorized Google account to continue.",
             canonical,
         )
@@ -3558,7 +3558,7 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
 
     title, desc = _PAGE_META.get(
         "" if head == "new" else head,
-        ("Stock Terminal", "SEC-backed financials, valuation, segments, earnings, and AI overviews for US stocks and ETFs."),
+        ("Tenkra", "SEC-backed financials, valuation, segments, earnings, and AI overviews for US stocks and ETFs."),
     )
 
     if head == "stock" and len(parts) >= 2:
@@ -3589,9 +3589,9 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
                         close = None
                 tab_label = _STOCK_TAB_LABELS.get(tab)
                 if tab_label:
-                    title = f"{name} ({ticker}) {tab_label} — Stock Terminal"
+                    title = f"{name} ({ticker}) {tab_label} — Tenkra"
                 else:
-                    title = f"{name} ({ticker}) — Financials, Valuation & AI Overview | Stock Terminal"
+                    title = f"{name} ({ticker}) — Financials, Valuation & AI Overview | Tenkra"
                 bits = []
                 if close is not None:
                     bits.append(f"${float(close):,.2f}")
@@ -3601,10 +3601,10 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
                 if sector:
                     bits.append(sector)
                 lead = f"{name} ({ticker}" + (f", {', '.join(bits)}" if bits else "") + ")"
-                desc = f"{lead} — SEC financial statements, ratios, valuation, segments, earnings, and AI overview on Stock Terminal."
+                desc = f"{lead} — SEC financial statements, ratios, valuation, segments, earnings, and AI overview on Tenkra."
             else:
-                title = f"{ticker} — Stock Terminal"
-                desc = f"Research {ticker} financial statements, valuation, earnings, and metrics on Stock Terminal."
+                title = f"{ticker} — Tenkra"
+                desc = f"Research {ticker} financial statements, valuation, earnings, and metrics on Tenkra."
     elif head == "etf" and len(parts) >= 2:
         raw_ticker = re.sub(r"[^A-Za-z0-9.\-]", "", parts[1]).upper()[:12]
         ticker = _resolve_ticker(raw_ticker)
@@ -3619,13 +3619,13 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
                 name = row[0].get("name") or ticker
                 cat = row[0].get("category") or ""
                 er = row[0].get("expense_ratio")
-                title = f"{name} ({ticker}) — ETF Holdings, Fees & Performance | Stock Terminal"
+                title = f"{name} ({ticker}) — ETF Holdings, Fees & Performance | Tenkra"
                 bits = [b for b in (cat, f"{float(er) * 100:.2f}% expense ratio" if er is not None else "") if b]
                 lead = f"{name} ({ticker}" + (f", {', '.join(bits)}" if bits else "") + ")"
-                desc = f"{lead} — ETF holdings, sector weights, fees, dividends, and total returns on Stock Terminal."
+                desc = f"{lead} — ETF holdings, sector weights, fees, dividends, and total returns on Tenkra."
             else:
-                title = f"{ticker} ETF — Stock Terminal"
-                desc = f"Research {ticker} ETF holdings, fees, dividends, and performance on Stock Terminal."
+                title = f"{ticker} ETF — Tenkra"
+                desc = f"Research {ticker} ETF holdings, fees, dividends, and performance on Tenkra."
 
     canonical = clean
     if request is not None:
@@ -3643,9 +3643,15 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
 def _page(html, request: Request | None = None, path: str = "/"):
     from fastapi.responses import HTMLResponse
     if not config.is_cloud() or auth.current_user_id():
-        theme = settings.read()["theme"]
+        saved = settings.read()
+        theme = saved["theme"]
         if theme in ("light", "dark"):           # set the saved theme before the page draws, so it never flashes
             html = html.replace('data-theme="light"', f'data-theme="{theme}"', 1)
+        # same for the table density and the up/down colours (guests get theirs from the pre-paint script)
+        if saved.get("density") in settings.CHOICES["density"]:
+            html = html.replace('data-density="comfortable"', f'data-density="{saved["density"]}"', 1)
+        if saved.get("palette") in settings.CHOICES["palette"]:
+            html = html.replace('data-palette="standard"', f'data-palette="{saved["palette"]}"', 1)
     title, desc, canonical = _page_meta(path, request)
     t_esc = html_mod.escape(title, quote=True)
     d_esc = html_mod.escape(desc, quote=True)
@@ -3653,7 +3659,7 @@ def _page(html, request: Request | None = None, path: str = "/"):
     meta_block = (
         f"<title>{t_esc}</title>\n"
         f'    <meta name="description" content="{d_esc}" />\n'
-        f'    <meta property="og:site_name" content="Stock Terminal" />\n'
+        f'    <meta property="og:site_name" content="Tenkra" />\n'
         f'    <meta property="og:type" content="website" />\n'
         f'    <meta property="og:title" content="{t_esc}" />\n'
         f'    <meta property="og:description" content="{d_esc}" />\n'
@@ -3662,7 +3668,9 @@ def _page(html, request: Request | None = None, path: str = "/"):
         f'    <meta name="twitter:title" content="{t_esc}" />\n'
         f'    <meta name="twitter:description" content="{d_esc}" />'
     )
-    html = html.replace("<title>Stock Terminal</title>", meta_block, 1)
+    # the built index.html has one <title>; replace whatever it says (not an exact string), so renaming the app
+    # in ui/index.html can never silently stop the per-page titles and link previews
+    html = re.sub(r"<title>[^<]*</title>", lambda _m: meta_block, html, count=1)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 

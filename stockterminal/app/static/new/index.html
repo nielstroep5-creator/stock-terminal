@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-density="comfortable" data-palette="standard">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Stock Terminal</title>
+    <title>Tenkra</title>
     <style>html{color:#17181c;--lightningcss-light:initial;--lightningcss-dark: ;color-scheme:light;background-color:#fff}html[data-theme=dark],html.dark{color:#ececef;--lightningcss-light: ;--lightningcss-dark:initial;color-scheme:dark;background-color:#0d0e11}body{background-color:inherit;color:inherit;margin:0}</style>
     <script>
       try {
@@ -24,6 +24,13 @@
             }
           }
         }
+        // density and up/down colours: the server sets them for signed-in / local users; guests keep them in browser settings
+        var gs = null;
+        try { gs = JSON.parse(localStorage.getItem('st_guest_settings_v1') || 'null'); } catch (e2) {}
+        var dens = gs && gs.density;
+        if (root.dataset.density === 'comfortable' && (dens === 'compact' || dens === 'comfortable')) root.dataset.density = dens;
+        var pal = gs && gs.palette;
+        if (root.dataset.palette === 'standard' && (pal === 'colorblind' || pal === 'standard')) root.dataset.palette = pal;
         var isDark = theme === 'dark';
         root.dataset.theme = isDark ? 'dark' : 'light';
         root.classList.toggle('dark', isDark);
@@ -31,11 +38,11 @@
         root.style.color = isDark ? '#ececef' : '#17181c';
       } catch (e) {}
     </script>
-    <script type="module" crossorigin src="/static/new/assets/index-FkYKg_iI.js"></script>
-    <link rel="modulepreload" crossorigin href="/static/new/assets/segmented-DNK-hD89.js">
-    <link rel="stylesheet" crossorigin href="/static/new/assets/index-C7je1ZMs.css">
+    <script type="module" crossorigin src="/static/new/assets/index-Ds2rNE4t.js"></script>
+    <link rel="modulepreload" crossorigin href="/static/new/assets/segmented-B0WSy_zU.js">
+    <link rel="stylesheet" crossorigin href="/static/new/assets/index-DNJ11Pmq.css">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"></div>
   </body>
 </html>

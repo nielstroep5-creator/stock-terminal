@@ -108,7 +108,7 @@ export function AiOverview({ ticker }: { ticker: string }) {
   const limitReached = isCloud && canUsePersonal && aiQuota !== null && aiQuota.remaining <= 0
 
   return (
-    <Card className="flex flex-col gap-3 p-4">
+    <Card className="flex flex-col gap-3 p-card">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
         <div className="flex items-center gap-2">
           <Sparkles className="size-4 text-primary" />
@@ -263,7 +263,7 @@ export function AiOverview({ ticker }: { ticker: string }) {
           )}
 
           <p className="border-t pt-2 text-xs text-muted-foreground">
-            Generated from Stock Terminal&apos;s stored financials, valuation, analyst estimates and news. Not investment advice.
+            Generated from Tenkra&apos;s stored financials, valuation, analyst estimates and news. Not investment advice.
           </p>
         </div>
       )}

@@ -171,7 +171,7 @@ export function UpdatePrompt() {
       <DialogContent className="max-w-lg p-6">
         <span className="mb-3 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Download className="size-5" /></span>
         <DialogTitle className="text-lg font-semibold">Update available</DialogTitle>
-        <DialogDescription className="sr-only">A newer version of Stock Terminal is available.</DialogDescription>
+        <DialogDescription className="sr-only">A newer version of Tenkra is available.</DialogDescription>
         <div className="mt-2">
           <UpdateBody info={info} onDone={() => setClosed(true)} />
         </div>

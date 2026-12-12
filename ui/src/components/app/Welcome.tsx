@@ -28,7 +28,7 @@ export function Welcome() {
     <Dialog open={open} onOpenChange={(o) => !o && setLater(true)}>
       <DialogContent className="max-w-md p-6">
         <span className="mb-3 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground"><ChartLine className="size-5" /></span>
-        <DialogTitle className="text-lg font-semibold">Welcome to Stock Terminal</DialogTitle>
+        <DialogTitle className="text-lg font-semibold">Welcome to Tenkra</DialogTitle>
         <DialogDescription className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
           Enter your email so the app can download company data. The SEC (the US source of all financial reports) asks every tool to include a contact email. It is only sent to the SEC and stored on this computer.
         </DialogDescription>

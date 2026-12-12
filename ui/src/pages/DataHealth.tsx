@@ -53,15 +53,15 @@ export function DataHealthPage() {
       </p>
       {d && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Card className="p-4">
+          <Card className="p-card">
             <div className="text-muted-foreground">Companies checked</div>
             <div className="num text-2xl font-semibold">{d.companies}</div>
           </Card>
-          <Card className="p-4">
+          <Card className="p-card">
             <div className="text-muted-foreground">With an odd number</div>
             <div className="num text-2xl font-semibold">{odd}</div>
           </Card>
-          <Card className="p-4">
+          <Card className="p-card">
             <div className="text-muted-foreground">With a missing line</div>
             <div className="num text-2xl font-semibold">{missing}</div>
           </Card>

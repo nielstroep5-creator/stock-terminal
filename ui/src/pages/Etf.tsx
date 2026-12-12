@@ -391,7 +391,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
     }
   }, [view, c, total, vs, vsPx.data, t, latest])
   return (
-    <Card className="flex min-w-0 flex-col p-4">
+    <Card className="flex min-w-0 flex-col p-card">
       <div className="mb-2 flex flex-wrap items-center gap-2" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
         <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-10 min-w-[38px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" />
         {intra
@@ -486,7 +486,7 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
       {!p && <Card className="p-3 text-[13px] text-muted-foreground">No fund details from Yahoo for {t}: only prices are shown.</Card>}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
         <PriceCard t={t} latest={latest} />
-        <Card className="p-4">
+        <Card className="p-card">
           <H2>Key facts</H2>
           <Kv label="Expense ratio" tip="Yearly cost of the fund, taken from its assets. 0.10% = $1 per $1,000 invested.">{fmt(p?.expense_ratio, 'pct2')}</Kv>
           <Kv label="Assets" tip="Total money invested in the fund.">{p?.total_assets ? '$' + big(p.total_assets) : '–'}</Kv>
@@ -502,7 +502,7 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
         </Card>
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
-        <Card className="p-4">
+        <Card className="p-card">
           <H2>Returns</H2>
           {info.returns.length ? (
             <table className="tbl">
@@ -520,14 +520,14 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
             </table>
           ) : <p className="text-muted-foreground">No price history.</p>}
         </Card>
-        <Card className="p-4">
+        <Card className="p-card">
           <H2 side={<span className="text-xs text-muted-foreground">Total return, dividends reinvested</span>}>Returns per year</H2>
           <YearChart info={info} />
         </Card>
       </div>
       {p && (
         <div className="grid gap-5 lg:grid-cols-2">
-          <Card className="p-4">
+          <Card className="p-card">
             <H2 side={p.holdings_count ? <Link to={`/etf/${t}/holdings`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">All {p.holdings_count.toLocaleString('en-US')} holdings <ArrowRight className="size-3.5" /></Link> : null}>Top 10 holdings</H2>
             {hs.length ? (
               <>
@@ -547,7 +547,7 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
               </>
             ) : <p className="text-muted-foreground">No holdings published.</p>}
           </Card>
-          <Card className="p-4">
+          <Card className="p-card">
             <H2>Sectors</H2>
             {sectors.length ? <Bars items={sectors} color={c.primary} /> : <p className="text-muted-foreground">No sector data.</p>}
             {sectors.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{p.sectors_source === 'own' ? 'Sectors of the holdings in the report, from the company data in your database.' : 'Sector weights from Yahoo Finance.'}</p>}
@@ -560,7 +560,7 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
         </div>
       )}
       <div className="grid gap-5 lg:grid-cols-2">
-        <Card className="p-4">
+        <Card className="p-card">
           <H2 side={d?.frequency ? <span className="text-xs text-muted-foreground">{d.frequency} payouts</span> : null}>Dividends per year</H2>
           <DivChart info={info} />
           {!!d?.recent.length && (
@@ -569,7 +569,7 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
             </div>
           )}
         </Card>
-        <Card className="p-4">
+        <Card className="p-card">
           <H2>Risk</H2>
           {k ? (
             <>
@@ -618,7 +618,7 @@ function EtfHoldings({ t }: { t: string }) {
       return dir === 'desc' ? -cmp : cmp
     })
   }, [d, find, sortK, dir])
-  if (!d) return stored.isError ? <Card className="p-4 text-muted-foreground">Could not load the holdings.</Card> : <TableBones rows={12} />
+  if (!d) return stored.isError ? <Card className="p-card text-muted-foreground">Could not load the holdings.</Card> : <TableBones rows={12} />
   const assetTop = Object.entries(d.assets ?? {}).sort((a, b) => b[1] - a[1])[0]
   const top5 = d.holdings.filter((h) => h.ticker).slice(0, 5).map((h) => `${niceName(h.name)} at ${fmt(h.weight, 'pct')}`)
   const asOf = d.as_of ? day(d.as_of) : ''
@@ -629,11 +629,11 @@ function EtfHoldings({ t }: { t: string }) {
   const stat = (label: string, value: ReactNode) => <div className="flex flex-col gap-0.5"><span className="text-xs text-muted-foreground">{label}</span><span className="num text-[17px] font-semibold">{value}</span></div>
   return (
     <div className="flex flex-col gap-5">
-      <Card className="flex gap-3 p-4 text-[13px]">
+      <Card className="flex gap-3 p-card text-[13px]">
         <Info className="mt-0.5 size-4 shrink-0 text-primary" />
         <p>{t} is {ASSET_WORD[assetTop?.[0] ?? ''] || 'an'} ETF with {d.count.toLocaleString('en-US')} holdings.{top5.length ? ` The largest are ${top5.slice(0, -1).join(', ')}${top5.length > 1 ? ' and ' : ''}${top5[top5.length - 1]}.` : ''}</p>
       </Card>
-      <Card className="grid grid-cols-2 gap-4 p-4 md:grid-cols-3 xl:grid-cols-6">
+      <Card className="grid grid-cols-2 gap-4 p-card md:grid-cols-3 xl:grid-cols-6">
         {stat('Holdings', d.count.toLocaleString('en-US'))}
         {stat('Top 10', fmt(d.top10, 'pct'))}
         {stat('Asset class', assetTop ? (assetTop[0] === 'Stocks' ? 'Equity' : assetTop[0]) : '–')}
@@ -641,7 +641,7 @@ function EtfHoldings({ t }: { t: string }) {
         {stat('Assets', d.total_assets ? '$' + big(d.total_assets) : '–')}
         {stat('P/E', has(d.pe) ? d.pe.toFixed(1) : '–')}
       </Card>
-      <Card className="p-4">
+      <Card className="p-card">
         <H2 side={<Segmented label="Breakdown by" value={bd} onChange={(v) => setPref('state', 'etfBd', v)} options={[{ value: 'sectors', label: 'Sectors' }, { value: 'assets', label: 'Asset class' }, { value: 'countries', label: 'Country' }]} />}>Breakdown</H2>
         {breakdown.length ? <Bars items={breakdown} color={c.primary} unit={(v) => fmt(v, 'pct')} /> : <p className="text-muted-foreground">No data for this breakdown.</p>}
         <p className="mt-3 text-xs text-muted-foreground">{bd === 'sectors' ? (d.sectors_source === 'own' ? 'Sectors of the holdings, from the company data in your database.' : 'Sector weights from Yahoo Finance.') : "From the fund's latest holdings report."}</p>

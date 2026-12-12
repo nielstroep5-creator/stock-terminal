@@ -316,7 +316,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
       </div>
 
       {ld && (
-        <Card className="flex items-start gap-3 p-4 text-[13px]">
+        <Card className="flex items-start gap-3 p-card text-[13px]">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground"><Landmark className="size-4" /></span>
           <div className="min-w-0 flex-1">
             <div className="font-semibold">{t} lends money to its customers, so this DCF works a little differently</div>
@@ -330,7 +330,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         </Card>
       )}
 
-      <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 md:grid-cols-4">
+      <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-card md:grid-cols-4">
         <Stat label="Fair value per share" tip="What one share is worth if free cash flow grows the way you set it, valued at your discount rate." value={m && base > 0 ? money(m.perShare) : '–'} sub={m && base > 0 ? `equity ${usd(m.equity)}` : 'needs positive cash flow'} />
         <Stat label="Price" value={money(price)} sub={d.price_date ? day(d.price_date) : undefined} />
         <Stat
@@ -348,7 +348,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
       </Card>
 
       <div className="grid gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
-        <Card className="flex flex-col gap-3 p-4">
+        <Card className="flex flex-col gap-3 p-card">
           <H2 className="mb-0">Your assumptions</H2>
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
@@ -442,7 +442,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
           {r <= gt && <p className="text-xs text-flag">The discount rate has to be above the long-term growth.</p>}
         </Card>
 
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <H2 side={<span className="text-xs text-muted-foreground">{start === 'earn' ? `Net income + depreciation − capex${lender ? ', after loan growth' : ''}` : [sbc ? 'Free cash flow after stock-based pay' : 'Free cash flow', lender ? 'after credit losses and loan growth' : ''].filter(Boolean).join(' ')} · dashed: worth today</span>}>Free cash flow, past and projected</H2>
           {option ? <EChart option={option} className="h-[300px]" focusPeriod /> : <Empty>Set a discount rate above the long-term growth.</Empty>}
           <div className="mt-3 grid gap-x-6 sm:grid-cols-2">
@@ -458,7 +458,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
 
       {m && base > 0 && (
         <div className="grid gap-5 lg:grid-cols-2">
-          <Card className="min-w-0 p-4">
+          <Card className="min-w-0 p-card">
             <H2>How the value adds up</H2>
             <Kv label="Free cash flow, years 1–10" tip="Each year's projected free cash flow, discounted back to today and added up.">{usd(m.pv)}</Kv>
             <Kv label="After year 10" tip="All free cash flow after year 10 (growing at the long-term rate), worth today. Its share of the total says how much rests on the far future.">

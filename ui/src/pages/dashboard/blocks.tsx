@@ -58,7 +58,7 @@ export function Section({ title, side, children }: { title: ReactNode; side?: Re
 /** What a block that is empty for now will show, only while customizing (outside it the block stays out of sight). */
 export function EditHint({ title, children }: { title?: string; children: ReactNode }) {
   if (!useContext(HomeEditing)) return null
-  const hint = <Card className="p-4 text-[13px] text-muted-foreground">{children}</Card>
+  const hint = <Card className="p-card text-[13px] text-muted-foreground">{children}</Card>
   return title ? <Section title={title}>{hint}</Section> : hint
 }
 
@@ -117,7 +117,7 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
   const title = etf ? name || '' : niceName(row?.name || name || '')
   return (
     <Section title={title && title !== t ? title : t}>
-    <Card className="flex min-w-0 flex-col gap-2 p-4">
+    <Card className="flex min-w-0 flex-col gap-2 p-card">
       <div className="flex items-start gap-2.5">
         <Logo t={t} size={28} />
         <button type="button" onClick={() => nav(to)} className="min-w-0 flex-1 rounded text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
@@ -195,7 +195,7 @@ export function ChartBlock({ name, q }: { name: string; q: string }) {
         </>
       }
     >
-    <Card className="min-w-0 p-4">
+    <Card className="min-w-0 p-card">
       {!shown.length ? (
         <div className="flex h-[200px] items-center justify-center text-muted-foreground">This chart has no companies.</div>
       ) : view === 'price' ? (
@@ -212,7 +212,7 @@ export function ChartBlock({ name, q }: { name: string; q: string }) {
 
 /** Shown when a block points at something that is gone (a deleted watchlist). Only while customizing. */
 export function GoneBlock({ text }: { text: string }) {
-  return <Card className="p-4 text-[13px] text-muted-foreground">{text}</Card>
+  return <Card className="p-card text-[13px] text-muted-foreground">{text}</Card>
 }
 
 export function MoreLink({ to, children }: { to: string; children: React.ReactNode }) {

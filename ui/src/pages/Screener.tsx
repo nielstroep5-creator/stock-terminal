@@ -340,7 +340,7 @@ export function ScreenerPage() {
   if (!rows.length)
     return (
       <Page title="Screener">
-        <Card className="p-4 text-muted-foreground">{stored.isError ? `Could not load the companies: ${stored.error.message}` : <>No companies in your database yet. Add one with the search box ({MOD} K), or load a first set from <Link to="/" className="font-medium text-primary hover:underline">Home, Get started</Link>.</>}</Card>
+        <Card className="p-card text-muted-foreground">{stored.isError ? `Could not load the companies: ${stored.error.message}` : <>No companies in your database yet. Add one with the search box ({MOD} K), or load a first set from <Link to="/" className="font-medium text-primary hover:underline">Home, Get started</Link>.</>}</Card>
       </Page>
     )
 

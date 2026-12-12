@@ -25,6 +25,8 @@ export type Settings = {
   update_check: boolean
   server_url: string
   ai_auto_overview: boolean
+  density: 'comfortable' | 'compact'
+  palette: 'standard' | 'colorblind'
   prefs: Record<string, PrefValue | Record<string, PrefValue>>
 }
 
@@ -45,6 +47,8 @@ const DEFAULT_SETTINGS: Settings = {
   update_check: true,
   server_url: '',
   ai_auto_overview: false,
+  density: 'comfortable',
+  palette: 'standard',
   prefs: {},
 }
 
@@ -247,4 +251,15 @@ export function useApplyTheme(theme: Settings['theme']) {
     media.addEventListener('change', apply)
     return () => media.removeEventListener('change', apply)
   }, [theme])
+}
+
+/** Puts the table density and the up/down colours on the page (`data-density`, `data-palette` on <html>), which
+ *  switch the size tokens and the colour tokens in index.css. The server and the pre-paint script in index.html
+ *  set the same attributes before the first paint, so there is no jump on load. */
+export function useApplyDisplay(density: Settings['density'], palette: Settings['palette']) {
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.density = density === 'compact' ? 'compact' : 'comfortable'
+    root.dataset.palette = palette === 'colorblind' ? 'colorblind' : 'standard'
+  }, [density, palette])
 }

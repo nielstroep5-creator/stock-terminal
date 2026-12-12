@@ -91,7 +91,7 @@ export function Performance({ cur }: { cur: string }) {
 
   const custom = range === 'Custom' && view
   return (
-    <Card className="min-w-0 p-4">
+    <Card className="min-w-0 p-card">
       <H2
         side={
           <>

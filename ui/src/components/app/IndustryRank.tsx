@@ -5,7 +5,7 @@ import { H2 } from '@/components/app/bits'
 import { Card } from '@/components/app/Page'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
-import { fmt, tone } from '@/lib/format'
+import { fmt, signed, tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 // Shared by the sector pages (pages/Sectors.tsx) and the stock page's "Rank in its industry" card, which sits in
@@ -19,8 +19,11 @@ export const sectorPath = (sector: string, industry?: string | null) =>
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
 /** A metric's value, written the same way everywhere on these pages. */
+/** Growth and return columns carry their sign ("+12.3%"), so a change never reads as a level. */
+const SIGNED_KEYS = new Set(['revenue_yoy', 'eps_diluted_yoy', 'revenue_cagr_5y', 'r_1y'])
+
 export function metricText(m: Metric, v: unknown) {
-  return fmt(num(v), m.fmt)
+  return (SIGNED_KEYS.has(m.key) ? signed : fmt)(num(v), m.fmt)
 }
 
 const quarter = (k: number, n: number) => (n < 4 ? 0 : k <= Math.ceil(n / 4) ? 1 : k > n - Math.ceil(n / 4) ? -1 : 0)

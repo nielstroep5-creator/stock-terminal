@@ -32,7 +32,7 @@ function folderExample() {
   return '~/stock-terminal'
 }
 
-const mb = (n: number) => `${Math.round(n / 1e6).toLocaleString()} MB`
+const mb = (n: number) => `${Math.round(n / 1e6).toLocaleString('en-US')} MB`
 
 export function useDataSetup(enabled = true) {
   const about = useAbout()
@@ -85,7 +85,7 @@ export function DataSetupBody({ info, onDone }: { info: DataInfo; onDone?: () =>
       <div className="flex flex-col gap-3">
         <p className="flex items-center gap-2 text-[13px]">
           <CircleCheck className="size-4 text-up" />
-          {w ? `${w.source}: ${w.companies.toLocaleString()} companies ready.` : 'New data ready.'}{' '}
+          {w ? `${w.source}: ${w.companies.toLocaleString('en-US')} companies ready.` : 'New data ready.'}{' '}
           {info.window ? 'Restart the app to use it.' : 'Stop the server and start it again to use it.'}
         </p>
         <p className="text-xs text-muted-foreground">Your current data is kept once as a backup (data/backup). Portfolio, watchlists and alerts stay when you use a starter pack.</p>
@@ -183,7 +183,7 @@ export function DataField() {
   if (!q.data) return null
   return (
     <div className="flex w-full flex-col gap-3">
-      <span className="text-[13px] text-muted-foreground">{q.data.companies.toLocaleString()} companies on this computer</span>
+      <span className="text-[13px] text-muted-foreground">{q.data.companies.toLocaleString('en-US')} companies on this computer</span>
       <div className="rounded-lg border bg-panel p-4">
         <DataSetupBody info={q.data} />
       </div>

@@ -12,7 +12,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { IconToggle } from '@/components/ui/toggle'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
-import { big, dateAxis, day, fmt, money, niceName, pctSigned, tone } from '@/lib/format'
+import { big, dateAxis, day, fmt, money, niceName, pctSigned, signed, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
@@ -200,7 +200,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   }, [px.data, ev.data, range, showEv, c, vs, vsPx.data, t, candles, latest])
 
   return (
-    <Card className="flex min-w-0 flex-col gap-3 p-4" >
+    <Card className="flex min-w-0 flex-col gap-3 p-card" >
       <div className="flex flex-wrap items-center gap-2" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
         <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-10 min-w-[38px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" />
         {(settings.range_change === 'always' || hover) && (
@@ -356,7 +356,7 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   }
 
   return (
-    <Card className="grid grid-cols-1 content-start gap-x-8 gap-y-5 p-4 sm:grid-cols-2">
+    <Card className="grid grid-cols-1 content-start gap-x-8 gap-y-5 p-card sm:grid-cols-2">
       {groups.map(([title, items]) => (
         <div key={title}>
           <div className="mb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</div>
@@ -577,7 +577,7 @@ function About({ info }: { info: CompanyInfo }) {
   ]
   return (
     <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <Card className="p-4">
+      <Card className="p-card">
         <H2>About {niceName(c.name) || c.ticker}</H2>
         <p className={cn('mt-2 leading-relaxed text-muted-foreground', !open && 'line-clamp-4')}>{text}</p>
         {text.length > 420 && (
@@ -586,7 +586,7 @@ function About({ info }: { info: CompanyInfo }) {
           </button>
         )}
       </Card>
-      <Card className="p-4">
+      <Card className="p-card">
         <H2>Profile</H2>
         <div className="mt-2">
           {facts.map(([k, val]) => (
@@ -661,7 +661,7 @@ function PeersCard({ t }: { t: string }) {
                 <td>{r.market_cap ? big(r.market_cap) : '–'}</td>
                 {cols.map((c, k) => (
                   <td key={c.key} className={c.color ? tone(r[c.key] as number | null) : undefined}>
-                    {fmt(r[c.key] as number | null, c.kind)}
+                    {(c.color ? signed : fmt)(r[c.key] as number | null, c.kind)}
                     {i === 0 && ranks[k] && (
                       <span className="ml-1.5 text-[11px] font-normal text-muted-foreground" title={`Rank among these ${all.length} companies (${c.better === 'high' ? 'higher' : 'lower'} is better)`}>
                         #{ranks[k]}
@@ -714,7 +714,7 @@ function ValuationBand({ t, info }: { t: string; info: CompanyInfo }) {
   if (!rows.length) return null
   const x = (v: number) => (v.toFixed(v >= 100 ? 0 : 1) + 'x')
   return (
-    <Card className="p-4">
+    <Card className="p-card">
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <H2>Cheap or expensive against its own past?</H2>
         <Link to={`/stock/${t}/valuation`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
@@ -796,7 +796,7 @@ function QualityCard({ info }: { info: CompanyInfo }) {
   ]
   // One line for an investor; the technical details fold out (and that choice is remembered).
   return (
-    <Card className="p-4">
+    <Card className="p-card">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <H2>Data quality</H2>
         <span className={cn('num rounded-md px-1.5 py-0.5 text-xs font-semibold', qd.score >= 99 ? 'bg-up-bg text-up' : qd.score >= 95 ? 'bg-secondary' : 'bg-down-bg text-down')}>{qd.score.toFixed(1)}%</span>

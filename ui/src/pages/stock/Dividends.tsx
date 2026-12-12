@@ -216,7 +216,7 @@ export function Dividends({ t }: { t: string }) {
     }
   }, [d, c])
 
-  if (stored.isError) return <Card className="p-6 text-muted-foreground">Could not load the dividends.</Card>
+  if (stored.isError) return <Card className="p-card text-muted-foreground">Could not load the dividends.</Card>
   if (!d || !top)
     return (
       <div role="status" aria-busy="true" className="flex flex-col gap-5">
@@ -277,7 +277,7 @@ export function Dividends({ t }: { t: string }) {
           </Head>
           <div className="px-4 pt-1 pb-3">{yearOption && <EChart focusPeriod option={yearOption} className="h-[260px]" />}</div>
         </Card>
-        <Card className="p-4">
+        <Card className="p-card">
           <h2 className="text-[15px] font-semibold">Dividend growth</h2>
           <div className="mt-2">
             {growthRows.map(([k, v]) => (

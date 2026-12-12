@@ -45,12 +45,12 @@ export function AllocationTab() {
         {d.bench_label && <span className="text-muted-foreground">Difference in percentage points</span>}
       </div>
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="p-4"><H2>Sector</H2><AlBars rows={d.dims.sector ?? []} color={c.series[0]} /></Card>
-        <Card className="p-4">
+        <Card className="p-card"><H2>Sector</H2><AlBars rows={d.dims.sector ?? []} color={c.series[0]} /></Card>
+        <Card className="p-card">
           <H2 side={<Segmented label="Region or country" value={where} onChange={(v) => setPref('state', 'alWhere', v)} options={[{ value: 'region', label: 'Region' }, { value: 'country', label: 'Country' }]} />}>Where</H2>
           <AlBars rows={d.dims[where] ?? []} color={c.series[0]} />
         </Card>
-        <Card className="p-4">
+        <Card className="p-card">
           <H2 side={<Segmented label="Which currency" value={curDim === 'currency' ? 'under' : 'trade'} onChange={(v) => setPref('state', 'alCur', v)} options={[{ value: 'under', label: 'Underlying' }, { value: 'trade', label: 'Trading' }]} />}>Currency</H2>
           <AlBars rows={d.dims[curDim] ?? []} color={c.series[0]} />
         </Card>
@@ -138,14 +138,14 @@ export function XrayTab() {
   ].filter(Boolean).join(' · ')
   return (
     <div className="flex flex-col gap-4">
-      <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 md:grid-cols-4">
+      <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-card md:grid-cols-4">
         <Stat label="Companies you own" tip="Every company you hold, yourself or inside an ETF." value={S.companies.toLocaleString('en-US')} sub={`${etfs.length} ETF${etfs.length === 1 ? '' : 's'} looked through`} />
         <Stat label="Acts like" tip="1 / sum of squared weights per company. Many tiny positions add little spread; a few big ones dominate." value={has(S.effective) ? `${S.effective.toFixed(0)} equal` : '–'} sub="companies (effective number)" />
         <Stat label="Top 10 companies" value={p1(S.top10)} sub="of your invested money" />
         <Stat label="Direct shares" value={p1(S.direct)} sub={`ETFs ${p1(1 - S.direct)}`} />
       </Card>
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <H2 side={<Segmented label="Show as" value={money ? 'money' : 'pct'} onChange={(v) => setPref('state', 'xrUnit', v)} options={[{ value: 'pct', label: '%' }, { value: 'money', label: CUR_SYM[d.account_currency] ?? d.account_currency }]} />}>Your real positions</H2>
           <div className="mb-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm" style={{ background: col.direct }} /> Direct</span>
@@ -183,7 +183,7 @@ export function XrayTab() {
           </div>
         </Card>
         <div className="flex flex-col gap-4">
-          <Card className="p-4">
+          <Card className="p-card">
             <H2>Bought twice</H2>
             <p className="mb-2 text-xs text-muted-foreground">Shares you hold yourself and also through ETFs: your real position is bigger than the holdings list shows.</p>
             {d.double?.length ? (
@@ -204,7 +204,7 @@ export function XrayTab() {
             )}
           </Card>
           {!!d.overlap?.length && (
-            <Card className="p-4">
+            <Card className="p-card">
               <H2>Overlap between your ETFs</H2>
               {d.overlap.map((o) => (
                 <div key={o.a + o.b} className="py-1.5 text-[13px]">
@@ -218,7 +218,7 @@ export function XrayTab() {
         </div>
       </div>
       {pick && (
-        <Card className="p-4">
+        <Card className="p-card">
           <H2 side={etfs.length > 1 ? <Segmented label="Which ETF" value={pick.id} onChange={(v) => setPref('state', 'xrEtf', v)} options={etfs.map((e) => ({ value: e.id, label: short(e) }))} /> : undefined}>Inside {etfs.length > 1 ? 'your ETFs' : pick.name}</H2>
           <div className="grid gap-x-8 gap-y-1.5 md:grid-cols-2">
             {pick.top.map((t, i) => (
@@ -415,7 +415,7 @@ export function AnalysisTab() {
   return (
     <div className="flex flex-col gap-4">
       <div className="grid items-start gap-4 lg:grid-cols-2">
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <H2>Your portfolio as one company</H2>
           <table className="tbl tight">
             <thead><tr><th><span className="sr-only">Name</span></th><th>Yours</th><th>{d.bench_label}</th><th>Covers</th></tr></thead>
@@ -435,7 +435,7 @@ export function AnalysisTab() {
           </table>
           <HowToRead className="mt-3">From Yahoo for every holding. ETFs count with their own P/E and yield; growth and margins are about your shares only ("Covers" = the part of your portfolio a figure is based on).</HowToRead>
         </Card>
-        <Card className="p-4">
+        <Card className="p-card">
           <H2>Risk</H2>
           {!R ? (
             <p className="text-[13px] text-muted-foreground">Not enough price history yet for the risk numbers (needs about 3 months).</p>
@@ -458,7 +458,7 @@ export function AnalysisTab() {
         </Card>
       </div>
       {R && (
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <H2 side={<span className="text-xs text-muted-foreground">A year of daily prices, today's weights</span>}>Where your risk comes from</H2>
           <div className="overflow-x-auto">
             <table className="tbl tight">
@@ -557,13 +557,13 @@ export function CostsTab() {
   return (
     <div className="flex flex-col gap-4">
       {own ? (
-        <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 md:grid-cols-4">
+        <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-card md:grid-cols-4">
           <Stat label="Trade costs" tip="The fees you filled in with your trades, or that came with your broker's CSV: commission, transaction taxes, currency conversion. A trade without fees counts as free." value={m(d.total)} sub={has(d.pct_of_traded) ? `${(d.pct_of_traded * 100).toFixed(2)}% of the ${m(d.traded, 0)} you traded` : 'no trades yet'} />
           <Stat label="Per trade" tip="Your trade costs divided by the trades that have fees." value={m(d.trades_with_fees ? d.total / d.trades_with_fees : 0)} sub={`${d.trades_with_fees} of ${d.trades} ${d.trades === 1 ? 'trade has' : 'trades have'} fees`} />
           <Stat label="ETF costs per year" tip="The yearly expense ratio (TER) of each ETF times what you hold. Not charged separately: the fund takes it from its value, so it is already in your return." value={m(d.fund_cost)} sub={has(d.fund_cost_pct) ? `${(d.fund_cost_pct * 100).toFixed(3)}% of your holdings` : ''} />
         </Card>
       ) : (
-        <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 md:grid-cols-4">
+        <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-card md:grid-cols-4">
           <Stat label="Trade costs" tip="Everything Trading 212 booked on your trades: currency conversion, transaction taxes and fees. Trading 212 itself charges no commission." value={m(d.total)} sub={has(d.pct_of_traded) ? `${(d.pct_of_traded * 100).toFixed(2)}% of the ${m(d.traded, 0)} you traded` : 'no trades yet'} />
           <Stat label="Currency conversion" tip="Trading 212 charges a fee each time it converts your money into another currency, e.g. euros into dollars for a US share." value={m(conv ? conv.amount : 0)} sub="buying or selling in another currency" />
           <Stat label="ETF costs per year" tip="The yearly expense ratio (TER) of each ETF times what you hold. Not charged separately: the fund takes it from its value, so it is already in your return." value={m(d.fund_cost)} sub={has(d.fund_cost_pct) ? `${(d.fund_cost_pct * 100).toFixed(3)}% of your holdings` : ''} />
@@ -571,11 +571,11 @@ export function CostsTab() {
         </Card>
       )}
       <div className={cn('grid items-start gap-4', own ? 'lg:grid-cols-2' : 'lg:grid-cols-3')}>
-        {!own && <Card className="p-4"><H2>By kind</H2>{list(d.by_kind.map((x) => ({ label: x.name, amount: x.amount })))}</Card>}
-        <Card className="p-4"><H2>By year</H2>{list(d.by_year.map((x) => ({ label: x.year, amount: x.amount })))}</Card>
-        <Card className="p-4"><H2>By holding</H2>{list(d.by_holding.slice(0, 10).map((x) => ({ label: x.name, amount: x.amount })), d.by_holding.length - 10)}</Card>
+        {!own && <Card className="p-card"><H2>By kind</H2>{list(d.by_kind.map((x) => ({ label: x.name, amount: x.amount })))}</Card>}
+        <Card className="p-card"><H2>By year</H2>{list(d.by_year.map((x) => ({ label: x.year, amount: x.amount })))}</Card>
+        <Card className="p-card"><H2>By holding</H2>{list(d.by_holding.slice(0, 10).map((x) => ({ label: x.name, amount: x.amount })), d.by_holding.length - 10)}</Card>
       </div>
-      <Card className="min-w-0 p-4">
+      <Card className="min-w-0 p-card">
         <H2>Your ETFs</H2>
         {d.funds.length ? (
           <table className="tbl tight">

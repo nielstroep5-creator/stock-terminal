@@ -366,7 +366,7 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
   if (!(list && wl.data && wl.data.rows.length > 0))
     return (
       <Section title={list?.name ?? 'Watchlist'}>
-        <Card className="p-4 text-muted-foreground">
+        <Card className="p-card text-muted-foreground">
           {list ? 'This list is empty. ' : ''}Star a company (☆ next to its name) to follow it here. <Link to="/watchlist" className="font-medium text-primary hover:underline">Open the Watchlist</Link>
         </Card>
       </Section>
@@ -707,7 +707,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
               </div>
             ) : (
               market.isError ? (
-                <Card className="p-4 text-muted-foreground">Market data is not available right now (no internet connection?).</Card>
+                <Card className="p-card text-muted-foreground">Market data is not available right now (no internet connection?).</Card>
               ) : (
                 // the size of the three index cards, so nothing below jumps when they arrive
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3" aria-busy>
@@ -751,7 +751,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
                 <TableBones rows={6} />
               </div>
             ) : (
-              <Card className="p-4 text-muted-foreground">{empty ? 'No companies yet.' : 'Prices are not available right now.'}</Card>
+              <Card className="p-card text-muted-foreground">{empty ? 'No companies yet.' : 'Prices are not available right now.'}</Card>
             )}
           </Section>
         )
@@ -847,7 +847,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
           </button>
         )}
         {!layout.blocks.length && !editing && (
-          <Card className="p-6 text-center text-muted-foreground lg:col-span-12">
+          <Card className="p-card text-center text-muted-foreground lg:col-span-12">
             Home is empty. <button type="button" className="font-medium text-primary hover:underline" onClick={() => setEditing(true)}>Customize</button> to add what you want to see.
           </Card>
         )}

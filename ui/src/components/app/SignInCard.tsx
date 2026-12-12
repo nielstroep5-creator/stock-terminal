@@ -158,7 +158,7 @@ export function PrivateGate() {
       <Card className="flex w-full max-w-sm flex-col items-center gap-4 p-6 text-center shadow-xs sm:p-8">
         <div className="flex items-center gap-2.5">
           <img src="/static/logo.svg" alt="" className="size-7 shrink-0" />
-          <span className="text-lg font-bold tracking-tight">Stock Terminal</span>
+          <span className="text-lg font-bold tracking-tight">Tenkra</span>
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="text-[11px] font-semibold tracking-wider text-primary uppercase">Private preview</span>

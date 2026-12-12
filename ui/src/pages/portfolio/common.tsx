@@ -37,6 +37,8 @@ export function cash(v: N, cur: string | null | undefined, digits?: number): str
     return `${v.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${cur}`
   }
 }
+/** "+€12.30" / "−€4.10": a money result with its sign (a real minus sign). */
+export const cashSigned = (v: N, cur: string | null | undefined) => (has(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + cash(Math.abs(v), cur) : '–')
 /** A price per share: London quotes in pence (GBX) are shown in pounds. */
 export const sharePrice = (v: N, cur: string | null | undefined) => (cur === 'GBX' || cur === 'GBp' ? cash(has(v) ? v / 100 : v, 'GBP') : cash(v, cur))
 /** Trading 212 code -> symbol: AAPL_US_EQ -> AAPL, ASMLa_EQ -> ASML (the small letter is the exchange). */

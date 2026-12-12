@@ -153,7 +153,7 @@ function SectorsOverview() {
   const total = d.sectors.reduce((a, x) => a + (x.market_cap || 0), 0) || 1
   return (
     <Page title="Sectors" actions={<ViewSwitch view={view} onChange={setView} />}>
-      <Card className="p-4">
+      <Card className="p-card">
         <H2 side={<span className="text-xs text-muted-foreground">Share of the market cap of all {d.count} companies</span>}>How big each sector is</H2>
         <div className="flex h-7 w-full overflow-hidden rounded-md">
           {d.sectors.filter((x) => x.market_cap).map((x, i) => (
@@ -280,7 +280,7 @@ function GroupPage({ sector, industry }: { sector: string; industry?: string }) 
   return (
     <Page title={g.name} actions={actions}>
       {crumbs}
-      <Card className="p-4">
+      <Card className="p-card">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-8">
           <Stat label="Companies" value={g.count} sub={industry ? `of ${g.sector}` : `${g.industries?.length ?? 0} industries`} />
           <Stat label="Market cap" value={big(g.market_cap)} sub="all together" />

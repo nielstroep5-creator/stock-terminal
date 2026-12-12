@@ -27,10 +27,11 @@ const css = (name: string) => getComputedStyle(document.documentElement).getProp
 
 /** Re-reads the colours when the theme changes, so charts redraw in light / dark right away. */
 export function useChartColors(): ChartColors {
-  const [theme, setTheme] = useState(document.documentElement.dataset.theme)
+  const look = () => `${document.documentElement.dataset.theme}/${document.documentElement.dataset.palette}`
+  const [theme, setTheme] = useState(look)
   useEffect(() => {
-    const o = new MutationObserver(() => setTheme(document.documentElement.dataset.theme))
-    o.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    const o = new MutationObserver(() => setTheme(look()))
+    o.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette'] })
     return () => o.disconnect()
   }, [])
   return useMemo(
