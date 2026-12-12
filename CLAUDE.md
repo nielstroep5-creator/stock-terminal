@@ -9,8 +9,9 @@ reads these rules through `AGENTS.md`); others may send pull requests. Follow th
 - The desktop app (installer, update pop-ups, `.bat` / `.command` files, Releases) is **paused**, not deleted: Niels may
   release a standalone app again later. Keep local mode starting and working (`python -m stockterminal.app`), but
   don't spend work on desktop-only parts unless asked.
-- The code, package and repo are still called Stock Terminal (`stockterminal/`). Use the name Tenkra in text people
-  see on the website only when Niels asks for the rename; don't rename modules or paths.
+- The product name is **Tenkra** (Niels, 2026-12-12): use it in all new text people see (website, docs, release notes).
+  The code, package and repo keep the name Stock Terminal (`stockterminal/`, `STOCKTERMINAL_*` settings); don't rename
+  modules, paths or settings keys. Replacing the old name in existing screens is its own task.
 
 ## Stable and development
 - `master` = development. tenkra.app runs `master`: the server picks up changes when it pulls and restarts
