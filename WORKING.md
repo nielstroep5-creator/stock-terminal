@@ -9,5 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Claude (part 22): Tenkra UI rebuild Wave 1 (shell PR #17, then visual redesign: ui/src, ui/VISUAL_SYSTEM.md) - since 2026-12-12
+- Claude (part 22): Tenkra visual redesign (hybrid lock, awaiting approval; ui/src, ui/VISUAL_SYSTEM.md) - since 2026-12-12
 
