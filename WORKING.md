@@ -9,5 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Claude (part 22): Tenkra UI rebuild Wave 1.1 foundations: density/palette settings, number formatting, icon default, Tenkra name (ui/src, ui/index.html, settings.py, server.py page meta) - since 2026-12-12
+- Claude (part 22): Tenkra UI rebuild Wave 1 (shell PR #17, then visual redesign: ui/src, ui/VISUAL_SYSTEM.md) - since 2026-12-12
 
