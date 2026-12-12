@@ -222,7 +222,7 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
         type="button"
         onClick={onSearch}
         aria-label="Search companies, ETFs, pages and settings"
-        className="flex h-9 w-full min-w-9 max-w-[520px] shrink items-center gap-2 rounded-lg border bg-panel px-3 text-left text-muted-foreground transition-colors outline-none hover:border-ring/50 focus-visible:ring-2 focus-visible:ring-ring sm:ml-1.5"
+        className="flex h-control w-full min-w-9 max-w-[520px] shrink items-center gap-2 rounded-lg border bg-panel px-3 text-left text-muted-foreground transition-colors outline-none hover:border-ring/50 focus-visible:ring-2 focus-visible:ring-ring sm:ml-1.5"
       >
         <Search className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-[13px] sm:hidden">Search…</span>

@@ -89,7 +89,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
         </p>
       )}
       {p ? (
-        <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 md:grid-cols-3 xl:grid-cols-6">
+        <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-card md:grid-cols-3 xl:grid-cols-6">
           <Stat label="Shares" value={qty(p.quantity)} sub={`held since ${h.first_bought ? day(h.first_bought) : '–'}`} />
           <Stat label="Value" value={m(p.value)} sub={`${fmt(p.weight, 'pct')} of your holdings`} />
           <Stat label="Avg. price" value={sharePrice(p.avg_price, p.currency)} sub={`you paid ${m(p.cost)}`} />
@@ -103,13 +103,13 @@ export function HoldingPage({ t212 }: { t212: string }) {
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <PriceChart h={h} />
-        <Card className="p-4">
+        <Card className="p-card">
           <H2>About</H2>
           <About I={I} h={h} />
         </Card>
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-2">
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <H2>Your trades</H2>
           {h.trades.length ? (
             <div className="overflow-x-auto">
@@ -135,7 +135,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
             <p className="text-[13px] text-muted-foreground">No trades.</p>
           )}
         </Card>
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <H2>Dividends</H2>
           {h.dividends.length ? (
             <div className="overflow-x-auto">
@@ -227,7 +227,7 @@ function PriceChart({ h }: { h: HoldingData }) {
     }
   }, [view, c, h, gbx, pc])
   return (
-    <Card className="min-w-0 p-4">
+    <Card className="min-w-0 p-card">
       <H2 side={<><Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map((r) => ({ value: r, label: r }))} />{intra ? iq.data && <ChangePill value={intradayChange(iq.data)}>{pctTxt(intradayChange(iq.data))}</ChangePill> : view && <ChangePill value={view.change}>{pctTxt(view.change)}</ChangePill>}</>}>Price</H2>
       {intra && h.symbol ? <IntradayChart symbol={h.symbol} raw range={range} price={(x) => cash(x, pc)} scale={gbx ? 0.01 : 1} className="h-[320px]" note={false} /> : option ? <EChart option={option} className="h-[320px]" /> : <Empty className="h-[320px]">{h.symbol ? 'No price history from Yahoo yet.' : 'No Yahoo symbol found for this holding.'}</Empty>}
       {intra ? <HowToRead className="mt-2">{range === '1D' ? 'Today' : 'The past 5 days'}, live from Yahoo in {pc}{range === '1D' ? ', updated every minute' : ''}. Dotted background: pre-market and after hours (US listings), dashed lines: {range === '1D' ? 'the previous close and the last price' : 'the last price'}.</HowToRead> : <HowToRead className="mt-2">Green triangles: your buys, red: your sells, dashed line: your average price. Split-adjusted, in {pc}.</HowToRead>}

@@ -58,7 +58,7 @@ function Note({ children, warn }: { children: ReactNode; warn?: boolean }) {
 }
 function Top({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Card className="min-w-0 p-4">
+    <Card className="min-w-0 p-card">
       <div className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{label}</div>
       {children}
     </Card>
@@ -448,7 +448,7 @@ export function Estimates({ t }: { t: string }) {
           </div>
           <div className="px-4 pb-3"><Note>How the average EPS estimate moved, and how many analysts raised or lowered theirs.</Note></div>
         </Card>
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <div className="flex flex-wrap items-center gap-3">
             <H2>Expected growth vs. S&P 500</H2>
             <div className="grow" />
@@ -460,7 +460,7 @@ export function Estimates({ t }: { t: string }) {
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Card className="min-w-0 p-4">
+        <Card className="min-w-0 p-card">
           <div className="flex flex-wrap items-center gap-3">
             <H2>Rating history</H2>
             <div className="grow" />
@@ -533,7 +533,7 @@ export function Estimates({ t }: { t: string }) {
         )}
       </Card>
 
-      <Card className="min-w-0 p-4">
+      <Card className="min-w-0 p-card">
         <div className="flex flex-wrap items-center gap-3">
           <H2>Estimate history</H2>
           <div className="grow" />

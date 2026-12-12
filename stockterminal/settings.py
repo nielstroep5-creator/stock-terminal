@@ -29,6 +29,8 @@ DEFAULTS = {
     "logo_style": "dark",        # plain (no background) | dark (dark app-icon tile, like fiscal.ai) | soft (tile in the page colour) | round
     "server_url": "",            # optional cloud server URL (e.g. https://stock-terminal.tail.ts.net); blank = run locally
     "ai_auto_overview": False,   # automatically generate an AI overview when opening a stock without a cached one
+    "density": "comfortable",    # table and card size: comfortable (13.5-14px tables, 34-36px rows) | compact (12px, 28px rows)
+    "palette": "standard",       # up/down colours: standard (green/red) | colorblind (blue/orange, safe for red-green colour blindness)
     "prefs": {},                 # the last choice of every view switch (chart ranges, tabs, Compare...), see useSettings in ui/src/lib/settings.tsx
 }
 CHOICES = {
@@ -46,6 +48,8 @@ CHOICES = {
     "logo_style": {"plain", "dark", "soft", "round"},
     "update_check": {True, False},
     "ai_auto_overview": {True, False},
+    "density": {"comfortable", "compact"},
+    "palette": {"standard", "colorblind"},
 }
 _lock = threading.Lock()     # the server handles requests in parallel: one save at a time
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")

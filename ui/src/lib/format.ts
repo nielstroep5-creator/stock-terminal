@@ -36,12 +36,44 @@ export function fmt(v: number | null | undefined, f: Fmt | string = 'num', opts:
       return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     case 'shares':
     case 'usd':
-      if (opts.unit === 'M') return (v / 1e6).toLocaleString('en-US', { maximumFractionDigits: a < 1e8 ? 1 : 0 })
+      // millions: whole numbers, one fixed decimal below 100M (45.0, never 45 next to 45.3); no ".00" on millions
+      if (opts.unit === 'M') {
+        const d = a < 1e8 ? 1 : 0
+        return (v / 1e6).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
+      }
       if (opts.unit === 'B') return (v / 1e9).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       return big(v)
     default:
       return v.toLocaleString('en-US', { maximumFractionDigits: 2 })
   }
+}
+
+/** The same number with its sign: "+12.4B", "−3.1%", "0.0%" (a real minus sign, never a hyphen).
+ *  Every change shown in the app carries a sign, so colour is never the only cue (blueprint §4.8). */
+export function signed(v: number | null | undefined, f: Fmt | string = 'num', opts: { unit?: Unit; noX?: boolean } = {}): string {
+  if (!isNum(v)) return DASH
+  const body = fmt(Math.abs(v), f, opts)
+  return v > 0 ? '+' + body : v < 0 ? MINUS + body : body
+}
+
+/** A change in percentage points ("+2.1 pp"), for margins and other ratios: never a growth rate of a margin. */
+export function pp(v: number | null | undefined, digits = 1): string {
+  if (!isNum(v)) return DASH
+  const a = Math.abs(v * 100).toFixed(digits)
+  return `${v > 0 ? '+' : v < 0 ? MINUS : ''}${a} pp`
+}
+
+/** ▲ / ▼ for headline changes (price headers, change pills, index cards, tiles, heatmap tiles, hover cards).
+ *  Not inside dense number tables: there the sign alone is enough (blueprint §8.2). */
+export function arrow(v: number | null | undefined): string {
+  return !isNum(v) || v === 0 ? '' : v > 0 ? '▲' : '▼'
+}
+
+/** A number with exactly `digits` decimals ("33.0", "1,204.50"): one precision per column, never trimmed. */
+export function fixed(v: number | null | undefined, digits = 1): string {
+  if (!isNum(v)) return DASH
+  if (v < 0 && !Object.is(v, -0)) return MINUS + fixed(-v, digits)
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 }
 
 /** +1.17% / −0.40% */

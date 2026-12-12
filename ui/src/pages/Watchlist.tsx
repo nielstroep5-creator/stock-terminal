@@ -471,7 +471,7 @@ function WatchlistBody() {
           <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setSaved('')}><X /></Button>
         </div>
       )}
-      {stored.isError && <Card className="p-4 text-down">Could not load the list: {stored.error.message}</Card>}
+      {stored.isError && <Card className="p-card text-down">Could not load the list: {stored.error.message}</Card>}
 
       <Card className="min-w-0 overflow-x-auto">
         {sorted.length > 0 ? (

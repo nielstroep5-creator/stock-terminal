@@ -141,7 +141,7 @@ function Totals({ d }: { d: Portfolio }) {
   const own = d.source === 'own'
   const todayPart = T.today_count && T.today_count < n ? ` · ${T.today_count} of ${n} holdings` : ''
   return (
-    <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 sm:grid-cols-4 xl:grid-cols-7">
+    <Card className="grid grid-cols-2 gap-x-6 gap-y-4 p-card sm:grid-cols-4 xl:grid-cols-7">
       {/* one source: the holdings in the table plus cash, so the header and the table always add up */}
       {own ? (
         <Stat label="Total value" tip="What your holdings are worth now. Cash is not tracked for your own trades." value={m(T.invested)} sub={`${n} ${n === 1 ? 'holding' : 'holdings'}`} />

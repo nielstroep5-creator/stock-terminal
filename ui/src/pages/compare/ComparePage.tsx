@@ -301,7 +301,7 @@ export function ComparePage() {
   const toggleHidden = (t: string) => go({ h: chart.h.includes(t) ? chart.h.filter((x) => x !== t) : [...chart.h, t] })
   const estPossible = hasEstimates(chart.f, chart.p, chart.p === 'FY' && (chart.y || settings.compare_years) === 'cal')
 
-  if (empty) return <Page title="Compare"><Card className="p-4 text-muted-foreground">Loading…</Card></Page>
+  if (empty) return <Page title="Compare"><Card className="p-card text-muted-foreground">Loading…</Card></Page>
   return (
     <Page
       title="Compare"

@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-density="comfortable" data-palette="standard">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Stock Terminal</title>
+    <title>Tenkra</title>
     <style>
       html { background-color: #ffffff; color: #17181c; color-scheme: light; }
       html[data-theme='dark'], html.dark { background-color: #0d0e11; color: #ececef; color-scheme: dark; }
@@ -28,6 +28,13 @@
             }
           }
         }
+        // density and up/down colours: the server sets them for signed-in / local users; guests keep them in browser settings
+        var gs = null;
+        try { gs = JSON.parse(localStorage.getItem('st_guest_settings_v1') || 'null'); } catch (e2) {}
+        var dens = gs && gs.density;
+        if (root.dataset.density === 'comfortable' && (dens === 'compact' || dens === 'comfortable')) root.dataset.density = dens;
+        var pal = gs && gs.palette;
+        if (root.dataset.palette === 'standard' && (pal === 'colorblind' || pal === 'standard')) root.dataset.palette = pal;
         var isDark = theme === 'dark';
         root.dataset.theme = isDark ? 'dark' : 'light';
         root.classList.toggle('dark', isDark);

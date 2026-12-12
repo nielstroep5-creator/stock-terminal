@@ -130,7 +130,7 @@ export function EarningsPage() {
       <Page title="Earnings">
         <div role="status" aria-busy="true" className="flex flex-col gap-5">
           <span className="sr-only">Loading earnings calendar…</span>
-          <Card className="grid grid-cols-2 gap-4 p-4 md:grid-cols-4">
+          <Card className="grid grid-cols-2 gap-4 p-card md:grid-cols-4">
             {Array.from({ length: 4 }, (_, i) => (
               <div key={i} className="flex flex-col gap-2">
                 <Bone className="h-3 w-24" />
@@ -213,7 +213,7 @@ function Summary({ d }: { d: Cal }) {
   const surprises = d.companies.flatMap((c) => c.results.slice(0, 4).map((r) => r.surprise).filter(has))
   const avg = surprises.length ? surprises.reduce((a, b) => a + b, 0) / surprises.length : null
   return (
-    <Card className="grid grid-cols-2 gap-4 p-4 md:grid-cols-4">
+    <Card className="grid grid-cols-2 gap-4 p-card md:grid-cols-4">
       <Stat label="Reporting this week" value={week.length} sub={week.length ? week.map((c) => c.ticker).slice(0, 6).join(', ') + (week.length > 6 ? '…' : '') : 'nothing this week'} />
       <Stat label="Next 30 days" value={month.length} sub={`of ${d.companies.length} companies`} />
       <Stat label="Next to report" value={nxt ? nxt.ticker : '–'} sub={nxt?.next ? `${nxt.next.expected ? '≈ ' : ''}${wday(nxt.next.date)}` : undefined} />
@@ -265,7 +265,7 @@ function ComingUp({ d }: { d: Cal }) {
   const view = pref<string>('ui2', 'earn_view', 'weeks') === 'list' ? 'list' : 'weeks'
   const ahead = d.companies.filter((c) => c.next).sort((a, b) => a.next!.date.localeCompare(b.next!.date) || a.ticker.localeCompare(b.ticker))
   return (
-    <Card className="p-4">
+    <Card className="p-card">
       <H2 side={<Segmented label="How to show what is coming up" value={view} onChange={(v) => setPref('ui2', 'earn_view', v)} options={[{ value: 'weeks', icon: <Rows3 />, hint: 'Per week' }, { value: 'list', icon: <List />, hint: 'List with estimates' }]} />}>
         Coming up
       </H2>
@@ -417,7 +417,7 @@ function Past({ d }: { d: Cal }) {
   const { pref, setPref } = useSettings()
   const view = pref<string>('ui2', 'earn_past', 'latest') === 'company' ? 'company' : 'latest'
   return (
-    <Card className="p-4">
+    <Card className="p-card">
       <H2 side={<Segmented label="How to show past results" value={view} onChange={(v) => setPref('ui2', 'earn_past', v)} options={[{ value: 'latest', label: 'Latest results' }, { value: 'company', label: 'Per company' }]} />}>
         Past surprises
       </H2>

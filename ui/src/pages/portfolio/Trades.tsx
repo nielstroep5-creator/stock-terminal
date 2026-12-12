@@ -9,7 +9,7 @@ import { api } from '@/lib/api'
 import { day, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
-import { cash, qty, sharePrice, t212Symbol } from './common'
+import { cash, cashSigned, qty, sharePrice, t212Symbol } from './common'
 import { TableBones } from '@/components/app/Skeleton'
 
 // Every trade of the synced Trading 212 account (the "My trades" tab is for a portfolio without Trading 212).
@@ -42,7 +42,7 @@ export function TradesTab() {
         <div className="grow" />
         <span className="text-xs text-muted-foreground">
           {rows.length} {rows.length === 1 ? 'trade' : 'trades'} · bought {cash(sum('net_value', 'BUY'), acc)} · sold {cash(sum('net_value', 'SELL'), acc)} · fees {cash(sum('fees'), acc)} ·{' '}
-          realised <span className={tone(sum('realised_pl'))}>{cash(sum('realised_pl'), acc)}</span>
+          realised <span className={tone(sum('realised_pl'))}>{cashSigned(sum('realised_pl'), acc)}</span>
         </span>
       </div>
       <Card className="min-w-0 overflow-x-auto">
@@ -73,7 +73,7 @@ export function TradesTab() {
                   <td>{t.price ? sharePrice(t.price, t.instrument_currency) : '–'}</td>
                   <td>{t.net_value != null ? cash(Math.abs(t.net_value), acc) : '–'}</td>
                   <td>{t.fees ? cash(Math.abs(t.fees), acc) : '–'}</td>
-                  <td className={tone(t.realised_pl)}>{t.realised_pl ? cash(t.realised_pl, acc) : '–'}</td>
+                  <td className={tone(t.realised_pl)}>{t.realised_pl ? cashSigned(t.realised_pl, acc) : '–'}</td>
                 </tr>
               ))}
             </tbody>

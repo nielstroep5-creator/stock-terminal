@@ -25,7 +25,7 @@ type Row = { id: string; section: string; name: string; desc: string; cloudDesc?
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'account', label: 'Account', icon: UserCircle },
-  { id: 'appearance', label: 'Appearance', icon: Sun },
+  { id: 'appearance', label: 'Display', icon: Sun },
   { id: 'charts', label: 'Price charts', icon: ChartLine },
   { id: 'financials', label: 'Financials and Compare', icon: Table2 },
   { id: 'data', label: 'Data and accounts', icon: Database },
@@ -38,6 +38,8 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
 const ROWS: Row[] = [
   { id: 'account', section: 'account', name: 'Google account', desc: 'Your watchlists, portfolio, alerts, and settings sync privately to your account.', cloudOnly: true },
   { id: 'theme', section: 'appearance', name: 'Theme', desc: 'Light, dark, or the same as your computer.' },
+  { id: 'density', section: 'appearance', name: 'Density', desc: 'Comfortable: larger table text and rows, easier to read. Compact: smaller text and tighter rows, more numbers on screen.' },
+  { id: 'palette', section: 'appearance', name: 'Up and down colours', desc: 'Green and red, or blue and orange (easier to tell apart with red-green colour blindness). Changes always show a + or − sign as well.' },
   { id: 'page_width', section: 'appearance', name: 'Page width', desc: 'Use the whole window, or a narrower column in the middle.' },
   { id: 'show_logos', section: 'appearance', name: 'Company logos', desc: 'Show the logo next to the ticker. Downloaded once per company; without one you just see the ticker.' },
   { id: 'logo_style', section: 'appearance', name: 'Logo style', desc: 'Logos as they are, on a dark tile like app icons, or on a tile or circle in the page colour.' },
@@ -60,7 +62,7 @@ const ROWS: Row[] = [
   { id: 'alerts_rules', section: 'alerts', name: 'Alert rules', desc: 'What you hear about: price limits, big daily moves, results, dividend cuts, analysts. Price limits and moves are checked every 5 minutes while markets are open.' },
   { id: 'alerts_limits', section: 'alerts', name: 'Price limits per stock', desc: 'Every price limit, own daily-move % and muted stock in one table. Or use the bell on a stock page.' },
   { id: 'alerts_phone', section: 'alerts', name: 'Phone messages and quiet hours', desc: 'Alerts on your phone through the free ntfy app, and the hours they wait until the morning.' },
-  { id: 'version', section: 'about', name: 'Version', desc: 'The version of Stock Terminal currently running.' },
+  { id: 'version', section: 'about', name: 'Version', desc: 'The version of Tenkra currently running.' },
   { id: 'update_check', section: 'about', name: 'Check for updates at start', desc: 'When a newer version is available, offer it in a pop-up when the app opens.', localOnly: true },
   { id: 'report', section: 'about', name: 'Report a problem', desc: 'Something broken or a wrong number? Make a short report (version and the last errors) to copy or send on GitHub. Nothing is sent by itself.', localOnly: true },
   { id: 'licence', section: 'about', name: 'Licence', desc: 'Free and open source under the MIT licence: you may use, change and share it.' },
@@ -172,7 +174,7 @@ function ServerUrlField() {
         )}
       </div>
       {error && <span className="text-xs text-down">{error}</span>}
-      {saved && <span className="text-xs text-up">Saved — restart Stock Terminal to apply</span>}
+      {saved && <span className="text-xs text-up">Saved — restart Tenkra to apply</span>}
     </div>
   )
 }
@@ -495,6 +497,30 @@ function Control({ id, aiEnabled }: { id: string; aiEnabled: boolean }) {
           ]}
         />
       )
+    case 'density':
+      return (
+        <Segmented
+          label="Density"
+          value={settings.density}
+          onChange={set('density')}
+          options={[
+            { value: 'comfortable', label: 'Comfortable' },
+            { value: 'compact', label: 'Compact' },
+          ]}
+        />
+      )
+    case 'palette':
+      return (
+        <Segmented
+          label="Up and down colours"
+          value={settings.palette}
+          onChange={set('palette')}
+          options={[
+            { value: 'standard', label: 'Standard' },
+            { value: 'colorblind', label: 'Colour-blind safe' },
+          ]}
+        />
+      )
     case 'page_width':
       return (
         <Segmented
@@ -673,7 +699,7 @@ export function SettingsPage() {
       actions={
         <div className="relative w-[280px] max-w-full">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input aria-label="Search settings" placeholder="Search settings" value={filter} onChange={(e) => setFilter(e.target.value)} className="h-9 bg-panel pl-9" />
+          <Input aria-label="Search settings" placeholder="Search settings" value={filter} onChange={(e) => setFilter(e.target.value)} className="h-control bg-panel pl-9" />
         </div>
       }
     >
@@ -690,7 +716,7 @@ export function SettingsPage() {
                 e.preventDefault()
                 document.getElementById(`sec-${s.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
               }}
-              className="flex h-9 items-center gap-2.5 rounded-md border border-border px-2.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground @3xl:border-transparent"
+              className="flex h-control items-center gap-2.5 rounded-md border border-border px-2.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground @3xl:border-transparent"
             >
               <s.icon className="size-4" />
               {s.label}

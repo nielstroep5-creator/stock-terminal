@@ -132,12 +132,12 @@ export function OwnTrades() {
   return (
     <div className="flex flex-col gap-4">
       {d.t212_data && d.trades.length > 0 && (
-        <Card className="flex flex-wrap items-center gap-3 p-4 text-[13px]">
+        <Card className="flex flex-wrap items-center gap-3 p-card text-[13px]">
           <span className="grow">The portfolio still shows your last Trading 212 sync. Switch to the trades below?</span>
           <Button variant="default" disabled={busy} onClick={() => void run(() => api.post<Own>('/api/portfolio/own/rebuild'))}>Use my own trades</Button>
         </Card>
       )}
-      <Card className="p-4">
+      <Card className="p-card">
         <H2
           side={
             <>

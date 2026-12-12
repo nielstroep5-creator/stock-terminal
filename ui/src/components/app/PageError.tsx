@@ -23,7 +23,7 @@ class Boundary extends Component<Props, State> {
     if (!e) return this.props.children
     return (
       <main className="flex flex-1 items-start justify-center p-10">
-        <div className="max-w-lg rounded-xl border bg-card p-6">
+        <div className="max-w-lg rounded-xl border bg-card p-card">
           <h1 className="flex items-center gap-2 text-[17px] font-semibold"><TriangleAlert className="size-5 text-flag" /> Something went wrong on this page</h1>
           <p className="mt-2 text-[13px] text-muted-foreground">The error is saved in data\logs\app_errors.log. Reload the page, or go back to where you were.</p>
           <p className="mt-3 rounded-md bg-panel px-3 py-2 font-mono text-xs break-words">{String(e.message || e)}</p>

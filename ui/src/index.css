@@ -83,6 +83,37 @@
   color-scheme: dark;
 }
 
+/* Density (Settings > Display, `density`): one set of sizes, two scales. Components use these through
+   p-card / h-control / the .tbl and .fin-cell classes, never fixed pixel values. */
+:root,
+[data-density='comfortable'] {
+  --card-pad: 16px;
+  --control-h: 34px;
+  --row-h: 34px;
+  --table-font: 13.5px;
+}
+[data-density='compact'] {
+  --card-pad: 12px;
+  --control-h: 30px;
+  --row-h: 28px;
+  --table-font: 12px;
+}
+
+/* Up / down colours safe for red-green colour blindness (Settings > Display, `palette`): blue for up,
+   orange for down, in both themes. Every change also carries a + / − sign, so colour is never the only cue. */
+[data-palette='colorblind'] {
+  --up: #1d4ed8;
+  --up-bg: #e6eefc;
+  --down: #c2410c;
+  --down-bg: #fdeee5;
+}
+[data-palette='colorblind'][data-theme='dark'] {
+  --up: #60a5fa;
+  --up-bg: #132544;
+  --down: #fb923c;
+  --down-bg: #3a2012;
+}
+
 @theme inline {
   --font-sans: 'Inter Variable', system-ui, sans-serif;
   --color-background: var(--background);
@@ -126,6 +157,34 @@
   [role='button']:not(:disabled) {
     cursor: pointer;
   }
+  /* Icons (lucide): 16 px with a 1.5 stroke by default, crisper next to dense tables than lucide's 24 px / 2.
+     In the base layer, so a size-* class on an icon still wins. Small icons (14 px) get 1.75 to stay legible. */
+  svg.lucide {
+    width: 1rem;
+    height: 1rem;
+    stroke-width: 1.5;
+  }
+  svg.lucide.size-3,
+  svg.lucide.size-3\.5 {
+    stroke-width: 1.75;
+  }
+  /* Numbers line up in columns everywhere they appear (tables, tiles, price headers, tooltips). */
+  table,
+  input,
+  .num,
+  [data-num] {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@utility p-card {
+  padding: var(--card-pad);
+}
+@utility h-control {
+  height: var(--control-h);
+}
+@utility min-h-control {
+  min-height: var(--control-h);
 }
 
 .num {
@@ -137,11 +196,12 @@
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 13px;
+  font-size: var(--table-font);
 }
 .tbl th,
 .tbl td {
-  padding: 7px 12px;
+  height: var(--row-h);
+  padding: 0 12px;
   text-align: right;
   white-space: nowrap;
   border-bottom: 1px solid var(--border);
@@ -205,6 +265,21 @@
 .tbl.left-3 th:nth-child(-n + 3),
 .tbl.left-3 td:nth-child(-n + 3) {
   text-align: left;
+}
+
+/* Number cells for any table (also outside .tbl): right-aligned, same digit width, no wrapping.
+   fin-cell-sticky keeps the first column (metric or ticker) in view while the table scrolls sideways. */
+.fin-cell {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fin-cell-sticky {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  text-align: left;
+  background: var(--card);
 }
 
 /* Keyboard focus on a table row: a clear line above and below the row (a lighter background alone was

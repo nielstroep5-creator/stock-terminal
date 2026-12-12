@@ -9,7 +9,7 @@ import { DataPrompt } from '@/components/app/DataSetup'
 import { AuthErrorBanner, PrivateGate, SignInDialog } from '@/components/app/SignInCard'
 import { Welcome } from '@/components/app/Welcome'
 import { useAuth } from '@/lib/auth'
-import { useApplyTheme, useSettings } from '@/lib/settings'
+import { useApplyDisplay, useApplyTheme, useSettings } from '@/lib/settings'
 import { ComingSoon } from '@/pages/ComingSoon'
 import { HomePage } from '@/pages/Home'
 import { LoadPage } from '@/pages/Load'
@@ -74,6 +74,7 @@ export default function App() {
   const { settings } = useSettings()
   const { requireLogin, user, loading: authLoading } = useAuth()
   useApplyTheme(settings.theme)
+  useApplyDisplay(settings.density, settings.palette)
   const [searching, setSearching] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const openSearch = useCallback(() => setSearching(true), [])

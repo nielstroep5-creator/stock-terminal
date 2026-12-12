@@ -2,10 +2,10 @@ import { useEffect, type ReactNode } from 'react'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 
-/** The window / tab title: "Screener · Stock Terminal" (shows in the taskbar, history and bookmarks). */
+/** The window / tab title: "Screener · Tenkra" (shows in the taskbar, history and bookmarks). */
 export function useTitle(title: string | null | undefined) {
   useEffect(() => {
-    document.title = title ? `${title} · Stock Terminal` : 'Stock Terminal'
+    document.title = title ? `${title} · Tenkra` : 'Tenkra'
   }, [title])
 }
 
