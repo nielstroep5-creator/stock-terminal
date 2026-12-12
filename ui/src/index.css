@@ -106,12 +106,23 @@
   --up-bg: #e6eefc;
   --down: #c2410c;
   --down-bg: #fdeee5;
+  /* analyst ratings: blue (buy) to orange (sell), grey hold */
+  --r-sb: #1e3a8a;
+  --r-b: #3b82f6;
+  --r-h: #8a8f98;
+  --r-s: #f97316;
+  --r-ss: #9a3412;
 }
 [data-palette='colorblind'][data-theme='dark'] {
   --up: #60a5fa;
   --up-bg: #132544;
   --down: #fb923c;
   --down-bg: #3a2012;
+  --r-sb: #2563eb;
+  --r-b: #7db4fb;
+  --r-h: #a3a8b1;
+  --r-s: #fb923c;
+  --r-ss: #ea580c;
 }
 
 @theme inline {

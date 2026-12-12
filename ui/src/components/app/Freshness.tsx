@@ -3,7 +3,6 @@ import { LoaderCircle } from 'lucide-react'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { day } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 type Status = { prices_date: string | null; filings_date: string | null; quotes: 'live' | 'offline' | 'unknown'; recalc: { done: number; total: number } | null }
 
@@ -38,16 +37,8 @@ export function Freshness() {
   if (!s.prices_date) return null // no companies yet: nothing to be fresh or old about
   const offline = s.quotes === 'offline'
   const stale = age(s.prices_date) > 4
-  if (!offline && !stale) {
-    return (
-      <Hint label={`${s.quotes === 'live' ? 'Prices are live from Yahoo. ' : ''}${dates}`}>
-        <span className="hidden h-7 cursor-help items-center gap-1.5 px-1.5 text-xs text-muted-foreground lg:inline-flex">
-          <span className={cn('size-1.5 rounded-full', s.quotes === 'live' ? 'bg-up' : 'bg-muted-foreground/50')} />
-          {s.quotes === 'live' ? 'Live' : `Prices of ${day(s.prices_date, false)}`}
-        </span>
-      </Hint>
-    )
-  }
+  // all fine: the market status chip next to it says enough (no extra "Live" badge)
+  if (!offline && !stale) return null
   return (
     <Hint
       label={

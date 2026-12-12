@@ -16,6 +16,9 @@ import { Input } from '@/components/ui/input'
 import { ChangePill } from '@/components/ui/pill'
 import { Segmented } from '@/components/ui/segmented'
 import { TabLinks } from '@/components/ui/tabs'
+import { ListNav } from '@/components/app/ListNav'
+import { useScrolledPast } from '@/lib/stuck'
+import { ETF_RISK_TIP, etfRisk } from '@/lib/etfrisk'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -187,6 +190,7 @@ export function EtfPage() {
   const { isCloud, isAdmin } = useAuth()
   const { settings } = useSettings()
   const qc = useQueryClient()
+  const { ref: priceRef, stuck } = useScrolledPast()
   const stored = useQuery({ queryKey: ['company', t, 'etf'], queryFn: () => api.get<EtfInfo>(`/api/etf/${t}`) })
   const live = useQuery({ queryKey: ['company', t, 'etf', 'live'], queryFn: () => api.get<EtfInfo>(`/api/etf/${t}?live=1`), enabled: !!stored.data?.has_prices, refetchInterval: 60_000, retry: false })
   const info = live.data ?? stored.data
@@ -243,10 +247,15 @@ export function EtfPage() {
   const abs = info.price && has(info.change) ? info.price - info.price / (1 + info.change) : null
   const reg = info.quote?.regular
   const ext = settings.show_extended ? info.quote?.extended : null
-  const when = reg?.time ? (info.price_live ? `Live ${etTime(reg.time)}` : `Close ${etDay(reg.time)}, 4:00 PM ET`) : info.price_date ? `Close ${day(info.price_date)}` : ''
+  const when = reg?.time ? (info.price_live ? `Live · ${etTime(reg.time)}` : `At close ${etDay(reg.time)}, 4:00 PM ET`) : info.price_date ? `At close ${day(info.price_date)}` : ''
+  const risk = etfRisk(p?.name)
+  const pill = (big: boolean) => (
+    <ChangePill value={info.change} className={big ? 'h-7 text-[13px]' : undefined}>{abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(info.change)})` : pctSigned(info.change)}</ChangePill>
+  )
 
   return (
     <main className={cn('flex flex-col gap-4 p-4 sm:gap-5 sm:p-6', settings.page_width === 'centered' && 'mx-auto w-full max-w-[1180px]')}>
+      <ListNav t={t} />
       <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Logo
           t={t}
@@ -259,20 +268,30 @@ export function EtfPage() {
             <TrackRecent t={t} kind="etf" name={p?.name} />
             <h1 className="text-[22px] leading-7 font-bold tracking-tight">{p?.name ?? t}</h1>
             <span className="self-center rounded bg-secondary px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">ETF</span>
+            {risk && (
+              <Hint label={ETF_RISK_TIP[risk]}>
+                <span className="self-center rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400">{risk}</span>
+              </Hint>
+            )}
             <span className="text-muted-foreground">{[t, p?.family, p?.category].filter(Boolean).join(' · ')}</span>
           </div>
           {info.price ? (
-            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <span className="num text-[26px] leading-8 font-bold tracking-tight">{money(info.price)}</span>
-              <ChangePill value={info.change}>{abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(info.change)})` : pctSigned(info.change)}</ChangePill>
-              {/* on its own line at every width: inline, the longer live text ("Close Dec 1, 4:00 PM ET") wrapped and pushed the page down */}
-              <span className="basis-full text-xs text-muted-foreground">USD · {when}</span>
+            <div className="mt-2.5 flex flex-wrap items-stretch gap-x-5 gap-y-3">
+              <div ref={priceRef} className="flex flex-col gap-0.5">
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="num text-[32px] leading-9 font-bold tracking-tight">{money(info.price)}</span>
+                  {pill(true)}
+                </span>
+                <span className="text-xs text-muted-foreground">{when}{when ? ' · ' : ''}USD</span>
+              </div>
+              {ext ? (
+                <div className="sm:border-l sm:pl-5">
+                  <ExtendedPrice ext={ext} block />
+                </div>
+              ) : settings.show_extended && !live.data && outsideRegularHours() ? (
+                <div aria-hidden className="h-14 w-40" />
+              ) : null}
             </div>
-          ) : null}
-          {info.price && ext ? (
-            <ExtendedPrice ext={ext} />
-          ) : info.price && settings.show_extended && !live.data && outsideRegularHours() ? (
-            <div aria-hidden className="mt-1 h-5" />
           ) : null}
         </div>
         <div className="flex flex-col items-end gap-1.5 max-sm:col-span-2 max-sm:items-start">
@@ -289,7 +308,19 @@ export function EtfPage() {
           {note && <span className="max-w-xs text-right text-xs text-muted-foreground max-sm:text-left">{note}</span>}
         </div>
       </header>
-      <TabLinks label="Sections of this ETF" tabs={[{ to: `/etf/${t}/overview`, label: 'Overview' }, ...(p?.holdings_count ? [{ to: `/etf/${t}/holdings`, label: 'Holdings' }] : [])]} />
+      <div className="sticky top-14 z-20 -mx-4 flex min-w-0 items-center gap-3 bg-background/95 px-4 backdrop-blur sm:-mx-6 sm:px-6">
+        {stuck && info.price ? (
+          <div className="flex shrink-0 items-center gap-2 border-b py-1.5 text-[13px]" aria-label="Price">
+            <Logo t={t} size={20} keep />
+            <span className="font-semibold">{t}</span>
+            <span className="num text-[15px] font-bold">{money(info.price)}</span>
+            {pill(false)}
+          </div>
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <TabLinks label="Sections of this ETF" tabs={[{ to: `/etf/${t}/overview`, label: 'Overview' }, ...(p?.holdings_count ? [{ to: `/etf/${t}/holdings`, label: 'Holdings' }] : [])]} />
+        </div>
+      </div>
       {tab === 'overview' ? <EtfOverview t={t} info={info} /> : <EtfHoldings t={t} />}
     </main>
   )

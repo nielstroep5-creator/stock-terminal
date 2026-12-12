@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Keyboard, LogOut, Menu, Monitor, Moon, Search, SlidersHorizontal, Sparkles, Sun, X } from 'lucide-react'
-import { ALT, MOD } from '@/lib/utils'
+import { ChevronLeft, ChevronRight, LogOut, Menu, Monitor, Moon, Search, SlidersHorizontal, Sparkles, Sun, X } from 'lucide-react'
+import { ALT, MOD, cn } from '@/lib/utils'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -13,19 +13,26 @@ import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { AlertMenu } from '@/components/app/AlertMenu'
 import { Freshness } from '@/components/app/Freshness'
+import { MarketStatus } from '@/components/app/MarketStatus'
 import { GoogleMark } from '@/components/app/SignInCard'
 
-const KEYS: [string[], string][] = [
+// [keys, what, one-key shortcut (off with Settings > Display > One-key shortcuts)]
+const KEYS: [string[], string, boolean?][] = [
   [[MOD, 'K'], 'Search companies, ETFs, pages and settings'],
-  [['/'], 'Search too'],
+  [['/'], 'Search too', true],
+  [['Tab'], 'In search: the pages of the highlighted company (Shift+Enter too)'],
+  [[MOD, 'Enter'], 'In search: open in a new tab'],
   [[ALT, '←'], 'Back (the mouse back button works too)'],
   [[ALT, '→'], 'Forward'],
-  [['F'], 'Full-screen chart (Compare)'],
+  [['1', '…', '9'], 'Open the first, second, … tab of a page (a stock\'s Overview, Financials, …)', true],
+  [['[', ']'], 'Previous / next company of the list you opened it from', true],
+  [['J', 'K'], 'Next and previous row of a table (Enter opens it)', true],
+  [['G', 'H'], 'Go Home (G then S: Screener, G then W: Watchlist)', true],
+  [['T'], 'Switch light / dark theme', true],
+  [['D'], 'Switch Comfortable / Compact density', true],
+  [['F'], 'Full-screen chart (Compare)', true],
   [['Esc'], 'Close a menu, a dialog or full screen'],
-  [['↑', '↓', 'Enter'], 'Pick a search result'],
-  [['1', '…', '9'], 'Open the first, second, … tab of a page (a stock\'s Overview, Financials, …)'],
-  [['J', 'K'], 'Next and previous row of a table (Enter opens it)'],
-  [['?'], 'Show this list'],
+  [['?'], 'Show this list', true],
 ]
 
 const NEXT_THEME: Record<Settings['theme'], Settings['theme']> = { light: 'dark', dark: 'system', system: 'light' }
@@ -144,6 +151,16 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
   const [keysOpen, setKeysOpen] = useState(false)
   const ends = useRef({ canBack, canForward })
   ends.current = { canBack, canForward }
+  // the latest settings for the key handler (it is added once)
+  const live = useRef({ settings, update })
+  live.current = { settings, update }
+  const gPressed = useRef(0)
+
+  useEffect(() => {
+    const open = () => setKeysOpen(true)
+    window.addEventListener('tenkra:shortcuts', open)
+    return () => window.removeEventListener('tenkra:shortcuts', open)
+  }, [])
 
   useEffect(() => {
     const back = () => ends.current.canBack && navigate(-1)
@@ -151,13 +168,39 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
       const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
-      if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) {
+      const { settings: st, update: up } = live.current
+      // one-key shortcuts: never while typing, never with Ctrl / Alt / Cmd, never with a dialog open, and off
+      // altogether when the setting says so (WCAG 2.1.4, speech input)
+      const oneKey = st.single_keys && !typing && !e.altKey && !e.ctrlKey && !e.metaKey && !document.querySelector('[role="dialog"]')
+      if (oneKey && gPressed.current && Date.now() - gPressed.current < 1200 && /^[hsw]$/i.test(e.key)) {
+        gPressed.current = 0
+        e.preventDefault()
+        navigate({ h: '/', s: '/screener', w: '/watchlist' }[e.key.toLowerCase() as 'h' | 's' | 'w'])
+        return
+      }
+      gPressed.current = 0
+      if (oneKey && (e.key === 'g' || e.key === 'G') && !e.shiftKey) {
+        gPressed.current = Date.now()
+        return
+      }
+      if (oneKey && (e.key === 't' || e.key === 'T') && !e.shiftKey) {
+        e.preventDefault()
+        const dark = st.theme === 'dark' || (st.theme === 'system' && document.documentElement.dataset.theme === 'dark')
+        up({ theme: dark ? 'light' : 'dark' })
+        return
+      }
+      if (oneKey && (e.key === 'd' || e.key === 'D') && !e.shiftKey) {
+        e.preventDefault()
+        up({ density: st.density === 'compact' ? 'comfortable' : 'compact' })
+        return
+      }
+      if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing && st.single_keys)) {
         e.preventDefault()
         onSearch()
-      } else if (e.key === '?' && !typing) {
+      } else if (e.key === '?' && !typing && st.single_keys) {
         e.preventDefault()
         setKeysOpen((o) => !o)
-      } else if (!typing && !e.altKey && !e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key) && !document.querySelector('[role="dialog"]')) {
+      } else if (oneKey && /^[1-9]$/.test(e.key)) {
         // the n-th tab of the page's tab row (a stock: 1 Overview, 2 Financials, ...)
         // only a real tab row (TabLinks): Home's recently viewed and the Sectors path are lists of links too
         const tab = document.querySelector('main nav[data-tabs]')?.querySelectorAll<HTMLAnchorElement>('a[href]')[+e.key - 1]
@@ -165,7 +208,7 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
           e.preventDefault()
           tab.click()
         }
-      } else if (!typing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'j' || e.key === 'k') && !document.querySelector('[role="dialog"]')) {
+      } else if (oneKey && (e.key === 'j' || e.key === 'k')) {
         // the next / previous row of the page's table; Enter opens it
         const here = el?.closest('tr')
         const rows = [...document.querySelectorAll<HTMLElement>('main tbody tr[tabindex]')]
@@ -204,7 +247,7 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b bg-background/90 px-3 backdrop-blur sm:px-6">
       {onMenu && (
-        <Button variant="ghost" size="icon" aria-label="Open navigation menu" className="size-10 md:hidden" onClick={onMenu}>
+        <Button variant="ghost" size="icon" aria-label="Open navigation menu" className="size-10 lg:hidden" onClick={onMenu}>
           <Menu />
         </Button>
       )}
@@ -230,13 +273,9 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
         <kbd className="rounded border bg-card px-1.5 py-px font-sans text-[11px] whitespace-nowrap max-sm:hidden">{MOD} K</kbd>
       </button>
       <div className="grow" />
+      <MarketStatus />
       <Freshness />
       <AlertMenu />
-      <Hint label="Keyboard shortcuts (?)">
-        <Button variant="ghost" size="icon" aria-label="Keyboard shortcuts" className="max-sm:hidden" onClick={() => setKeysOpen(true)}>
-          <Keyboard />
-        </Button>
-      </Hint>
       <Hint label={THEME_LABEL[settings.theme]}>
         <Button variant="ghost" size="icon" aria-label={THEME_LABEL[settings.theme]} className="size-10 md:size-8" onClick={() => update({ theme: NEXT_THEME[settings.theme] })}>
           <ThemeIcon />
@@ -252,9 +291,9 @@ export function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu?: ()
           </div>
           <DialogDescription className="sr-only">The keys that work everywhere in the app.</DialogDescription>
           <div className="flex flex-col">
-            {KEYS.map(([keys, what]) => (
-              <div key={what} className="flex items-center justify-between gap-4 border-b py-2 text-[13px] last:border-0">
-                <span>{what}</span>
+            {KEYS.map(([keys, what, one]) => (
+              <div key={what} className={cn('flex items-center justify-between gap-4 border-b py-2 text-[13px] last:border-0', one && !settings.single_keys && 'opacity-45')}>
+                <span>{what}{one && !settings.single_keys ? ' (one-key shortcuts are off)' : ''}</span>
                 <span className="flex shrink-0 gap-1">{keys.map((k) => <kbd key={k} className="min-w-6 rounded border bg-panel px-1.5 py-0.5 text-center font-sans text-xs">{k}</kbd>)}</span>
               </div>
             ))}

@@ -17,6 +17,7 @@ DEFAULTS = {
     "sec_email": "",             # contact email the SEC requires on every download
     "default_period": "FY",      # first period shown on Financials / Ratios / Segments
     "price_range": "1Y",         # first range of the price chart
+    "single_keys": True,         # one-key shortcuts (/, ?, 1-9, J/K, [ ], T, D, G then H/S/W); off for WCAG 2.1.4 / speech input
     "show_extended": True,       # pre-market / after-hours / overnight price under the quote
     "range_change": "always",    # % change bubble of the price chart range: always (selected range) | hover
     "compare_years": "fy",       # Compare, annual: fiscal years (by the year they end in) | calendar years (Jan-Dec)
@@ -37,6 +38,7 @@ CHOICES = {
     "theme": {"light", "dark", "system"},
     "default_period": {"FY", "Q", "TTM"},
     "price_range": {"1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y", "Max"},
+    "single_keys": {True, False},
     "show_extended": {True, False},
     "range_change": {"always", "hover"},
     "compare_years": {"fy", "cal"},

@@ -1,5 +1,6 @@
 import { Moon, Sunrise, Sunset } from 'lucide-react'
 import { Hint } from '@/components/ui/tooltip'
+import { ChangePill } from '@/components/ui/pill'
 import { money, pctSigned, tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -15,10 +16,29 @@ export const etDay = (s: number) => new Date(s * 1000).toLocaleDateString('en-US
  * Pre-market, after-hours or overnight price with a sunrise / sunset / moon icon. Used under the big price on the
  * stock and ETF pages, and (compact: no dollar change, no time) on the Home market cards.
  */
-export function ExtendedPrice({ ext, compact = false, plain = false }: { ext: Ext; compact?: boolean; plain?: boolean }) {
+export function ExtendedPrice({ ext, compact = false, plain = false, block = false }: { ext: Ext; compact?: boolean; plain?: boolean; block?: boolean }) {
   const Icon = EXT_ICON[ext.session]
   const abs = ext.change ?? (ext.change_pct !== null && ext.change_pct !== undefined ? ext.price - ext.price / (1 + ext.change_pct) : null)
   const when = ext.time ? (ext.live ? etTime(ext.time) : `${etDay(ext.time)}, ${etTime(ext.time)}`) : ''
+  if (block) {
+    // the stock / ETF header: its own block with its own time, never folded into the day's change (blueprint §2.2)
+    return (
+      <Hint label={`${EXT_LABEL[ext.session]} price${ext.time ? `, last trade ${etDay(ext.time)} ${etTime(ext.time)}` : ''}. For information only: the day's change and statistics use the regular price.`}>
+        <div className="flex w-fit flex-col gap-0.5" data-ext-block="">
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+            <Icon aria-hidden className={cn('size-3.5', EXT_TINT[ext.session])} />
+            {EXT_LABEL[ext.session]}
+          </span>
+          <span className="flex flex-wrap items-baseline gap-x-2">
+            <span className="num text-lg leading-7 font-semibold">{money(ext.price)}</span>
+            {/* the same pill and arrow as the day's change next to it */}
+            <ChangePill value={ext.change_pct}>{abs !== null ? `${abs >= 0 ? '+' : '−'}${Math.abs(abs).toFixed(2)} (${pctSigned(ext.change_pct)})` : pctSigned(ext.change_pct)}</ChangePill>
+          </span>
+          {when && <span className="text-xs text-muted-foreground">{when}</span>}
+        </div>
+      </Hint>
+    )
+  }
   const line = (
     <div className={cn('flex w-fit flex-wrap items-center gap-y-0.5', compact ? 'mt-1.5 gap-x-1.5 text-xs' : 'mt-1 gap-x-2 text-sm')}>
       <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">

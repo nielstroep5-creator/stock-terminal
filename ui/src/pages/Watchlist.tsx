@@ -19,6 +19,7 @@ import { useAuth } from '@/lib/auth'
 import { big, fmt, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
+import { fromList } from '@/lib/stocklist'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { useStockNote } from '@/components/app/StockNote'
 import { Spark } from '@/pages/Home'
@@ -500,6 +501,9 @@ function WatchlistBody() {
             </thead>
             <tbody
               onFocus={rowFocus}
+              // a company opened from this list gets previous / next on its page
+              onClickCapture={() => fromList(sorted.filter((x) => x.loaded || x.etf).map((x) => ({ t: x.ticker, kind: x.etf ? 'etf' : 'stock' })), 'Watchlist')}
+              onKeyDownCapture={(e) => e.key === 'Enter' && fromList(sorted.filter((x) => x.loaded || x.etf).map((x) => ({ t: x.ticker, kind: x.etf ? 'etf' : 'stock' })), 'Watchlist')}
               onKeyDown={(e) => {
                 // Alt+up / down moves the focused row in your own order (the keyboard twin of dragging)
                 const row = (e.target as HTMLElement).closest('tr')
