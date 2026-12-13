@@ -89,6 +89,19 @@ function Shape({ i, color }: { i: number; color: string }) {
 }
 export { Shape }
 
+/** True on phone-width screens (below Tailwind's `sm`, 640px). */
+function usePhone() {
+  const q = '(max-width: 639px)'
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches)
+  useEffect(() => {
+    const m = window.matchMedia(q)
+    const f = () => setOn(m.matches)
+    m.addEventListener('change', f)
+    return () => m.removeEventListener('change', f)
+  }, [])
+  return on
+}
+
 /** The year slider under the chart: a dot per year, two handles. Drag a handle or the coloured part, click a
     year, or use the arrow keys on a handle (Home / End jump to the first / last year). Until you move the start
     it is the first year every company has. */
@@ -96,12 +109,16 @@ function YearSlider({ years, estYears, from, to, lockFrom, onChange }: { years: 
   const n = years.length
   const track = useRef<HTMLDivElement>(null)
   const [live, setLive] = useState<[number, number] | null>(null)
+  const phone = usePhone()
   const a0 = Math.max(0, years.indexOf(from))
   const b0 = Math.max(a0, years.indexOf(to) < 0 ? n - 1 : years.indexOf(to))
   const [a, b] = live ?? [a0, b0]
   if (n < 2) return null
   const pos = (i: number) => (i / (n - 1)) * 100
   const step = Math.max(1, Math.ceil(n / 9))
+  // Phones (< 640px) label only the first, middle and last year, so the labels never run into each other
+  const mid = Math.round((n - 1) / 2)
+  const labelled = (i: number) => (phone ? i === 0 || i === n - 1 || (i === mid && n > 4) : i === n - 1 || (i % step === 0 && n - 1 - i >= step * 0.6))
   const commit = (x: number, y: number, fromSet: boolean) => onChange({ from: fromSet ? String(years[x]) : '', to: y < n - 1 ? String(years[y]) : '' })
   const at = (clientX: number) => {
     const r = track.current!.getBoundingClientRect()
@@ -156,7 +173,7 @@ function YearSlider({ years, estYears, from, to, lockFrom, onChange }: { years: 
         <button type="button" role="slider" aria-label="Last year" aria-valuemin={years[a]} aria-valuemax={years[n - 1]} aria-valuenow={years[b]} aria-valuetext={label(years[b])} title={`End: ${years[b]}`} className={handle} style={{ left: `${pos(b)}%` }} onPointerDown={(e) => drag(e, 'b')} onKeyDown={(e) => key(e, 'b')} />
       </div>
       <div className="num relative mt-1 h-4 text-[11px] text-muted-foreground">
-        {years.map((y, i) => (i === n - 1 || (i % step === 0 && n - 1 - i >= step * 0.6) ? <span key={y} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${pos(i)}%` }}>{y}{estYears.has(y) ? ' (E)' : ''}</span> : null))}
+        {years.map((y, i) => (labelled(i) ? <span key={y} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${pos(i)}%` }}>{y}{estYears.has(y) ? ' (E)' : ''}</span> : null))}
       </div>
     </div>
   )
@@ -303,8 +320,10 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     // start unlocked: the first year every company (with data) has
     const firsts = tickers.map((_, ti) => allSlots.find((k) => maps.some((ms) => ok(ms[ti].get(k)?.v)))).filter(Boolean).map((k) => +k!.slice(0, 4))
     const clamp = (y: number) => (yrs.length ? Math.min(yrs[yrs.length - 1], Math.max(yrs[0], y)) : y)
-    const yFrom = chart.from ? clamp(+chart.from) : firsts.length ? Math.max(...firsts) : yrs[0]
     const lastRep = [...yrs].reverse().find((y) => !estYears.has(y)) ?? yrs[yrs.length - 1]
+    // "10y" (the readable range=10y): the last 10 reported years, however many years the data has
+    const rel = /^(\d+)y$/.exec(chart.from)
+    const yFrom = rel ? clamp(lastRep - +rel[1] + 1) : chart.from ? clamp(+chart.from) : firsts.length ? Math.max(...firsts) : yrs[0]
     const yTo = chart.to === 'rep' ? Math.max(yFrom, lastRep) : chart.to ? Math.max(yFrom, clamp(+chart.to)) : yrs[yrs.length - 1]
     const slots = allSlots.filter((k) => +k.slice(0, 4) >= yFrom && +k.slice(0, 4) <= yTo)
     const any = (k: string, f: (x: Cell) => boolean | undefined) => maps.some((ms) => ms.some((m) => { const x = m.get(k); return !!x && !!f(x) }))
@@ -421,11 +440,12 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         .sort((a, b) => a[1] - b[1])
       let prev = -Infinity
       for (const [l, y] of ends) {
-        const at = Math.max(y, prev + 15)
+        const at = Math.max(y, prev + 22) // one pill height apart
         endShift.set(l, at - y)
         prev = at
       }
     }
+    const pillsOut = (stacked || units.length === 1) && chart.vl === 'auto'
     for (const l of lines) {
       const panel = lines.filter((x) => panelOf(x) === panelOf(l))
       const barsHere = panel.filter((x) => x.type === 'bar').length
@@ -434,6 +454,9 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
       const room = l.type === 'bar' ? slots.length * Math.max(barsHere, 1) <= plotW / 42 && barsHere <= 4 : slots.length <= plotW / 55 && linesHere <= 2 && !(barsHere && linesHere)
       const all = model.mode === 'index' && model.fields.length > 1 ? false : room
       const showAll = chart.vl === 'on' || (chart.vl === 'auto' && all)
+      // a growth rate or other signed change: diverging bars around zero, the number with its sign
+      const signedNum = model.mode === 'growth' || (l.unit === 'pct' && /_yoy$|cagr|growth|change/.test(fs[l.mi]?.key ?? ''))
+      const diverge = signedNum && l.type === 'bar' && barsHere === 1 && tickers.length === 1
       const pt = (i: number, onlyEst?: boolean) => {
         const x = l.cells[i]
         const v = l.vals[i]
@@ -442,12 +465,14 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         if (x.flag) Object.assign(d, { symbol: 'triangle', symbolSize: 9, itemStyle: { color: '#d97706', opacity: 1 } })
         if (l.type === 'bar' && x.est) d.itemStyle = { color: l.color, opacity: 0.7, decal: STRIPES }
         else if (l.type === 'bar' && x.partial) d.itemStyle = { color: l.color, opacity: 0.45 }
+        // one bar series of growth rates: diverging bars around zero, up / down colour (colour-blind safe palette too)
+        if (diverge && v !== null) d.itemStyle = { ...((d.itemStyle as object) ?? {}), color: v >= 0 ? c.up : c.down }
         return d
       }
       // dollar amounts in one scale per line with one decimal (89.1B next to 303.0B, not 89.10B)
       const top = Math.max(0, ...l.vals.map((v) => Math.abs(v ?? 0)))
       const scale: [number, string] | null = l.unit === 'usd' || l.unit === 'shares' ? (top >= 1e12 ? [1e12, 'T'] : top >= 1e9 ? [1e9, 'B'] : top >= 1e6 ? [1e6, 'M'] : null) : null
-      const label = (v: number) => (scale ? (v / scale[0]).toFixed(Math.abs(v / scale[0]) >= 1000 ? 0 : 1) + scale[1] : fmt(v, l.unit))
+      const label = (v: number) => (signedNum ? signed(v) : scale ? (v / scale[0]).toFixed(Math.abs(v / scale[0]) >= 1000 ? 0 : 1) + scale[1] : fmt(v, l.unit))
       const lineType = stacked ? 'solid' : LINE_TYPES[l.mi] ?? 'solid'
       const base = {
         name: l.name, type: l.type, yAxisIndex: stacked ? l.mi : l.axis, xAxisIndex: stacked ? l.mi : 0, ...BAR_FIT, connectNulls: model.mode !== 'growth', z: l.type === 'line' ? 5 : 2,
@@ -462,7 +487,9 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         if (showAll || chart.vl !== 'auto') return rows
         const i = rows.map((d) => d.value !== null && d.value !== undefined).lastIndexOf(true)
         // a bar's number sits centred on it; a line's ends at its last point so it never runs off the chart
-        if (i >= 0) rows[i] = { ...rows[i], label: l.type === 'bar' ? { show: barsHere <= 4 } : { show: true, align: 'right', offset: [4, endShift.get(l) ?? 0] }, itemStyle: { ...((rows[i].itemStyle as object) ?? {}), opacity: 1 } }
+        // a line ends in a pill in its own colour (blueprint §5 #8): right of the last point, or inside the plot when a
+        // second y axis sits on the right (the pill would cover its ticks); pushed apart by endShift
+        if (i >= 0) rows[i] = { ...rows[i], label: l.type === 'bar' ? { show: barsHere <= 4 } : { show: true, ...(pillsOut ? { position: 'right', distance: 6, align: 'left' } : { align: 'right' }), offset: [pillsOut ? 0 : 4, endShift.get(l) ?? 0], backgroundColor: l.color, color: '#fff', textBorderWidth: 0, padding: [3, 6], borderRadius: 6, fontWeight: 700 }, itemStyle: { ...((rows[i].itemStyle as object) ?? {}), opacity: 1 } }
         return rows
       }
       const add = (s: Record<string, unknown>) => { (byT[l.t] ??= []).push(series.length); series.push(s) }
@@ -480,8 +507,8 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     const hasBar = (ax: number) => lines.some((l) => panelOf(l) === ax && l.type === 'bar')
     const band = 100 / n
     const grids = stacked
-      ? fs.map((_, mi) => ({ left: 8, right: 24, top: `${mi * band + 6}%`, height: `${band - 13}%`, containLabel: true }))
-      : [{ left: 8, right: units.length > 2 ? 72 : 24, top: 28, bottom: 8, containLabel: true }]
+      ? fs.map((_, mi) => ({ left: 8, right: pillsOut ? 72 : 24, top: `${mi * band + 6}%`, height: `${band - 13}%`, containLabel: true }))
+      : [{ left: 8, right: units.length > 2 ? 72 : pillsOut ? 72 : 24, top: 28, bottom: 8, containLabel: true }]
     const xAxes = stacked
       ? fs.map((_, mi) => ({ ...o.xAxis, gridIndex: mi, type: 'category', data: xData, boundaryGap: true, axisLabel: { ...o.xAxis.axisLabel, show: mi === n - 1 } }))
       : { ...o.xAxis, type: 'category', data: xData, boundaryGap: true }
@@ -566,8 +593,8 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
   const firstLines = model ? model.lines.filter((l) => l.mi === 0) : []
   const latestOf = (t: string) => firstLines.find((l) => l.t === t)
   const ranges = model && !compact && model.yrs.length >= 6 ? [5, 10, 20].filter((nY) => model.yrs[0] <= model.lastRep - nY + 1) : []
-  const rangeOn = (nY: number) => !chart.to && chart.from === String((model?.lastRep ?? 0) - nY + 1)
-  const toKey = (k: string) => (k === 'Max' ? { from: '', to: '' } : { from: String((model?.lastRep ?? 0) - +k + 1), to: '' })
+  const rangeOn = (nY: number) => !chart.to && (chart.from === `${nY}y` || chart.from === String((model?.lastRep ?? 0) - nY + 1))
+  const toKey = (k: string) => (k === 'Max' ? { from: '', to: '' } : { from: `${k}y`, to: '' })
   const unknown = fields.filter((f) => f.unknown)
   const known = (m: { label: string }) => !unknown.some((f) => f.label === m.label)
   const missingText = model?.missing.some(known)
@@ -609,7 +636,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         )}
         <div className="relative">
           {option ? (
-            <EChart hoverTip key={stacked ? 'stack' : 'one'} option={option.option} onReady={(ch) => { inst.current = ch }} className={cn(height, busy && 'opacity-60 transition-opacity')} />
+            <EChart hoverTip key={stacked ? 'stack' : 'one'} label={`${model?.title ?? 'Chart'}. Use the left and right arrow keys to read the values, or View as table.`} option={option.option} onReady={(ch) => { inst.current = ch }} className={cn(height, busy && 'opacity-60 transition-opacity')} />
           ) : data.some((d) => d.isError) ? (
             <div className={cn('flex items-center justify-center text-muted-foreground', height)}>Could not load these numbers.</div>
           ) : (
@@ -693,7 +720,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
             <Hint label="Copy the table, to paste in Excel or Sheets"><Button size="sm" onClick={async () => toast((await copyRows(rows())) ? 'Copied: paste it in Excel or Sheets' : 'Could not copy')}><Copy /> Copy</Button></Hint>
             <IconToggle on={newest} onChange={(v) => setPref('ui2', 'cmp_newest_first', v)} label={newest ? 'Newest first. Click for oldest first.' : 'Oldest first. Click for newest first.'}><ArrowLeftRight /></IconToggle>
           </div>
-          <div ref={newest ? undefined : scrollToNewest} className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} role="region" aria-label="Numbers in this chart (scrolls sideways)">
+          <div ref={newest ? undefined : scrollToNewest} id="cmp-numbers" className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} role="region" aria-label="Numbers in this chart (scrolls sideways)">
             <table className="tbl tight sticky-first edge">
               <thead>
                 <tr>

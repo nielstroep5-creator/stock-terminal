@@ -1,3 +1,4 @@
+import { compareHref } from '@/pages/compare/state'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bookmark, ChartLine, ChevronDown, Copy, Download, Link2, RotateCcw, SlidersHorizontal, Star, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -381,7 +382,7 @@ export function ScreenerPage() {
           )}
           <Hint label="Copy the results to paste into a spreadsheet"><Button size="icon" aria-label="Copy" disabled={!hits.length} onClick={() => void copyTable()}><Copy /></Button></Hint>
           <Hint label="Download the results as a spreadsheet (CSV)"><Button size="icon" aria-label="Download CSV" disabled={!hits.length} onClick={() => void exportCsv()}><Download /></Button></Hint>
-          {!phone && <Hint label="Open Compare with the first 10 results, in the order shown"><Button aria-label="Compare" disabled={!hits.length} onClick={() => nav(`/compare?t=${hits.slice(0, 10).map((r) => r.ticker).join(',')}`)}><ChartLine /> <span className="max-2xl:hidden">Compare</span></Button></Hint>}
+          {!phone && <Hint label="Open Compare with the first 10 results, in the order shown"><Button aria-label="Compare" disabled={!hits.length} onClick={() => nav(compareHref(hits.slice(0, 10).map((r) => r.ticker)))}><ChartLine /> <span className="max-2xl:hidden">Compare</span></Button></Hint>}
           <Popover open={toList} onOpenChange={(o) => { if (o && !canUsePersonal) { openSignInPrompt('Sign in with Google to add screener results to your watchlists.'); return } setToList(o); if (o) setNewList(name) }}>
             <Hint label="Put the results on one of your watchlists"><PopoverAnchor asChild><Button size={phone ? 'icon' : 'default'} aria-label="Add to watchlist" disabled={!hits.length} onClick={() => (canUsePersonal ? setToList(true) : openSignInPrompt('Sign in with Google to add screener results to your watchlists.'))}><Star /> {!phone && <span className="max-2xl:hidden">Watchlist</span>}</Button></PopoverAnchor></Hint>
             <PopoverContent align="end" className="w-72 p-1">

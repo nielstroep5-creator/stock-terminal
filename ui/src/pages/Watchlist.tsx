@@ -1,3 +1,4 @@
+import { compareHref } from '@/pages/compare/state'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Bell, BellOff, CalendarDays, ChartLine, Check, Columns3, Download, Ellipsis, FolderOpen, GripVertical, Loader2, Pencil, Plus, Search, Star, Trash2, Upload, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -368,7 +369,7 @@ function WatchlistBody() {
   const dropTab = () => act(async () => { setTabDrag(null); if (lists) await api.put('/api/watchlists/order', { ids: lists.map((l) => l.id) }) })
   const compare = () => {
     const ts = sorted.filter((r) => r.loaded).map((r) => r.ticker).slice(0, 10)
-    if (ts.length) nav(`/compare?t=${ts.join(',')}&v=price`)
+    if (ts.length) nav(compareHref(ts, { v: 'price' }))
     else toast('Load the data of a ticker first: Compare needs stored prices.')
   }
   const toggleCol = (k: string) => {

@@ -1,3 +1,4 @@
+import { compareHref } from '@/pages/compare/state'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeftRight, ArrowRight, ChartColumn, ChartLine, Copy, Download, FolderOpen, Hash, SlidersHorizontal, X } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
@@ -290,7 +291,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                 <Download /> CSV
               </Button>
             </div>
-            <Link to={`/compare?t=${t}`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
+            <Link to={compareHref([t])} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
               Open in Compare <ArrowRight className="size-3.5" />
             </Link>
           </PopoverContent>

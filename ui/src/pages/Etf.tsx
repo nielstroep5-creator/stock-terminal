@@ -1,3 +1,4 @@
+import { compareHref } from '@/pages/compare/state'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowRight, ArrowUp, ChartLine, Info, Plus, RefreshCw, Search } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -303,7 +304,7 @@ export function EtfPage() {
             <WatchStar t={t} withLabel />
             <AlertBell sid={t} etf />
             <HomePin t={t} name={p?.name} etf />
-            <Button asChild><Link to={`/compare?t=${t}&v=price`}><ChartLine /> Compare</Link></Button>
+            <Button asChild><Link to={compareHref([t], { v: 'price' })}><ChartLine /> Compare</Link></Button>
           </div>
           {note && <span className="max-w-xs text-right text-xs text-muted-foreground max-sm:text-left">{note}</span>}
         </div>
@@ -450,7 +451,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
         />
         <Hint label="Compare the price with another company or fund">
           <Button asChild size="icon" aria-label="Compare the price with another company or fund">
-            <Link to={`/compare?t=${t}&v=price&r=${range}`}>
+            <Link to={compareHref([t], { v: 'price', r: range })}>
               <ChartLine />
             </Link>
           </Button>

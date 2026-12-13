@@ -39,6 +39,8 @@ export type LwProps = {
   percent?: boolean
   /** words for the newest point when it is a live / after-hours price instead of a close */
   lastLabel?: string
+  /** studies, each in its own pane under the price with its name in the pane's corner ("RSI (14)"); levels = dotted guides */
+  studies?: { name: string; color: string; data: LwPoint[]; levels?: number[] }[]
   className?: string
 }
 
@@ -65,14 +67,15 @@ const fmtPct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v *
 const fmtVol = (v: number) => (v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(0) + 'K' : String(Math.round(v)))
 const alpha = (hex: string, a: string) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + a : hex)
 
-type Legend = { when: string; rows: { name: string; color: string; text: string }[]; vol?: string; ohlc?: string; event?: { title: string; text: string } }
+type Legend = { when: string; rows: { name: string; color: string; text: string }[]; vol?: string; ohlc?: string; event?: { title: string; text: string }; studies?: string[] }
 
-export default function LwPriceChart({ lines = [], candles, volume, sessions, markers, priceLines, intraday, percent, lastLabel, className }: LwProps) {
+export default function LwPriceChart({ lines = [], candles, volume, sessions, markers, priceLines, intraday, percent, lastLabel, studies, className }: LwProps) {
   const c = useChartColors()
   const box = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
   const [hovering, setHovering] = useState(false)
+  const [paneTops, setPaneTops] = useState<number[]>([])
 
   const fmtV = percent ? fmtPct : fmtPrice
   const lastKey = useMemo(() => {
@@ -117,7 +120,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: { time: true, price: false } },
       localization: {
         locale: 'en-US',
-        priceFormatter: fmtV,
+        // prices are formatted per series (priceFormat below): a study pane (RSI) has its own scale
         timeFormatter: (t: Time) => {
           const d = toDate(t)
           return intraday ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${hm(d)}` : dayText(d)
@@ -137,6 +140,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
     const all: { s: ISeriesApi<SeriesType>; name: string; color: string }[] = []
     if (candles?.length) {
       const s = chart.addSeries(CandlestickSeries, {
+        priceFormat: { type: 'custom', formatter: fmtV, minMove: 0.01 },
         upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down,
         priceLineColor: c.muted, priceLineStyle: LineStyle.Dashed,
       })
@@ -145,7 +149,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       all.push({ s, name: 'Price', color: c.text })
     }
     for (const l of lines) {
-      const opts = { color: l.color, lineWidth: (l.main ? 2 : 1.5) as 2 | 1, priceLineVisible: !!l.main, priceLineStyle: LineStyle.Dashed, priceLineColor: c.muted, crosshairMarkerRadius: 4, lastValueVisible: true }
+      const opts = { priceFormat: { type: 'custom' as const, formatter: fmtV, minMove: percent ? 0.0001 : 0.01 }, color: l.color, lineWidth: (l.main ? 2 : 1.5) as 2 | 1, priceLineVisible: !!l.main, priceLineStyle: LineStyle.Dashed, priceLineColor: c.muted, crosshairMarkerRadius: 4, lastValueVisible: true }
       const s = l.main && !percent && lines.length === 1
         ? chart.addSeries(AreaSeries, { ...opts, lineColor: l.color, topColor: alpha(l.color, '33'), bottomColor: alpha(l.color, '00') })
         : chart.addSeries(LineSeries, opts)
@@ -161,6 +165,20 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       vol.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, visible: false })
       vol.setData(volume.map((v) => ({ time: v.time as Time, value: v.value, color: alpha(v.up ? c.up : c.down, '55') })))
     }
+
+    // studies: one pane each under the price, about 90 px high, a dotted line per level (30 / 70 for RSI)
+    const st: ISeriesApi<'Line'>[] = []
+    ;(studies ?? []).forEach((x, i) => {
+      const s = chart.addSeries(LineSeries, { color: x.color, lineWidth: 1, priceLineVisible: false, lastValueVisible: true, crosshairMarkerRadius: 3, priceFormat: { type: 'custom', formatter: (v: number) => v.toFixed(0), minMove: 0.1 } }, i + 1)
+      s.setData(x.data.map((p) => ({ time: p.time as Time, value: p.value })))
+      for (const lv of x.levels ?? []) s.createPriceLine({ price: lv, color: c.muted, lineStyle: LineStyle.Dotted, lineWidth: 1, axisLabelVisible: false, title: '' })
+      chart.panes()[i + 1]?.setHeight(90)
+      st.push(s)
+    })
+    // where each study pane starts, for its name in the corner
+    const tops = () => { const ps = chart.panes(); let y = 0; const out: number[] = []; ps.forEach((p, i) => { if (i) out.push(y + 1); y += p.getHeight() + 1 }); setPaneTops(out) }
+    const ro = studies?.length ? new ResizeObserver(() => requestAnimationFrame(tops)) : null
+    if (ro) { ro.observe(el); requestAnimationFrame(tops) } else setPaneTops([])
 
     const evAt = new Map<string, LwMarker>()
     if (main && markers?.length) {
@@ -190,6 +208,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
         ohlc: candles?.length && k?.open !== undefined ? `O ${fmtPrice(k.open)}  H ${fmtPrice(k.high!)}  L ${fmtPrice(k.low!)}  C ${fmtPrice(k.close!)}` : undefined,
         vol: vd?.value !== undefined ? fmtVol(vd.value) : undefined,
         event: evAt.get(timeKey(t)),
+        studies: st.map((s) => { const d = (p ? p.seriesData.get(s) : s.data().at(-1)) as { value?: number } | undefined; return d?.value === undefined ? '–' : d.value.toFixed(1) }),
       })
     }
     show()
@@ -199,15 +218,21 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       show(on ? p : undefined)
     })
     return () => {
+      ro?.disconnect()
       chart.remove()
       chartRef.current = null
     }
     // the chart is rebuilt when its data or colours change: cheap at these sizes, and no stale series left behind
-  }, [c, lines, candles, volume, sessions, markers, priceLines, intraday, percent, fmtV, whenText])
+  }, [c, lines, candles, volume, sessions, markers, priceLines, intraday, percent, fmtV, whenText, studies])
 
   return (
     <div className={cn('relative min-h-[320px]', className)}>
       <div ref={box} className="absolute inset-0" />
+      {(studies ?? []).map((x, i) => paneTops[i] !== undefined && (
+        <div key={x.name} className="pointer-events-none absolute left-1 z-[2] rounded bg-card/85 px-1.5 py-0.5 text-[11px] font-semibold num" style={{ top: paneTops[i] + 2 }}>
+          {x.name} <span className="font-medium" style={{ color: x.color }}>{legend?.studies?.[i] ?? ''}</span>
+        </div>
+      ))}
       {legend && (
         <div className={cn('pointer-events-none absolute top-1 left-1 z-[2] max-w-[calc(100%-5rem)] rounded-md bg-card/85 px-2 py-1 text-xs num', hovering && 'bg-popover/95 shadow-sm')}>
           <div className="text-muted-foreground">{legend.when}</div>

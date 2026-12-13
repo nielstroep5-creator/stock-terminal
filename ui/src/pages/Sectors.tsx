@@ -1,3 +1,4 @@
+import { compareHref } from '@/pages/compare/state'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ChartLine, ChevronRight, Hash } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -278,7 +279,7 @@ function GroupPage({ sector, industry }: { sector: string; industry?: string }) 
     <div className="flex flex-wrap items-center gap-2">
       <ViewSwitch view={view} onChange={setView} />
       <IconToggle on={ranks} onChange={(on) => setPref('ui2', 'sectors_ranks', on)} label="Show each company's rank in this group" text="Ranks"><Hash /></IconToggle>
-      <Button asChild><Link to={`/compare?t=${g.companies.slice(0, 6).map((c) => c.ticker).join(',')}`}><ChartLine /> Compare the biggest</Link></Button>
+      <Button asChild><Link to={compareHref(g.companies.slice(0, 6).map((c) => c.ticker))}><ChartLine /> Compare the biggest</Link></Button>
     </div>
   )
   return (
