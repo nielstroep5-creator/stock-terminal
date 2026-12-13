@@ -111,6 +111,12 @@ export function day(d: string | null | undefined, year = true): string {
   return new Date(d.slice(0, 10) + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) })
 }
 
+/** A short date for narrow phone tables: "Apr 7 '24". */
+export function dayShort(d: string | null | undefined): string {
+  if (!d) return DASH
+  return `${day(d, false)} '${d.slice(2, 4)}`
+}
+
 /** Axis labels for daily dates: "Mar 4" on short ranges, "Mar '26" on longer ones, years on very long ones. */
 export function dateTick(dates: string[]) {
   const span = dates.length > 1 ? (+new Date(dates[dates.length - 1]) - +new Date(dates[0])) / 864e5 : 0

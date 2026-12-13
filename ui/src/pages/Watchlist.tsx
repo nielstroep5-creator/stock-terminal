@@ -1,6 +1,6 @@
 import { compareHref } from '@/pages/compare/state'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Bell, BellOff, CalendarDays, ChartLine, Check, Columns3, Download, Ellipsis, FolderOpen, GripVertical, Loader2, Pencil, Plus, Search, Star, Trash2, Upload, X } from 'lucide-react'
+import { Bell, BellOff, CalendarDays, ChartLine, Check, Columns3, Download, Ellipsis, FolderOpen, GripVertical, Loader2, Pencil, Plus, Search, Star, Trash2, Upload, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -23,6 +23,8 @@ import { useToast } from '@/lib/toast'
 import { fromList } from '@/lib/stocklist'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { useStockNote } from '@/components/app/StockNote'
+import { SortTh } from '@/components/app/SortTh'
+import { usePhone } from '@/lib/phone'
 import { Spark } from '@/pages/Home'
 import { Logo } from '@/components/app/Logo'
 import { TableBones, TableSkeleton } from '@/components/app/Skeleton'
@@ -74,7 +76,7 @@ const COLS: Col[] = [
   { k: 'pocf', label: 'P/OCF', cell: (r) => fmt(r.pocf, 'x'), sort: (r) => r.pocf, tip: 'Price / operating cash flow, last 12 months' },
   { k: 'ev_ebitda', label: 'EV/EBITDA', cell: (r) => fmt(r.ev_ebitda, 'x'), sort: (r) => r.ev_ebitda, tip: 'Enterprise value / EBITDA, last 12 months' },
   { k: 'fcf_yield', label: 'FCF yield', cell: (r) => fmt(r.fcf_yield, 'pct2'), sort: (r) => r.fcf_yield, tip: 'Free cash flow / market cap' },
-  { k: 'div_yield', label: 'Div. yield', cell: (r) => (r.div_yield === 0 ? <span className="text-muted-foreground">No dividend</span> : fmt(r.div_yield, 'pct2')), sort: (r) => r.div_yield, def: true, tip: 'Forward dividend yield: the latest regular dividend x payments a year / price' },
+  { k: 'div_yield', label: 'Div. yield', cell: (r) => (r.div_yield === 0 ? <span className="text-muted-foreground" title="No dividend">None</span> : fmt(r.div_yield, 'pct2')), sort: (r) => r.div_yield, def: true, tip: 'Forward dividend yield: the latest regular dividend x payments a year / price' },
   { k: 'rev_growth', label: 'Rev. growth', cell: (r) => pct(r.rev_growth), sort: (r) => r.rev_growth, tip: 'Revenue growth, last 12 months vs. the 12 months before' },
   { k: 'eps_growth', label: 'EPS growth', cell: (r) => pct(r.eps_growth), sort: (r) => r.eps_growth, tip: 'EPS growth, last 12 months vs. the 12 months before' },
   { k: 'net_margin', label: 'Net margin', cell: (r) => fmt(r.net_margin, 'pct'), sort: (r) => r.net_margin, tip: 'Net income / revenue, last 12 months' },
@@ -86,7 +88,7 @@ const COLS: Col[] = [
   { k: 'added', label: 'Added', cell: (r) => (r.added ? shortDay(r.added) : dash), sort: (r) => r.added, tip: 'Date you added it to this list' },
   { k: 'since_added', label: 'Since added', cell: (r) => pct(r.since_added), sort: (r) => r.since_added, def: true, tip: 'Price change since you added it to this list' },
   { k: 'buy_below', label: 'Buy below', cell: () => null, sort: (r) => (r.buy_below ? r.to_buy : null), def: true, tip: 'Your own price: the row lights up when the price is at or under it, and you get an alert (bell: on). Click to set or change it.' },
-  { k: 'note', label: 'Note', cell: () => null, sort: (r) => (r.note || '~').toLowerCase(), def: true, tip: 'Your own note. Click to write one.', left: true },
+  { k: 'note', label: 'Note', cell: () => null, sort: (r) => (r.note || '~').toLowerCase(), tip: 'Your own note. Click to write one.', left: true },
 ]
 const DEFAULT_COLS = COLS.filter((c) => c.def).map((c) => c.k).join(',')
 const ASC_FIRST = new Set(['earnings_date', 'buy_below'])
@@ -287,11 +289,14 @@ function WatchlistBody() {
   const data = live.data && live.dataUpdatedAt >= stored.dataUpdatedAt ? live.data : (stored.data ?? live.data)
   const rows = useMemo(() => data?.rows ?? [], [data])
 
-  const cols = useMemo(() => {
+  const phone = usePhone()
+  const [sk, sd] = pref<string>('ui2', 'wl_sort', '').split(':')
+  const picked = useMemo(() => {
     const on = pref<string>('ui2', 'wl_cols', DEFAULT_COLS).split(',')
     return COLS.filter((c) => on.includes(c.k))
   }, [pref])
-  const [sk, sd] = pref<string>('ui2', 'wl_sort', '').split(':')
+  // phones: ticker, price and today's change fit without sideways scrolling (blueprint §6.10), plus the column you sort by
+  const cols = useMemo(() => (phone ? COLS.filter((c) => c.k === 'price' || c.k === 'change' || (c.k === sk && c.k !== 'note' && c.k !== 'spark')) : picked), [phone, picked, sk])
   const sorted = useMemo(() => {
     const col = COLS.find((c) => c.k === sk)
     if (!col?.sort) {
@@ -367,13 +372,9 @@ function WatchlistBody() {
     qc.setQueryData(['watchlists'], next.map((x) => lists.find((l) => l.id === x)))
   }
   const dropTab = () => act(async () => { setTabDrag(null); if (lists) await api.put('/api/watchlists/order', { ids: lists.map((l) => l.id) }) })
-  const compare = () => {
-    const ts = sorted.filter((r) => r.loaded).map((r) => r.ticker).slice(0, 10)
-    if (ts.length) nav(compareHref(ts, { v: 'price' }))
-    else toast('Load the data of a ticker first: Compare needs stored prices.')
-  }
+  const compareTs = sorted.filter((r) => r.loaded || r.etf).map((r) => r.ticker).slice(0, 10)
   const toggleCol = (k: string) => {
-    const on = new Set(cols.map((c) => c.k))
+    const on = new Set(picked.map((c) => c.k))
     if (on.has(k)) on.delete(k)
     else on.add(k)
     setPref('ui2', 'wl_cols', COLS.map((c) => c.k).filter((x) => on.has(x)).join(',') || 'price')
@@ -381,8 +382,8 @@ function WatchlistBody() {
   const doExport = () => act(async () => {
     setMenu(false)
     const j = await downloadExport(`/api/watchlists/${lid}/export`, undefined, 'watchlist.csv')
-    if (j.downloaded) toast(`Downloaded: ${j.filename}`)
-    else if (j.path) setSaved(j.path)
+    if (j.downloaded) toast(`Downloaded ${rows.length} rows (${j.filename})`)
+    else if (j.path) { const path = j.path; toast(<>Saved {rows.length} rows: {path} <button type="button" onClick={() => void api.post('/api/reveal', { path }).catch(() => {})}>Show in folder</button></>) }
   })
   const doImport = async () => {
     try {
@@ -436,13 +437,18 @@ function WatchlistBody() {
       <div className="flex flex-wrap items-center gap-2">
         <AddBox list={list} onAdd={(h) => void add(h)} />
         <div className="grow" />
-        <Hint label="Open Compare with the first 10 tickers of this list, in the order shown"><Button onClick={compare}><ChartLine /> Compare</Button></Hint>
+        {compareTs.length > 0 && (
+          <Hint label="Open Compare with the first 10 tickers of this list, in the order shown">
+            <Button asChild><Link to={compareHref(compareTs, { v: 'price' })}><ChartLine /> <span className="max-sm:sr-only">Compare</span></Link></Button>
+          </Hint>
+        )}
+        <Hint label="Save this list as a CSV file (Excel)"><Button onClick={() => void doExport()}><Download /> <span className="max-sm:sr-only">Export</span></Button></Hint>
         <Popover>
-          <PopoverTrigger asChild><Button><Columns3 /> Columns</Button></PopoverTrigger>
+          <PopoverTrigger asChild><Button className="max-sm:hidden"><Columns3 /> Columns</Button></PopoverTrigger>
           <PopoverContent className="max-h-[460px] w-56 overflow-y-auto">
             <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Columns to show</div>
             {COLS.map((c) => {
-              const on = cols.includes(c)
+              const on = picked.includes(c)
               return (
                 <button key={c.k} type="button" role="menuitemcheckbox" aria-checked={on} title={c.tip} onClick={() => toggleCol(c.k)} className={item}>
                   <span className={cn('flex size-4 items-center justify-center rounded border', on && 'border-primary bg-primary')}>{on && <Check className="size-3! text-primary-foreground!" />}</span>
@@ -454,11 +460,10 @@ function WatchlistBody() {
           </PopoverContent>
         </Popover>
         <Popover open={menu} onOpenChange={setMenu}>
-          <Hint label="Rename, import, export, delete"><PopoverTrigger asChild><Button size="icon" aria-label="More for this list"><Ellipsis /></Button></PopoverTrigger></Hint>
+          <Hint label="Rename, import, delete"><PopoverTrigger asChild><Button size="icon" aria-label="More for this list"><Ellipsis /></Button></PopoverTrigger></Hint>
           <PopoverContent className="w-56 p-1" onCloseAutoFocus={(e) => e.preventDefault()}>
             <button type="button" className={item} onClick={() => { setMenu(false); setDialog('rename') }}><Pencil /> Rename list</button>
             <button type="button" className={item} onClick={() => { setMenu(false); setImpErr(''); setDialog('import') }}><Upload /> Import tickers…</button>
-            <button type="button" className={item} onClick={() => void doExport()}><Download /> Save as spreadsheet</button>
             <button type="button" className={cn(item, 'text-down [&_svg]:text-down')} onClick={() => { setMenu(false); setDialog('delete') }}><Trash2 /> Delete list…</button>
           </PopoverContent>
         </Popover>
@@ -475,28 +480,19 @@ function WatchlistBody() {
       )}
       {stored.isError && <Card className="p-card text-down">Could not load the list: {stored.error.message}</Card>}
 
-      <Card className="min-w-0 overflow-x-auto">
+      <Card className="relative min-w-0 overflow-x-auto">
         {sorted.length > 0 ? (
           <table className="tbl tight sticky-first edge">
             <thead>
               <tr>
                 <th className="max-w-[130px] sm:max-w-none">
                   <Hint label={sk ? 'Back to your own order (drag rows to change it)' : 'Your own order: drag a row, or Alt+up / down on a row, to move it'}>
-                    <button type="button" onClick={() => sortBy('')} className={cn('hover:text-foreground', own && 'font-semibold text-foreground')}>{rows.length} {rows.length === 1 ? 'ticker' : 'tickers'}</button>
+                    <button type="button" onClick={() => sortBy('')} className={cn('rounded outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', own && 'font-semibold text-foreground')}>{rows.length} {rows.length === 1 ? 'ticker' : 'tickers'}</button>
                   </Hint>
                 </th>
-                {cols.map((c) => (
-                  <th key={c.k} className={cn(c.left && 'text-left!')} aria-sort={c.k === sk ? (sd === 'asc' ? 'ascending' : 'descending') : undefined}>
-                    {c.sort ? (
-                      <Hint label={c.tip}>
-                        <button type="button" onClick={() => sortBy(c.k)} className={cn('inline-flex items-center gap-1 hover:text-foreground', c.k === sk && 'font-semibold text-foreground')}>
-                          {c.label}
-                          {c.k === sk && (sd === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
-                        </button>
-                      </Hint>
-                    ) : c.label}
-                  </th>
-                ))}
+                {cols.map((c) => (c.sort
+                  ? <SortTh key={c.k} label={c.label} tip={c.tip} on={c.k === sk} dir={sd === 'asc' ? 'asc' : 'desc'} onSort={() => sortBy(c.k)} left={c.left} />
+                  : <th key={c.k} className={cn(c.left && 'text-left!')}>{c.label ? <Hint label={c.tip}><span className="cursor-help">{c.label}</span></Hint> : <span className="sr-only">{c.tip}</span>}</th>))}
                 <th><span className="sr-only">Name</span></th>
               </tr>
             </thead>
@@ -533,7 +529,7 @@ function WatchlistBody() {
                             <Link to={r.etf ? `/etf/${r.ticker}` : `/stock/${r.ticker}`} className="truncate font-semibold hover:text-primary hover:underline">{r.ticker}</Link>
                             {r.etf && <span className="shrink-0 rounded bg-secondary px-1 text-[10px] font-semibold text-muted-foreground sm:hidden">ETF</span>}
                           </div>
-                          <span className="block truncate text-[11px] text-muted-foreground sm:max-w-40 sm:text-[13px]" title={niceName(r.name)}>{r.name && r.name !== r.ticker ? niceName(r.name) : ''}</span>
+                          <span className="block truncate text-[11px] text-muted-foreground sm:max-w-24 sm:text-[13px] 2xl:max-w-40" title={niceName(r.name)}>{r.name && r.name !== r.ticker ? niceName(r.name) : ''}</span>
                         </div>
                         {r.etf && <span className="hidden rounded bg-secondary px-1 text-[10px] font-semibold text-muted-foreground sm:inline">ETF</span>}
                         {r.job === 'running' ? (

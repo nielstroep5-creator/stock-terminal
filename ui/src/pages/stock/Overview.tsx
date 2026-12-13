@@ -1,3 +1,4 @@
+import { useAuth } from '@/lib/auth'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Activity, ArrowRight, CalendarDays, Replace, ChartLine, CircleAlert, Ellipsis, Flag, Info, Target, TrendingUp } from 'lucide-react'
 import { Suspense, lazy, useMemo, useState } from 'react'
@@ -853,6 +854,7 @@ function yahooText(o: AccuracyItem) {
 }
 
 function QualityCard({ info }: { info: CompanyInfo }) {
+  const { isCloud, isAdmin } = useAuth()
   const { pref, setPref } = useSettings()
   const showAll = pref('ui2', 'quality_open', false)
   const qd = info.quality
@@ -903,7 +905,7 @@ function QualityCard({ info }: { info: CompanyInfo }) {
           <ul className="mt-2">{list}</ul>
           <p className="mt-2 text-xs text-muted-foreground">
             History FY{h.first_fy}–FY{h.last_fy} · checked {day(String(qd.checked_at))}. Checks: the balance sheet balances, quarters add up to the year, gross profit and net income are consistent, no missing periods. The main annual numbers are also compared with Yahoo Finance (within 1%); Yahoo adjusts some lines its own way, so a difference is a lead, not proof. Numbers that failed a check carry an orange dot in the tables.{' '}
-            <Link to="/data-health" className="font-medium text-primary hover:underline">All companies with an odd number</Link>
+            {(!isCloud || isAdmin) && <Link to="/data-health" className="font-medium text-primary hover:underline">All companies with an odd number</Link>}
           </p>
         </>
       )}
