@@ -1,8 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { ImageDown } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card } from '@/components/app/Page'
+import { Term } from '@/components/app/Term'
 import { EChart, baseOption, useChartColors } from '@/components/chart/EChart'
+import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
@@ -16,6 +21,8 @@ import { Dcf } from '@/pages/stock/Dcf'
 const ff = (f: { key: string; fmt: string }) => (f.fmt === 'pct' && f.key.endsWith('yield') ? 'pct2' : f.fmt)
 
 type Field = { key: string; label: string; fmt: string }
+/** valuation keys that have a glossary card (definition + formula only, no industry numbers) */
+const TERM: Record<string, string> = { pe_ttm: 'pe', ps_ttm: 'ps', pfcf_ttm: 'pfcf', pocf_ttm: 'pocf', ev_ebitda_ttm: 'ev_ebitda', ev_sales_ttm: 'ev_sales', pb: 'pb', dividend_yield: 'div_yield', p_ffo_ttm: 'p_ffo' }
 type ValuationData = { dates: string[]; series: Record<string, (number | null)[]>; fields: Field[] }
 type Range = '1Y' | '3Y' | '5Y' | '10Y' | 'Max'
 const YEARS: Record<Range, number> = { '1Y': 1, '3Y': 3, '5Y': 5, '10Y': 10, Max: 100 }
@@ -24,7 +31,8 @@ const WHY: Record<string, string> = { pe_ttm: 'loss-making', pfcf_ttm: 'negative
 function stats(d: ValuationData, key: string, years: number) {
   const last = d.dates[d.dates.length - 1]
   const since = new Date(+new Date(last) - years * 365.25 * 864e5).toISOString().slice(0, 10)
-  const xs = (d.series[key] ?? []).filter((v, i): v is number => v !== null && d.dates[i] >= since)
+  const isPct = d.fields.find((f) => f.key === key)?.fmt === 'pct'
+  const xs = (d.series[key] ?? []).filter((v, i): v is number => v !== null && (v > 0 || isPct) && d.dates[i] >= since)
   if (!xs.length) return null
   const avg = xs.reduce((a, b) => a + b, 0) / xs.length
   const sd = Math.sqrt(xs.reduce((a, b) => a + (b - avg) ** 2, 0) / xs.length)
@@ -58,6 +66,7 @@ function Multiples({ t, info, switcher }: { t: string; info: CompanyInfo; switch
   const range = pref('ui2', 'val_range', '5Y') as Range
   const wanted = pref<string>('ui2', 'val_field', 'pe_ttm')
   const fwd = info.analyst?.forward_pe ?? null
+  const [exp, setExp] = useState<ExportSpec | null>(null)
 
   const multiples = useMemo(() => (data ? data.fields.filter((f) => !['market_cap', 'enterprise_value'].includes(f.key) && (data.series[f.key] ?? []).some((x) => x !== null)) : []), [data])
   const field = multiples.find((f) => f.key === wanted) ?? multiples[0]
@@ -113,11 +122,18 @@ function Multiples({ t, info, switcher }: { t: string; info: CompanyInfo; switch
     const s = data.series[key]
     return s[s.length - 1]
   }
+  const span = YEARS[range] >= 100 ? 'all history' : range
+  const st0 = stats(data, field.key, YEARS[range])
+  const csv = () => {
+    const last = data.dates[data.dates.length - 1]
+    const since = new Date(+new Date(last) - YEARS[range] * 365.25 * 864e5).toISOString().slice(0, 10)
+    return [['Date', field.label], ...data.dates.map((d, i) => [d, data.series[field.key][i]] as const).filter(([d]) => d >= since).map(([d, v]) => [d, v ?? ''])].map((r) => r.join(',')).join('\r\n')
+  }
   return (
     <>
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       <div className="flex flex-wrap items-center gap-2">
         {switcher}
-        <Segmented label="Multiple" value={field.key} onChange={(v) => setPref('ui2', 'val_field', v)} options={multiples.map((f) => ({ value: f.key, label: f.label }))} className="flex-wrap" />
         <div className="grow" />
         {fwd && field.key === 'pe_ttm' && (
           <span className="num text-[13px] text-muted-foreground">
@@ -126,10 +142,48 @@ function Multiples({ t, info, switcher }: { t: string; info: CompanyInfo; switch
         )}
         <Segmented label="Range" value={range} onChange={(v) => setPref('ui2', 'val_range', v)} options={(Object.keys(YEARS) as Range[]).map((k) => ({ value: k, label: k }))} />
       </div>
+      {/* one calm card per multiple: today against its own range over the chosen period (no industry numbers, no
+          good / bad colours: a high or low multiple is not a gain or a loss) */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" role="radiogroup" aria-label="Multiple to chart">
+        {multiples.map((f) => {
+          const st = stats(data, f.key, YEARS[range])
+          const now = cur(f.key)
+          const pos = st && now !== null && st.max > st.min ? Math.min(1, Math.max(0, (now - st.min) / (st.max - st.min))) : null
+          const avgPos = st && st.max > st.min ? (st.avg - st.min) / (st.max - st.min) : null
+          const on = f.key === field.key
+          return (
+            <button key={f.key} type="button" role="radio" aria-checked={on} onClick={() => setPref('ui2', 'val_field', f.key)}
+              className={cn('flex min-w-0 flex-col gap-1 rounded-xl border bg-card px-3 py-2.5 text-left outline-none hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring', on && 'border-primary ring-1 ring-primary')}>
+              <span className="truncate text-xs text-muted-foreground">{f.label}</span>
+              <span className="num text-lg leading-tight font-semibold">{fmt(now, ff(f))}</span>
+              <span className="relative mt-1 h-1.5 rounded-full bg-secondary" aria-hidden>
+                {avgPos !== null && <span className="absolute top-[-3px] h-3 w-px bg-muted-foreground/70" style={{ left: `${avgPos * 100}%` }} />}
+                {pos !== null && <span className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-primary" style={{ left: `${pos * 100}%` }} />}
+              </span>
+              <span className="num flex justify-between text-[11px] text-muted-foreground">
+                <span>{fmt(st?.min, ff(f))}</span>
+                <span>{fmt(st?.max, ff(f))}</span>
+              </span>
+              <span className="sr-only">{`Range over ${span}: low ${fmt(st?.min, ff(f))}, average ${fmt(st?.avg, ff(f))}, high ${fmt(st?.max, ff(f))}`}</span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="-mt-1 text-xs text-muted-foreground">Dot: today. Tick: average. Ends: lowest and highest over {span}, from {t}'s own history only.</div>
       <Card className="min-w-0">
-        <div className="px-4 pt-3 pb-3">{option && <EChart option={option} className="h-[340px]" />}</div>
-        <div className="overflow-x-auto border-t">
-          <table className="tbl">
+        <div className="flex items-center gap-2 px-4 pt-3">
+          <h2 className="text-[15px] font-semibold">{field.label}{TERM[field.key] && <span className="sr-only"> chart</span>}</h2>
+          <span className="text-xs text-muted-foreground">{span}{st0 ? ` · avg ${fmt(st0.avg, ff(field))}` : ''}</span>
+          <div className="grow" />
+          <Hint label="Export the chart as a picture (preview, title, theme, size)">
+            <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!option} onClick={() => setExp({ title: `${t} · ${field.label} · ${span}`, subtitle: 'Daily, from filings public on each day · dashed: average · band: ±1 standard deviation', name: `${t} ${field.label} ${range}`, legend: [{ name: field.label, color: c.primary }], echarts: () => option, csv, source: 'Data: SEC filings, Yahoo Finance prices' })}>
+              <ImageDown />
+            </Button>
+          </Hint>
+        </div>
+        <div className="px-4 pt-1 pb-3">{option && <EChart option={option} label={`${field.label} over ${span}`} className="h-[260px] sm:h-[320px]" />}</div>
+        <div className="relative overflow-x-auto border-t">
+          <table className="tbl sticky-first">
             <thead>
               <tr>
                 <th>Multiple</th>
@@ -148,7 +202,7 @@ function Multiples({ t, info, switcher }: { t: string; info: CompanyInfo; switch
                 const s10 = stats(data, f.key, 10)
                 return [
                   <tr key={f.key} className={cn('cursor-pointer', f.key === field.key && '[&>td]:bg-accent/60')} onClick={() => setPref('ui2', 'val_field', f.key)}>
-                    <td className={cn(f.key === field.key && 'font-semibold text-accent-foreground')}>{f.label}</td>
+                    <td className={cn(f.key === field.key && 'font-semibold text-accent-foreground')}>{TERM[f.key] ? <Term k={TERM[f.key]}>{f.label}</Term> : f.label}</td>
                     <td className="font-semibold">{fmt(cur(f.key), ff(f))}</td>
                     <td>{fmt(s1?.avg, ff(f))}</td>
                     <td>{fmt(s5?.avg, ff(f))}</td>
@@ -178,7 +232,7 @@ function Multiples({ t, info, switcher }: { t: string; info: CompanyInfo; switch
         </div>
       </Card>
       <p className="text-xs text-muted-foreground">
-        Daily values using only the financial data that was public on each day. Dashed line: average over the selected range. Band: one standard deviation above and below. Grey stretches: no meaningful value, because earnings or cash flow were negative. Click a row to chart it.
+        Daily values using only the financial data that was public on each day. Dashed line: average over the selected range. Band: one standard deviation above and below. Grey stretches: no meaningful value, because earnings or cash flow were negative. Click a card or a row to chart it.
       </p>
     </>
   )

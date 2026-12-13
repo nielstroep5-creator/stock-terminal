@@ -1,11 +1,14 @@
 import { compareHref } from '@/pages/compare/state'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, ArrowRight, ChartColumn, ChartLine, Copy, Download, FolderOpen, Hash, ImageDown, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, ChartColumn, ChartLine, Copy, Download, Hash, ImageDown, SlidersHorizontal, X } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChartExportDialog } from '@/components/app/ChartExport'
 import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card } from '@/components/app/Page'
+import { Term } from '@/components/app/Term'
+import { useCsvExport } from '@/lib/csv'
+import { IncomeFlow } from '@/pages/stock/IncomeFlow'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
@@ -46,6 +49,15 @@ const METHOD_TEXT: Record<string, string> = {
   sign_fixed: 'Reported in the filing with the wrong sign (negative); corrected',
   from_weighted: 'The filing gives 0; the weighted average share count of the period is used',
   from_cover: 'The filing tags shares issued (including bought-back shares) as outstanding; the cover-page count is used',
+}
+
+/** statement / ratio rows that have a glossary card (definition + formula only) */
+const TERM_OF: Record<string, string> = {
+  revenue_yoy: 'rev_growth', eps_diluted_yoy: 'eps_growth', gross_margin: 'gross_margin', operating_margin: 'operating_margin', net_margin: 'net_margin',
+  ebitda_margin: 'ebitda_margin', fcf_margin: 'fcf_margin', roe: 'roe', roa: 'roa', roic: 'roic', rotce: 'roe_rotce', net_cash: 'net_cash',
+  net_debt_ebitda: 'net_debt_ebitda', debt_to_equity: 'debt_to_equity', current_ratio: 'current_ratio', payout_ratio: 'payout_ratio',
+  effective_tax_rate: 'effective_tax_rate', capital_returned_to_fcf: 'capital_returned_to_fcf', book_value_per_share: 'bvps', loss_ratio: 'loss_ratio',
+  loans_to_deposits: 'loans_deposits', efficiency_ratio: 'efficiency', fcf: 'fcf', ebitda: 'ebitda',
 }
 
 const val = (c: Cell | undefined) => (c && c.v !== null && c.v !== undefined ? c.v : null)
@@ -110,7 +122,6 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
   const chartedPref = pref<string>('ui2', `${mode}_rows_${statement}`, '')
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const toast = useToast()
-  const [saved, setSaved] = useState<string | null>(null)
   const [exp, setExp] = useState<ExportSpec | null>(null)
 
   const q = useQuery({ queryKey: ['company', t, fin ? 'statements' : 'metrics', period], queryFn: () => api.get<Statements>(`/api/${fin ? 'statements' : 'metrics'}/${t}?period=${period}`), placeholderData: (prev) => prev })
@@ -206,20 +217,14 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
     const ok = await copyRows([[`${name} (${t}), USD`, ...cols.map((p) => p.label)], ...rows.map((r) => [r.label, ...cols.map((p) => val(r.values[p.key]) ?? '')])])
     toast(ok ? 'Table copied: paste it into a spreadsheet' : 'Could not copy to the clipboard')
   }
+  const csvExport = useCsvExport()
   const saveCsv = async () => {
     if (!data) return
     const cols = newest ? [...periods].reverse() : periods
-    const q2 = (s: string) => `"${s.replace(/"/g, '""')}"`
     const title = fin ? data.statements[statement] : 'Ratios'
-    const lines = [[q2(`${name} (${t}), ${title}, USD`), ...cols.map((p) => q2(p.label))].join(',')]
-    for (const r of rows) lines.push([q2(r.label), ...cols.map((p) => val(r.values[p.key]) ?? '')].join(','))
-    try {
-      const r = await api.post<{ path: string }>('/api/export', { kind: 'csv', name: `${t} ${title} ${period}`, data: lines.join('\r\n') })
-      setSaved(r.path)
-    } catch {
-      setSaved('')
-    }
+    await csvExport(`${t} ${title} ${period}`, [`${name} (${t}), ${title}, USD`, ...cols.map((p) => p.label)], rows.map((r) => [r.label, ...cols.map((p) => val(r.values[p.key]))]))
   }
+  const flowView = fin && statement === 'income' && pref<string>('ui2', 'fin_income_view', 'table') === 'flow'
 
   if (!data) return <div className="text-muted-foreground">{q.isError ? 'Could not load these numbers.' : 'Loading…'}</div>
   const cols = newest ? [...periods].reverse() : periods
@@ -248,7 +253,9 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
       {/* one line: what to show, the period, the order, everything else in View options, copy and CSV */}
       <div className="flex flex-wrap items-center gap-2">
         {fin && <Segmented label="Statement" value={statement} onChange={(v) => { setPref('ui2', 'fin_statement', v); setHidden(new Set()) }} options={Object.entries(data.statements).map(([k, l]) => ({ value: k, label: l }))} className="max-sm:w-full max-sm:overflow-x-auto" />}
+        {fin && statement === 'income' && <Segmented label="Show the income statement as" value={flowView ? 'flow' : 'table'} onChange={(v) => setPref('ui2', 'fin_income_view', v)} options={[{ value: 'table', label: 'Table' }, { value: 'flow', label: 'Income flow' }]} />}
         <div className="grow" />
+        {!flowView && <>
         <Segmented label="Period" value={period} onChange={(v) => setPref('ui2', `${mode}_period`, v)} options={[{ value: 'FY', label: 'Annual' }, { value: 'Q', label: 'Quarterly' }, { value: 'TTM', label: 'TTM' }]} />
         <Hint label={newest ? 'Newest period on the left. Click for oldest on the left.' : 'Oldest period on the left. Click for newest on the left.'}>
           <Button size="icon" aria-label="Swap the order of the columns" aria-pressed={newest} onClick={() => setPref('ui2', `${mode}_newest_first`, !newest)}>
@@ -310,22 +317,9 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
             <Download />
           </Button>
         </Hint>
+        </>}
       </div>
-      {saved !== null && (
-        <div className="-mt-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
-          {saved ? (
-            <>
-              Saved as {saved.split(/[\\/]/).pop()}
-              <button type="button" className="inline-flex items-center gap-1 font-medium text-primary hover:underline" onClick={() => void api.post('/api/reveal', { path: saved }).catch(() => {})}>
-                <FolderOpen className="size-3.5" /> Show in folder
-              </button>
-            </>
-          ) : (
-            'Could not save the file.'
-          )}
-        </div>
-      )}
-
+      {flowView && <IncomeFlow t={t} name={name} />}
       {(data.annual_only || data.converted_from) && (
         <div className="text-[13px] text-muted-foreground">
           {data.annual_only && `${t} reports once a year (a foreign company, annual report on form 20-F or 40-F): the SEC has no quarterly numbers for it, so TTM shows the latest full year. `}
@@ -333,7 +327,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         </div>
       )}
 
-      <Card className="min-w-0">
+      {!flowView && <Card className="min-w-0">
         {/* the rows picked with their chart button, drawn in a fixed-height panel above the table (it never replaces it) */}
         {charted.length > 0 && (
           <div className="border-b px-4 pt-3 pb-2">
@@ -421,7 +415,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                       </tr>
                     )}
                     <tr data-row={r.key} tabIndex={ri === 0 ? 0 : -1} aria-label={`${r.label}: Enter to ${on ? 'remove it from' : 'draw it in'} the chart`} className={cn(r.bold && 'subtotal font-semibold', on && 'charted')}>
-                      <td className="max-w-[40vw] sm:max-w-none"><div className="truncate" title={r.label}>{r.label}</div></td>
+                      <td className="max-w-[40vw] sm:max-w-none"><div className="truncate" title={r.label}>{TERM_OF[r.key] ? <Term k={TERM_OF[r.key]}>{r.label}</Term> : r.label}</div></td>
                       <td className="px-0!">
                         <button
                           type="button"
@@ -456,9 +450,9 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
             </tbody>
           </table>
         </div>
-      </Card>
+      </Card>}
 
-      <p className="text-xs text-muted-foreground">
+      {!flowView && <p className="text-xs text-muted-foreground">
         {fin ? (
           <>
             Bold lines are totals. ↑ / ↓ move between rows, Enter draws a row in the chart. Hover a number to see where it comes from. Grey numbers are calculated (for example Q4 = full year minus 9 months).{' '}
@@ -467,7 +461,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         ) : (
           'Enter or the chart button draws a row. Growth compares with the same period one year earlier. Returns use average equity, assets and invested capital.'
         )}
-      </p>
+      </p>}
 
       <div ref={tipBox} className={cn('pointer-events-none fixed z-50 max-w-xs rounded-lg border bg-popover px-3 py-2 text-xs shadow-lg', !tip && 'hidden')}>
         {tip && (
