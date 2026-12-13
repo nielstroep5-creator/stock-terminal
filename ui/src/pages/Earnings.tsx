@@ -1,17 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, CalendarDays, ExternalLink, List, Loader2, Moon, Rows3, Search, Star, Sun, SunMedium } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Loader2, Moon, Plus, Search, Star, Sun, SunMedium, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { Empty, H2, HowToRead, Stat } from '@/components/app/bits'
 import { Logo } from '@/components/app/Logo'
 import { Bone, TableBones } from '@/components/app/Skeleton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import type { CompanyRow } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { big, day, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
@@ -49,10 +52,6 @@ const TIME: Record<string, [ReactNode, string]> = {
   during: [<SunMedium key="d" className="size-3.5 text-flag" />, 'During market hours'],
   after: [<Moon key="a" className="size-3.5 text-primary" />, 'After the market closes'],
 }
-const RATE: Record<string, [string, string, string]> = {
-  '2': ['▲▲', 'Very positive', 'text-up'], '1': ['▲', 'Positive', 'text-up'], '0': ['●', 'Neutral', 'text-muted-foreground'],
-  '-1': ['▼', 'Negative', 'text-down'], '-2': ['▼▼', 'Very negative', 'text-down'],
-}
 
 /** The stored answer first (instant), then a fresh one from Yahoo for what is older than 20 hours. */
 function useCalendar(scope: string) {
@@ -76,75 +75,167 @@ function WatchBadge({ c, compact }: { c: Co; compact?: boolean }) {
   )
 }
 
+/** One company on one day of the calendar: the report it is expected to give, or the one it gave. */
+type Entry = { c: Co; date: string; result: Result | null; cap: number | null }
+
+/** The weeks you can jump to; a custom range is from= and to= in the address. */
+type Range = { from: string; to: string; kind: 'past' | 'this' | 'next' | 'week' | 'custom' }
+function readRange(params: URLSearchParams, today: string): Range {
+  const f = params.get('from'), t = params.get('to')
+  const ok = (x: string | null): x is string => !!x && /^\d{4}-\d{2}-\d{2}$/.test(x)
+  if (ok(f) && ok(t) && f <= t) return { from: f, to: t > addDays(f, 92) ? addDays(f, 92) : t, kind: 'custom' }
+  const now = monday(slot(today))
+  const w = params.get('w')
+  const start = w === 'next' ? addDays(now, 7) : w === 'past' ? addDays(now, -7) : ok(w) ? monday(w) : now
+  const kind = start === now ? 'this' : start === addDays(now, 7) ? 'next' : start === addDays(now, -7) ? 'past' : 'week'
+  return { from: start, to: addDays(start, 6), kind }
+}
+const daysBetween = (a: string, b: string) => Math.round((date(b).getTime() - date(a).getTime()) / 864e5)
+const countdown = (d: string, today: string) => {
+  const n = daysBetween(today, d)
+  return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : n > 0 ? `in ${n} days` : `${-n} days ago`
+}
+const SESSION_WORD: Record<string, string> = { before: 'Before open', after: 'After close', during: 'During the day' }
+
 export function EarningsPage() {
   const { scope: fromUrl } = useParams()
   const { pref, setPref } = useSettings()
+  const { canUsePersonal, oauthEnabled, signIn, openSignInPrompt } = useAuth()
   const nav = useNavigate()
-  const [query, setQuery] = useState('')
-  const scope = fromUrl || pref<string>('ui2', 'earn_scope', 'all')
-  const { data: d, loading, error, updating } = useCalendar(scope)
-  const choose = (s: string) => { setPref('ui2', 'earn_scope', s); nav(`/earnings/${s}`) }
-
-  const watchedCount = d?.watched_count ?? (d ? new Set(d.companies.filter((c) => c.watched || c.lists.length > 0).map((c) => c.ticker)).size : 0)
-  const tabs: [string, string, number | null][] = d
-    ? [
-        ['all', 'All companies', d.total_companies ?? d.companies.length],
-        ...(watchedCount ? [['watch', 'Watchlists', watchedCount] as [string, string, number]] : []),
-        ...(d.held_count ? [['held', 'Portfolio', d.held_count] as [string, string, number]] : []),
-        ...d.lists.filter((l) => l.count > 0).map((l) => [String(l.id), l.name, l.count] as [string, string, number]),
-      ]
-    : []
-
-  const filtered = useMemo(() => {
-    if (!d) return null
-    const q = query.trim().toLowerCase()
-    if (!q) return d
-    return {
-      ...d,
-      companies: d.companies.filter((c) => c.ticker.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)),
+  const [params, setParams] = useSearchParams()
+  const want = fromUrl || 'all'
+  // guests ask for their watchlist or portfolio: an honest sign-in prompt in place, and nothing personal is fetched
+  const gated = !canUsePersonal && want !== 'all'
+  const { data: d, loading, error, updating } = useCalendar(gated ? 'all' : want)
+  const companies = useQuery({ queryKey: ['companies'], queryFn: () => api.get<CompanyRow[]>('/api/companies'), staleTime: 5 * 60_000, retry: false })
+  const caps = useMemo(() => new Map((companies.data ?? []).map((r) => [r.ticker, r.market_cap ?? null])), [companies.data])
+  const allCaps = pref('ui2', 'earn_caps_all', false)
+  const query = params.get('q') ?? ''
+  const set = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams(params)
+    for (const [k, v] of Object.entries(changes)) {
+      if (v === null || v === '') next.delete(k)
+      else next.set(k, v)
     }
-  }, [d, query])
+    setParams(next, { replace: true, preventScrollReset: true })
+  }
+  const choose = (s: string) => {
+    if (canUsePersonal) setPref('ui2', 'earn_scope', s)
+    nav({ pathname: s === 'all' ? '/earnings' : `/earnings/${s}`, search: params.toString() })
+  }
+  const today = d?.today ?? iso(new Date())
+  const range = readRange(params, today)
+  const goWeek = (w: string | null) => {
+    // a Monday that is this, next or last week is written as such, so the tabs light up and links stay readable
+    const now = monday(slot(today))
+    const v = w === now ? null : w === addDays(now, 7) ? 'next' : w === addDays(now, -7) ? 'past' : w
+    set({ w: v, from: null, to: null })
+  }
 
-  const actions = (
-    <div className="flex flex-wrap items-center gap-2">
-      {updating && (
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin" /> Checking Yahoo…
-        </span>
-      )}
-      <div className="relative w-full sm:w-52">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          aria-label="Filter companies"
-          placeholder="Filter ticker or name…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="h-8 bg-panel pl-8 text-[13px]"
-        />
+  const entries = useMemo(() => {
+    if (!d) return [] as Entry[]
+    const q = query.trim().toLowerCase()
+    const out: Entry[] = []
+    for (const c of d.companies) {
+      if (q && !c.ticker.toLowerCase().includes(q) && !c.name.toLowerCase().includes(q)) continue
+      const cap = caps.get(c.ticker) ?? null
+      if (!allCaps && caps.size && (cap ?? 0) < 2e9) continue
+      // reported in the range (a quarter-end date is not a report day), else the next report if it falls in it
+      const r = c.results.find((x) => !x.quarter_end && x.date >= range.from && x.date <= range.to)
+      if (r) out.push({ c, date: r.date, result: r, cap })
+      else if (c.next && slot(c.next.date) >= range.from && slot(c.next.date) <= range.to) out.push({ c, date: slot(c.next.date), result: null, cap })
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date) || (b.cap ?? 0) - (a.cap ?? 0) || a.c.ticker.localeCompare(b.c.ticker))
+  }, [d, query, caps, allCaps, range.from, range.to])
+  const days = useMemo(() => {
+    const m = new Map<string, Entry[]>()
+    for (const e of entries) m.set(e.date, [...(m.get(e.date) ?? []), e])
+    return [...m.entries()]
+  }, [entries])
+  const hidden = useMemo(() => (d && !allCaps && caps.size ? d.companies.filter((c) => (caps.get(c.ticker) ?? 0) < 2e9 && ((c.next && slot(c.next.date) >= range.from && slot(c.next.date) <= range.to) || c.results.some((x) => !x.quarter_end && x.date >= range.from && x.date <= range.to))).length : 0), [d, allCaps, caps, range.from, range.to])
+
+  const scopeOpts = [{ value: 'all', label: 'All companies' }, { value: 'watch', label: 'Watchlist' }, { value: 'held', label: 'Portfolio' }]
+  const listName = want !== 'all' && want !== 'watch' && want !== 'held' ? d?.lists.find((l) => String(l.id) === want)?.name : null
+  const label = range.kind === 'this' ? 'This week' : range.kind === 'next' ? 'Next week' : range.kind === 'past' ? 'Past week' : null
+  const span = `${short(range.from)} – ${short(range.kind === 'custom' ? range.to : addDays(range.from, 4))}`
+  const [custom, setCustom] = useState<{ from: string; to: string } | null>(null)
+
+  const controls = (
+    <div className="-mt-2 flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1">
+          <Button size="icon" aria-label="Week before" onClick={() => goWeek(addDays(range.from, -7))}><ChevronLeft /></Button>
+          <Segmented
+            label="Which week"
+            value={range.kind === 'past' || range.kind === 'this' || range.kind === 'next' ? range.kind : ''}
+            onChange={(v) => goWeek(v === 'this' ? null : v)}
+            options={[{ value: 'past', label: 'Past week' }, { value: 'this', label: 'This week' }, { value: 'next', label: 'Next week' }]}
+          />
+          <Button size="icon" aria-label="Week after" onClick={() => goWeek(addDays(range.from, 7))}><ChevronRight /></Button>
+        </div>
+        <Popover onOpenChange={(o) => setCustom(o ? { from: range.from, to: range.kind === 'custom' ? range.to : addDays(range.from, 4) } : null)}>
+          <PopoverTrigger asChild>
+            <button type="button" className={cn('inline-flex h-8 items-center gap-1.5 rounded-lg border bg-card px-2.5 text-[13px] font-medium outline-none hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring', range.kind === 'custom' && 'border-primary')}>
+              <CalendarDays className="size-3.5 text-muted-foreground" /> {span} <ChevronDown className="size-3.5" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="flex w-64 flex-col gap-2 p-3">
+            <span className="text-[13px] font-semibold">Custom range</span>
+            <label className="flex items-center justify-between gap-2 text-[13px]">From <Input type="date" value={custom?.from ?? ''} onChange={(e) => setCustom((c) => c && { ...c, from: e.target.value })} className="h-8 w-40" /></label>
+            <label className="flex items-center justify-between gap-2 text-[13px]">To <Input type="date" value={custom?.to ?? ''} onChange={(e) => setCustom((c) => c && { ...c, to: e.target.value })} className="h-8 w-40" /></label>
+            <span className="text-xs text-muted-foreground">Up to three months.</span>
+            <Button variant="default" disabled={!custom?.from || !custom?.to || custom.from > custom.to} onClick={() => custom && set({ w: null, from: custom.from, to: custom.to })}>Show</Button>
+          </PopoverContent>
+        </Popover>
+        <div className="grow" />
+        <label className="relative max-sm:w-full">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input aria-label="Find a company" placeholder="Find ticker or name" value={query} onChange={(e) => set({ q: e.target.value })} spellCheck={false} className="h-8 pl-8 text-[13px] sm:w-52" />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented label="Whose companies" value={listName ? '' : want} onChange={choose} options={scopeOpts} />
+        {listName && <button type="button" aria-label={`Show all companies instead of the list ${listName}`} onClick={() => choose('all')} className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-medium">List: {listName} <X className="size-3" /></button>}
+        {allCaps ? (
+          <button type="button" onClick={() => setPref('ui2', 'earn_caps_all', false)} className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed px-2.5 text-xs text-muted-foreground hover:text-foreground"><Plus className="size-3" /> Large &amp; mid caps only</button>
+        ) : (
+          <Hint label="Companies worth $2 billion or more. Remove the chip to see every company.">
+            <button type="button" aria-label="Remove the filter Large and mid caps (market cap $2B or more)" onClick={() => setPref('ui2', 'earn_caps_all', true)} className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-medium">Large &amp; mid caps ($2B+) <X className="size-3" /></button>
+          </Hint>
+        )}
+        {!allCaps && hidden > 0 && <span className="text-xs text-muted-foreground">{hidden} smaller {hidden === 1 ? 'company' : 'companies'} hidden</span>}
+        {updating && <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Checking Yahoo…</span>}
       </div>
     </div>
   )
 
+  if (gated)
+    return (
+      <Page title="Earnings">
+        {controls}
+        <Card className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+          <Star className="size-5 text-amber-500" />
+          <h2 className="text-base font-semibold">Sign in to see the earnings of your {want === 'held' ? 'portfolio' : 'watchlist'}</h2>
+          <p className="max-w-md text-[13px] text-muted-foreground">Watchlists and portfolios belong to an account. The calendar of every company stays open to everyone.</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="default" onClick={() => (oauthEnabled ? signIn() : openSignInPrompt('Sign in with Google to follow the earnings of your watchlist and portfolio.'))}>Sign in with Google</Button>
+            <Button onClick={() => choose('all')}>Show all companies</Button>
+          </div>
+        </Card>
+      </Page>
+    )
   if (loading)
     return (
       <Page title="Earnings">
-        <div role="status" aria-busy="true" className="flex flex-col gap-5">
+        {controls}
+        <div role="status" aria-busy="true" className="flex flex-col gap-4">
           <span className="sr-only">Loading earnings calendar…</span>
-          <Card className="grid grid-cols-2 gap-4 p-card md:grid-cols-4">
-            {Array.from({ length: 4 }, (_, i) => (
-              <div key={i} className="flex flex-col gap-2">
-                <Bone className="h-3 w-24" />
-                <Bone className="h-7 w-16" />
-                <Bone className="h-3 w-32 max-w-full" />
-              </div>
-            ))}
-          </Card>
-          <Bone className="h-[260px] w-full rounded-xl" />
+          <Bone className="h-[76px] w-full rounded-xl" />
           <TableBones rows={8} />
         </div>
       </Page>
     )
-  if (error || !d || !filtered) {
+  if (error || !d) {
     const gone = String((error as Error | null)?.message || '').includes('no longer exists')
     return (
       <Page title="Earnings">
@@ -152,48 +243,43 @@ export function EarningsPage() {
       </Page>
     )
   }
+  const reported = entries.filter((e) => e.result)
+  const beats = reported.filter((e) => has(e.result!.surprise) && e.result!.surprise! > 0.005).length
+  const counted = reported.filter((e) => has(e.result!.surprise)).length
+  const biggest = [...entries].sort((a, b) => (b.cap ?? 0) - (a.cap ?? 0))[0]
   const missingShown = d.missing.slice(0, 12)
   const missingMore = d.missing.length - missingShown.length
   return (
-    <Page title="Earnings" actions={actions}>
-      {tabs.length > 1 && (
-        <div className="-mt-1 flex flex-wrap items-center gap-1 border-b">
-          {tabs.map(([id, label, count]) => (
-            <button
-              key={id} onClick={() => choose(id)}
-              className={cn('-mb-px flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-[13px] font-medium text-muted-foreground hover:text-foreground', id === d.scope && 'border-primary text-foreground')}
-            >
-              {label}
-              {count !== null && <span className="num rounded bg-secondary px-1.5 text-[11px] text-muted-foreground">{count}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-      {!filtered.companies.length ? (
+    <Page title="Earnings">
+      {controls}
+      <Card className="grid grid-cols-2 gap-4 p-card md:grid-cols-4">
+        <Stat label={label ?? 'In this range'} value={entries.length} sub={span} />
+        <Stat label="Reported so far" value={reported.length} sub={entries.length ? `${entries.length - reported.length} still to come` : undefined} />
+        <Stat label="Beat the estimate" tip="Of the results reported in this range: how often reported EPS was above the average analyst estimate." value={counted ? `${Math.round((beats / counted) * 100)}%` : '–'} sub={counted ? `${beats} of ${counted} results` : 'no results yet'} />
+        <Stat label="Biggest company" value={biggest ? biggest.c.ticker : '–'} sub={biggest ? `${big(biggest.cap)} · ${wday(biggest.date)}` : undefined} />
+      </Card>
+      {!days.length ? (
         <Card>
           <Empty>
             <CalendarDays className="size-5" />
-            {query.trim()
-              ? `No companies match "${query.trim()}".`
-              : d.etfs.length && !d.missing.length
-                ? 'Only ETFs here: funds report no results.'
-                : 'No earnings dates found for this view yet.'}
-            {query.trim() && <Button onClick={() => setQuery('')}>Clear filter</Button>}
+            {query.trim() ? `No companies match "${query.trim()}" in this range.` : 'No earnings in this range.'}
+            {hidden > 0 && <Button onClick={() => setPref('ui2', 'earn_caps_all', true)}>Show {hidden} smaller companies</Button>}
+            {query.trim() && <Button onClick={() => set({ q: null })}>Clear the search</Button>}
           </Empty>
         </Card>
       ) : (
-        <>
-          <Summary d={filtered} />
-          <ComingUp d={filtered} />
-          <Past d={filtered} />
-        </>
+        <div className="flex flex-col gap-4">
+          {days.map(([dd, list]) => <DayCard key={dd} day={dd} today={today} list={list} />)}
+        </div>
       )}
+      <Past d={d} />
       <div className="flex flex-col items-start gap-1 text-xs text-muted-foreground">
         <HowToRead>
-          Dates, estimates and reported EPS from Yahoo, looked up again after 20 hours. A date with ≈ or a dashed outline is not confirmed:
-          a range Yahoo gives, or (≈) a date expected from the company's own rhythm (about 52 weeks after the same quarter last year).
-          Surprise = reported EPS against the average analyst estimate (adjusted EPS, as analysts estimate it). Revenue against the estimate
-          comes from the earnings watch, for results it saw coming in. Price reaction = the last close before the results day to the first close after it.
+          <div className="flex flex-col gap-1.5">
+            <span className="flex items-center gap-1.5">{TIME.before[0]} before the market opens (9:30 AM ET) · {TIME.after[0]} after it closes (4:00 PM ET). Dates and times are New York time.</span>
+            <span>“(expected)”: the date is not confirmed by the company yet: a range Yahoo gives, or a date expected from the company's own rhythm (about 52 weeks after the same quarter last year).</span>
+            <span>Estimates are the average analyst estimate of adjusted EPS and of revenue. Beat or miss = reported EPS against that estimate. Dates, estimates and results from Yahoo, looked up again after 20 hours.</span>
+          </div>
         </HowToRead>
         {!!d.etfs.length && <span>ETFs are left out (funds report no results): {d.etfs.slice(0, 12).join(', ')}{d.etfs.length > 12 ? ` and ${d.etfs.length - 12} more` : ''}.</span>}
         {!!d.missing.length && <span>No calendar from Yahoo yet for: {missingShown.join(', ')}{missingMore > 0 ? ` and ${missingMore} more` : ''}.</span>}
@@ -202,129 +288,81 @@ export function EarningsPage() {
   )
 }
 
-/* ------------------------------------------------------------------ the numbers at the top */
-function Summary({ d }: { d: Cal }) {
-  const end = addDays(monday(d.today), 6)
-  const week = d.companies.filter((c) => c.next && c.next.date <= end)
-  const month = d.companies.filter((c) => c.next && c.next.date <= addDays(d.today, 30))
-  const nxt = [...d.companies].filter((c) => c.next).sort((a, b) => a.next!.date.localeCompare(b.next!.date))[0]
-  const beats = d.companies.reduce((s, c) => s + c.beats, 0)
-  const counted = d.companies.reduce((s, c) => s + c.counted, 0)
-  const surprises = d.companies.flatMap((c) => c.results.slice(0, 4).map((r) => r.surprise).filter(has))
-  const avg = surprises.length ? surprises.reduce((a, b) => a + b, 0) / surprises.length : null
-  return (
-    <Card className="grid grid-cols-2 gap-4 p-card md:grid-cols-4">
-      <Stat label="Reporting this week" value={week.length} sub={week.length ? week.map((c) => c.ticker).slice(0, 6).join(', ') + (week.length > 6 ? '…' : '') : 'nothing this week'} />
-      <Stat label="Next 30 days" value={month.length} sub={`of ${d.companies.length} companies`} />
-      <Stat label="Next to report" value={nxt ? nxt.ticker : '–'} sub={nxt?.next ? `${nxt.next.expected ? '≈ ' : ''}${wday(nxt.next.date)}` : undefined} />
-      <Stat
-        label="Beat the estimate" tip="Of the last 4 results of every company here: how often reported EPS was above the average analyst estimate, and the average surprise."
-        value={counted ? `${Math.round((beats / counted) * 100)}%` : '–'}
-        sub={counted ? `${beats} of ${counted} results · average ${pctSigned(avg, 1)}` : undefined}
-      />
-    </Card>
-  )
-}
+// written out twice: Tailwind only finds class names that appear whole in the source
+const DESK = 'grid grid-cols-[minmax(0,1fr)_104px_140px_76px_72px_88px_196px_56px_16px] items-center gap-x-3'
+const DESK_MD = 'lg:grid lg:grid-cols-[minmax(0,1fr)_104px_140px_76px_72px_88px_196px_56px_16px] lg:items-center lg:gap-x-3'
 
-/* ------------------------------------------------------------------ coming up */
-function NextTip({ c }: { c: Co }) {
-  const n = c.next!
+/** One day of the calendar: a card with the day, then a row per company, biggest first (Home's row anatomy). */
+function DayCard({ day: dd, today, list }: { day: string; today: string; list: Entry[] }) {
+  const isToday = dd === today
   return (
-    <span className="flex max-w-72 flex-col gap-0.5">
-      <span className="font-semibold">{niceName(c.name)}</span>
-      {(c.watched || c.lists.length > 0) && (
-        <span className="text-amber-500">On watchlist{c.lists.length ? `: ${c.lists.join(', ')}` : ''}</span>
-      )}
-      <span>{n.expected ? 'Expected around ' : n.confirmed ? '' : 'Not confirmed: '}{wday(n.date)}{n.date_to ? ` – ${wday(n.date_to)}` : ''}{n.time ? ` · ${TIME[n.time][1].toLowerCase()}` : ''}</span>
-      {has(n.eps_avg) && <span>EPS estimate {eps(n.eps_avg)}{has(n.eps_low) && has(n.eps_high) ? ` (${eps(n.eps_low)} to ${eps(n.eps_high)})` : ''}</span>}
-      {has(n.revenue_avg) && <span>Revenue estimate {big(n.revenue_avg)}</span>}
-      {c.counted > 0 && <span>Beat the estimate {c.beats} of the last {c.counted} times</span>}
-    </span>
-  )
-}
-
-function Chip({ c }: { c: Co }) {
-  const n = c.next!
-  const unsure = n.expected || !n.confirmed
-  const onWatchlist = !!(c.watched || c.lists.length)
-  return (
-    <Hint label={<NextTip c={c} />}>
-      <Link to={href(c.ticker)} className={cn('flex min-w-0 items-center gap-1.5 rounded-md border bg-card px-1.5 py-1 text-[12.5px] font-medium hover:bg-panel', unsure && 'border-dashed', c.held && 'border-primary/50')}>
-        <Logo t={c.ticker} size={16} />
-        <span className="truncate">{n.expected && '≈ '}{c.ticker}</span>
-        {onWatchlist && <Star aria-hidden className="size-3 shrink-0 fill-amber-400 text-amber-500" />}
+    <Card className={cn('min-w-0 overflow-hidden', isToday && 'border-primary ring-1 ring-primary')}>
+      <div className="flex flex-wrap items-baseline gap-x-2 border-b px-4 py-2.5">
+        <h2 className="text-[15px] font-semibold">{date(dd).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
+        {isToday ? <span className="rounded bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground">Today</span> : <span className="text-[13px] text-muted-foreground">{countdown(dd, today)}</span>}
         <span className="grow" />
-        {n.time && TIME[n.time][0]}
-      </Link>
-    </Hint>
-  )
-}
-
-function ComingUp({ d }: { d: Cal }) {
-  const { pref, setPref } = useSettings()
-  const view = pref<string>('ui2', 'earn_view', 'weeks') === 'list' ? 'list' : 'weeks'
-  const ahead = d.companies.filter((c) => c.next).sort((a, b) => a.next!.date.localeCompare(b.next!.date) || a.ticker.localeCompare(b.ticker))
-  return (
-    <Card className="p-card">
-      <H2 side={<Segmented label="How to show what is coming up" value={view} onChange={(v) => setPref('ui2', 'earn_view', v)} options={[{ value: 'weeks', icon: <Rows3 />, hint: 'Per week' }, { value: 'list', icon: <List />, hint: 'List with estimates' }]} />}>
-        Coming up
-      </H2>
-      {!ahead.length ? <Empty>No results dates ahead yet.</Empty> : view === 'weeks' ? <Weeks d={d} ahead={ahead} /> : <AheadTable ahead={ahead} today={d.today} />}
-      <div className="mt-2">
-        <HowToRead>
-          <div className="flex flex-col gap-1.5">
-            <span className="flex items-center gap-1.5">{TIME.before[0]} results before the market opens</span>
-            <span className="flex items-center gap-1.5">{TIME.after[0]} results after the market closes</span>
-            <span className="flex items-center gap-1.5"><span className="inline-block h-3 w-5 rounded border border-dashed" /> date not confirmed by the company yet</span>
-            {(d.watched_count ?? 0) > 0 && <span className="flex items-center gap-1.5"><Star className="size-3.5 fill-amber-400 text-amber-500" /> on your watchlist</span>}
-            {d.held_count > 0 && <span className="flex items-center gap-1.5"><span className="inline-block h-3 w-5 rounded border border-primary/50" /> a stock in your portfolio</span>}
-          </div>
-        </HowToRead>
+        <span className="text-[13px] text-muted-foreground">{list.length} {list.length === 1 ? 'company' : 'companies'}</span>
+      </div>
+      <div role="list" className="flex flex-col">
+        <div aria-hidden className={cn(DESK, 'px-4 pt-2 pb-1 text-xs font-medium text-muted-foreground max-lg:hidden')}>
+          <span>Company</span><span>Time (ET)</span><span>Day</span><span className="text-right">Market cap</span>
+          <span className="text-right">EPS est.</span><span className="text-right">Revenue est.</span><span>Result</span><span>Last 4</span><span />
+        </div>
+        {list.map((e) => <EarnRow key={e.c.ticker} e={e} today={today} />)}
       </div>
     </Card>
   )
 }
 
-function Weeks({ d, ahead }: { d: Cal; ahead: Co[] }) {
-  const first = monday(d.today)
-  const byWeek = new Map<string, Co[]>()
-  for (const c of ahead) {
-    const w = monday(slot(c.next!.date))
-    byWeek.set(w, [...(byWeek.get(w) ?? []), c])
-  }
-  const weeks = [...byWeek.keys()].sort()
+function EarnRow({ e, today }: { e: Entry; today: string }) {
+  const nav = useNavigate()
+  const { c, result: r } = e
+  const n = c.next
+  const time = r ? null : n?.time
+  const S = time ? TIME[time] : null
+  const unsure = !r && n && (n.expected || !n.confirmed)
+  const est = r ? r.eps_est : n?.eps_avg
+  const rev = r ? r.revenue_est : n?.revenue_avg
+  const to = `/stock/${encodeURIComponent(c.ticker)}/earnings`
+  const when = <>{countdown(e.date, today)}{unsure && <span className="text-muted-foreground"> (expected)</span>}</>
+  const session = S ? <Hint label={S[1]}><span className="inline-flex items-center" aria-label={S[1]}>{S[0]}</span></Hint> : null
+  const resultCell = r ? (
+    <span className="flex items-center gap-1.5 whitespace-nowrap">
+      <SurprisePill v={r.surprise} />
+      {has(r.eps_act) && <span className="num text-xs text-muted-foreground">EPS {eps(r.eps_act)}</span>}
+    </span>
+  ) : <span className="text-xs text-muted-foreground">{daysBetween(today, e.date) < 0 ? 'Not in yet' : 'Coming'}</span>
+  const tip = r ? `EPS ${eps(r.eps_act)} vs ${eps(r.eps_est)} expected${has(r.revenue_pct) ? ` · revenue ${big(r.revenue)} vs ${big(r.revenue_est)}` : ''}` : n && has(n.eps_low) && has(n.eps_high) ? `${has(n.analysts) ? `${n.analysts} analysts, ` : ''}${eps(n.eps_low)} to ${eps(n.eps_high)}${has(n.year_ago_eps) ? ` · a year ago ${eps(n.year_ago_eps)}` : ''}` : undefined
   return (
-    <div className="flex flex-col gap-4 overflow-x-auto">
-      {weeks.map((w) => {
-        const list = byWeek.get(w)!
-        const n = Math.round((date(w).getTime() - date(first).getTime()) / (7 * 864e5))
-        const title = n === 0 ? 'This week' : n === 1 ? 'Next week' : `In ${n} weeks`
-        return (
-          <div key={w} className="min-w-[640px]">
-            <div className="mb-1.5 flex items-baseline gap-2 text-[13px]">
-              <span className="font-semibold">{title}</span>
-              <span className="text-muted-foreground">{short(w)} – {short(addDays(w, 4))}</span>
-            </div>
-            <div className="grid grid-cols-5 gap-2">
-              {[0, 1, 2, 3, 4].map((i) => {
-                const dd = addDays(w, i)
-                const here = list.filter((c) => Math.min((date(slot(c.next!.date)).getDay() + 6) % 7, 4) === i)
-                const past = dd < d.today
-                return (
-                  <div key={i} className={cn('flex min-h-16 flex-col gap-1 rounded-lg bg-panel p-1.5', dd === d.today && 'ring-1 ring-primary', past && 'opacity-50')}>
-                    <div className={cn('px-0.5 text-[11px] font-medium text-muted-foreground', dd === d.today && 'text-primary')}>{dd === d.today ? 'Today' : wday(dd)}</div>
-                    {here.map((c) => <Chip key={c.ticker} c={c} />)}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )
-      })}
+    <div role="listitem" className="border-b last:border-b-0">
+      <button type="button" onClick={() => nav(to)} title={tip} className={cn('w-full px-4 py-1.5 text-left text-[13px] outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', DESK_MD)}>
+        {/* company (phones: with the day line and the numbers under it) */}
+        <span className="flex min-w-0 items-center gap-2">
+          <Logo t={c.ticker} size={18} keep />
+          <span className="w-12 shrink-0 font-semibold">{c.ticker}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground max-lg:hidden">{niceName(c.name)}</span>
+          <WatchBadge c={c} compact />
+          {c.held && <Hint label="In your portfolio"><span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label="In your portfolio" /></Hint>}
+          <span className="lg:hidden">{session}</span>
+          <span className="min-w-0 flex-1 truncate text-xs lg:hidden">{when}</span>
+          <span className="num shrink-0 text-xs text-muted-foreground lg:hidden">{e.cap ? big(e.cap) : ''}</span>
+        </span>
+        <span className="mt-0.5 flex items-center gap-2 pl-[26px] text-xs text-muted-foreground lg:hidden">
+          {r ? resultCell : <span className="num">EPS est. {eps(est)} · Rev. est. {has(rev) ? big(rev) : '–'}</span>}
+        </span>
+        {/* desktop cells */}
+        <span className="flex items-center gap-1.5 text-xs whitespace-nowrap max-lg:hidden">{session}{time ? SESSION_WORD[time] : r ? <span className="text-muted-foreground">Reported</span> : <span className="text-muted-foreground">Time n/a</span>}</span>
+        <span className="truncate text-xs max-lg:hidden">{when}</span>
+        <span className="num text-right text-muted-foreground max-lg:hidden">{e.cap ? big(e.cap) : '–'}</span>
+        <span className="num text-right max-lg:hidden">{eps(est)}</span>
+        <span className="num text-right max-lg:hidden">{has(rev) ? big(rev) : '–'}</span>
+        <span className="max-lg:hidden">{resultCell}</span>
+        <span className="max-lg:hidden"><Beats results={c.results} /></span>
+        <ArrowRight aria-hidden className="size-3.5 text-muted-foreground max-lg:hidden" />
+      </button>
     </div>
   )
 }
-
 function Beats({ results, n = 4 }: { results: Result[]; n?: number }) {
   const done = results.filter((r) => has(r.eps_act) && has(r.eps_est)).slice(0, n).reverse()
   if (!done.length) return <span className="text-muted-foreground">–</span>
@@ -336,69 +374,6 @@ function Beats({ results, n = 4 }: { results: Result[]; n?: number }) {
         </Hint>
       ))}
     </span>
-  )
-}
-
-function RateBadge({ r }: { r: Rating | null }) {
-  if (!r) return <span className="text-muted-foreground">–</span>
-  const [sym, label, cls] = RATE[String(r.step)] ?? RATE['0']
-  return (
-    <Hint label={<span className="flex flex-col">{r.reasons.map((x) => <span key={x}>{x}</span>)}</span>}>
-      <span className={cn('cursor-help text-xs font-semibold whitespace-nowrap', cls)}>{sym} {label}</span>
-    </Hint>
-  )
-}
-
-function AheadTable({ ahead, today }: { ahead: Co[]; today: string }) {
-  const nav = useNavigate()
-  return (
-    <div className="-mx-4 overflow-x-auto">
-      <table className="tbl sticky-first">
-        <thead>
-          <tr>
-            <th>Company</th><th className="text-left!">Date</th><th className="text-left!">When</th>
-            <th><Hint label="Average analyst estimate of the adjusted EPS, with the lowest and highest estimate. Hover a number for the number of analysts and the EPS a year ago."><span className="cursor-help">EPS estimate</span></Hint></th>
-            <th><Hint label="Expected EPS against the same quarter a year ago"><span className="cursor-help">Growth</span></Hint></th><th>Revenue est.</th>
-            <th className="text-left!"><Hint label="Beat (green) or missed (red) the EPS estimate, last 4 results, oldest left"><span className="cursor-help">Last 4</span></Hint></th>
-            <th className="text-left!"><Hint label="Expected EPS growth, analysts raising or lowering their estimate, and how often the company beat lately. Hover a rating for the reasons."><span className="cursor-help">Expectation</span></Hint></th>
-          </tr>
-        </thead>
-        <tbody>
-          {ahead.map((c) => {
-            const n = c.next!
-            const days = Math.round((date(n.date).getTime() - date(today).getTime()) / 864e5)
-            return (
-              <tr key={c.ticker} className="cursor-pointer" onClick={() => nav(href(c.ticker))}>
-                <td>
-                  <span className="flex items-center gap-2">
-                    <Logo t={c.ticker} size={18} keep />
-                    <span className="font-semibold">{c.ticker}</span>
-                    <WatchBadge c={c} compact />
-                    <span className="max-w-48 truncate text-muted-foreground">{niceName(c.name)}</span>
-                  </span>
-                </td>
-                <td className="text-left! whitespace-nowrap">
-                  <span className={cn(!n.confirmed && 'text-muted-foreground')}>{n.expected && '≈ '}{wday(n.date)}{n.date_to ? ` – ${short(n.date_to)}` : ''}</span>
-                  <span className="ml-1.5 text-xs text-muted-foreground">{days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`}</span>
-                </td>
-                <td className="text-left!">{n.time ? <span className="flex items-center gap-1 text-xs whitespace-nowrap">{TIME[n.time][0]}{n.time === 'before' ? 'Before open' : n.time === 'after' ? 'After close' : 'In the day'}</span> : <span className="text-muted-foreground">–</span>}</td>
-                <td className="whitespace-nowrap">
-                  {has(n.eps_avg) ? (
-                    <Hint label={`${has(n.analysts) ? `${n.analysts} analysts` : 'Analysts'}${has(n.eps_low) && has(n.eps_high) ? `, ${eps(n.eps_low)} to ${eps(n.eps_high)}` : ''}${has(n.year_ago_eps) ? ` · a year ago ${eps(n.year_ago_eps)}` : ''}`}>
-                      <span className="cursor-help">{eps(n.eps_avg)}{has(n.eps_low) && has(n.eps_high) && <span className="ml-1 text-xs text-muted-foreground">{eps(n.eps_low)}–{eps(n.eps_high)}</span>}</span>
-                    </Hint>
-                  ) : '–'}
-                </td>
-                <td className={tone(n.growth)}>{pctSigned(n.growth, 1)}</td>
-                <td>{has(n.revenue_avg) ? big(n.revenue_avg) : '–'}</td>
-                <td className="text-left!"><Beats results={c.results} /></td>
-                <td className="text-left!"><RateBadge r={n.rating} /></td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
   )
 }
 
