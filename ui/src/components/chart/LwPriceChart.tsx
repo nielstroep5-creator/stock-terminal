@@ -42,6 +42,10 @@ export type LwProps = {
   /** studies, each in its own pane under the price with its name in the pane's corner ("RSI (14)"); levels = dotted guides */
   studies?: { name: string; color: string; data: LwPoint[]; levels?: number[] }[]
   className?: string
+  /** the chart export dialog: draw in these colours (another theme) instead of the page's */
+  colors?: ChartColors
+  /** the chart export dialog: called once the chart has drawn its data */
+  onChart?: (chart: IChartApi) => void
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -69,8 +73,9 @@ const alpha = (hex: string, a: string) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + a
 
 type Legend = { when: string; rows: { name: string; color: string; text: string }[]; vol?: string; ohlc?: string; event?: { title: string; text: string }; studies?: string[] }
 
-export default function LwPriceChart({ lines = [], candles, volume, sessions, markers, priceLines, intraday, percent, lastLabel, studies, className }: LwProps) {
-  const c = useChartColors()
+export default function LwPriceChart({ lines = [], candles, volume, sessions, markers, priceLines, intraday, percent, lastLabel, studies, className, colors, onChart }: LwProps) {
+  const pageColors = useChartColors()
+  const c = colors ?? pageColors
   const box = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const [legend, setLegend] = useState<Legend | null>(null)
@@ -212,6 +217,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       })
     }
     show()
+    if (onChart) requestAnimationFrame(() => requestAnimationFrame(() => onChart(chart)))
     chart.subscribeCrosshairMove((p) => {
       const on = p.time !== undefined && !!p.point
       setHovering(on)

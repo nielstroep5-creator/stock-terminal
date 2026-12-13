@@ -14,6 +14,7 @@ import { usePhone } from '@/lib/phone'
 import { RankTag, metricText, sectorPath } from '@/components/app/IndustryRank'
 import type { Metric } from '@/components/app/IndustryRank'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover } from '@/components/app/TickerHover'
 import { Card, Page } from '@/components/app/Page'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
@@ -279,7 +280,7 @@ function CompaniesTable({ g, cols, ranks }: { g: Group; cols: Metric[]; ranks: b
                 <div className="flex items-center gap-2">
                   <span className="num w-6 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>
                   <Logo t={r.ticker} size={18} keep />
-                  <span className="w-14 shrink-0 font-semibold">{r.ticker}</span>
+                  <TickerHover t={r.ticker}><span className="w-14 shrink-0 font-semibold">{r.ticker}</span></TickerHover>
                   <span className="max-w-44 truncate text-muted-foreground" title={niceName(r.name)}>{niceName(r.name)}</span>
                 </div>
               </td>

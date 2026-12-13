@@ -263,6 +263,8 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact, ta
       const ds = m.build(0)
       return [csvLine(['Date', ...tickers]), ...m.keys.map((k, i) => csvLine([intra ? when(k) : k, ...ds.map((d) => (d[i]?.value === null || d[i] === undefined ? '' : +(((log ? 10 ** (d[i].value as number) - 1 : (d[i].value as number)) * 100).toFixed(4)))) ]))].join('\r\n')
     },
+    option: () => option,
+    legend: () => tickers.map((t, i) => ({ name: t, color: colors[i] })),
     png: async () => {
       const ch = live()
       if (!ch) return null

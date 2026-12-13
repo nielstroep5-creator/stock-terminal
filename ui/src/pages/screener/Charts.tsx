@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover } from '@/components/app/TickerHover'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
 import { api } from '@/lib/api'
@@ -60,7 +61,7 @@ export function ChartsView({ rows, sortField, onOpen }: { rows: Row[]; sortField
               <Link to={`/stock/${r.ticker}`} onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return; e.preventDefault(); onOpen(r, i, e) }} className="flex flex-col gap-1 rounded-lg border bg-card p-3 outline-none hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring">
                 <div className="flex items-center gap-2">
                   <Logo t={r.ticker} size={18} keep />
-                  <span className="font-semibold">{r.ticker}</span>
+                  <TickerHover t={r.ticker}><span className="font-semibold">{r.ticker}</span></TickerHover>
                   <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{niceName(r.name)}</span>
                   <span className={cn('num text-[13px] font-medium', tone(ch))}>{ch === null ? '–' : pctSigned(ch, 2)}</span>
                 </div>

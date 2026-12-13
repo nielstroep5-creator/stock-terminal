@@ -22,6 +22,7 @@ import { TradesTab } from './Trades'
 import { Performance } from './Performance'
 import { AllocationTab, AnalysisTab, CalendarTab, CostsTab, XrayTab } from './Tabs'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover } from '@/components/app/TickerHover'
 import { TableSkeleton } from '@/components/app/Skeleton'
 
 // The tabs are addresses (/portfolio/xray); the last one is remembered with the old screen's key (state.pfTab).
@@ -228,13 +229,15 @@ function Holdings({ d }: { d: Portfolio }) {
             {rows.map((p) => (
               <tr key={p.t212_ticker} className="cursor-pointer" onClick={() => nav(`/portfolio/${encodeURIComponent(p.t212_ticker)}`)}>
                 <td className="max-w-72 max-sm:max-w-36">
+                  <TickerHover t={p.ticker || p.yahoo}>
                   <div className="flex items-center gap-2.5">
                     <Logo t={p.ticker || p.yahoo} size={phone ? 20 : 24} keep />
                     <div className="min-w-0">
                       <div className="truncate font-medium" title={p.isin || ''}>{p.name || p.t212_ticker}</div>
-                      <div className="text-xs text-muted-foreground" title={p.yahoo ? `Yahoo: ${p.yahoo}` : undefined}>{p.ticker || t212Symbol(p.t212_ticker)}</div>
+                      <div className="text-xs text-muted-foreground">{p.ticker || t212Symbol(p.t212_ticker)}</div>
                     </div>
                   </div>
+                  </TickerHover>
                 </td>
                 {on('quantity') && <td>{qty(p.quantity)}</td>}
                 {on('avg') && <td>{sharePrice(p.avg_price, p.currency)}</td>}

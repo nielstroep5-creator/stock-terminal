@@ -19,6 +19,7 @@ import { cn, MOD, rowFocus, rowKeys } from '@/lib/utils'
 import { GoogleMark } from '@/components/app/SignInCard'
 import type { CompanyRow } from '@/lib/api'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover } from '@/components/app/TickerHover'
 import { Bone, TableBones } from '@/components/app/Skeleton'
 import { DataSetupBody, useDataSetup } from '@/components/app/DataSetup'
 import { EXT_ICON, EXT_LABEL, EXT_TINT, ExtendedPrice, nySession } from '@/components/app/ExtendedPrice'
@@ -133,7 +134,7 @@ function MoverList({ title, rows }: { title: string; rows: CompanyRow[] }) {
       {rows.map((r) => (
         <button key={r.ticker} type="button" onClick={() => nav(`/stock/${r.ticker}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
           <Logo t={r.ticker} size={18} keep />
-          <span className="w-14 shrink-0 text-[13px] font-semibold">{r.ticker}</span>
+          <TickerHover t={r.ticker}><span className="w-14 shrink-0 text-[13px] font-semibold">{r.ticker}</span></TickerHover>
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(r.name)}</span>
           <span className="num">{fmt(r.close, 'usdps')}</span>
           <span className="flex w-20 justify-end"><ChangePill value={r.change} arrow={false}>{pctSigned(r.change)}</ChangePill></span>
@@ -217,7 +218,7 @@ function ComingUp({ inWeek = false }: { inWeek?: boolean }) {
           <button key={`${e.ticker}-${e.type}-${e.date}`} type="button" onClick={() => nav(`/stock/${e.ticker}`)} className="flex w-full items-center gap-3 px-4 py-1.5 text-left outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
             <span className="num w-14 shrink-0 text-muted-foreground">{day(e.date, false)}</span>
             <Logo t={e.ticker} size={16} keep />
-            <span className="w-14 shrink-0 text-[13px] font-semibold">{e.ticker}</span>
+            <TickerHover t={e.ticker}><span className="w-14 shrink-0 text-[13px] font-semibold">{e.ticker}</span></TickerHover>
             <span className="min-w-0 flex-1 truncate">
               {EV_LABEL[e.type]}
               {e.type === 'earnings' && e.confirmed === false ? <span className="text-muted-foreground"> (expected)</span> : null}
@@ -405,7 +406,7 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
                 <td>
                   <div className="flex max-w-[300px] items-center gap-2">
                     <Logo t={r.ticker} size={18} keep />
-                    <span className="w-14 shrink-0 font-semibold">{r.ticker}</span>
+                    <TickerHover t={r.ticker}><span className="w-14 shrink-0 font-semibold">{r.ticker}</span></TickerHover>
                     <span className="min-w-0 truncate text-muted-foreground @max-md:hidden" title={niceName(r.name)}>{r.name !== r.ticker ? niceName(r.name) : ''}</span>
                   </div>
                 </td>
@@ -574,8 +575,8 @@ function GuestHero({ companies, loading, onSearch }: { companies?: CompanyRow[];
           {featured.length > 0 ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {featured.map((r) => (
+                <TickerHover key={r.ticker} t={r.ticker}>
                 <Link
-                  key={r.ticker}
                   to={`/stock/${r.ticker}`}
                   className="group flex flex-col gap-2 rounded-xl border bg-card p-3.5 outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -595,6 +596,7 @@ function GuestHero({ companies, loading, onSearch }: { companies?: CompanyRow[];
                     ) : null}
                   </div>
                 </Link>
+                </TickerHover>
               ))}
             </div>
           ) : (

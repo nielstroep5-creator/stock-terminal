@@ -1,7 +1,9 @@
 import { fiscalYearEnd, scrollToNewest, shortDay } from '@/pages/stock/Financials'
 import { useQuery } from '@tanstack/react-query'
-import { SlidersHorizontal } from 'lucide-react'
-import { useMemo } from 'react'
+import { ImageDown, SlidersHorizontal } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card } from '@/components/app/Page'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Segmented } from '@/components/ui/segmented'
@@ -83,6 +85,7 @@ export function Segments({ t }: { t: string }) {
       })),
     }
   }, [view, mix, c, colors])
+  const [exp, setExp] = useState<ExportSpec | null>(null)
 
   if (!data || !view) return <div className="text-muted-foreground">{q.isError ? 'Could not load the segments.' : 'Loading…'}</div>
   if (!data.breakdowns.length) return <Card className="p-10 text-center text-muted-foreground">No segment data.</Card>
@@ -120,7 +123,20 @@ export function Segments({ t }: { t: string }) {
             </label>
           </PopoverContent>
         </Popover>
+        <Hint label="Export the chart as a picture (preview, title, theme, size)">
+          <Button size="icon" aria-label="Export chart" disabled={!option} onClick={() => {
+            const by = data.breakdowns.find((b) => b.key === data.breakdown)?.label.toLowerCase() ?? 'segment'
+            setExp({
+              title: `${t} · ${itemLabel[0].toUpperCase()}${itemLabel.slice(1)} by ${by}`,
+              subtitle: [mix ? 'Share of the total' : 'USD, millions', period === 'TTM' ? 'Trailing 12 months' : period === 'Q' ? 'Quarters' : 'Fiscal years'].join(' · '),
+              name: `${t} ${itemLabel} by ${by}`, source: 'Data: SEC filings',
+              legend: view.main.map((m, i) => ({ name: m.label, color: colors[i % colors.length] })), echarts: () => option,
+              csv: () => [['Period', ...view.main.map((m) => m.label)], ...view.periods.map((p) => [p.label, ...view.main.map((m) => m.values[p.key]?.v ?? '')])].map((r) => r.map((x) => (/[",\n]/.test(String(x)) ? `"${String(x).replace(/"/g, '""')}"` : String(x))).join(',')).join('\r\n'),
+            })
+          }}><ImageDown /></Button>
+        </Hint>
       </div>
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       <Card className="min-w-0">
         <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 pt-3 text-xs">
           {view.main.map((m, i) => (

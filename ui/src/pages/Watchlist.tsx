@@ -27,6 +27,7 @@ import { SortTh } from '@/components/app/SortTh'
 import { usePhone } from '@/lib/phone'
 import { Spark } from '@/pages/Home'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover } from '@/components/app/TickerHover'
 import { TableBones, TableSkeleton } from '@/components/app/Skeleton'
 import { useCombo } from '@/lib/combo'
 
@@ -526,7 +527,7 @@ function WatchlistBody() {
                         <Logo t={r.ticker} size={18} keep />
                         <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
                           <div className="flex items-center gap-1 sm:w-14 sm:shrink-0">
-                            <Link to={r.etf ? `/etf/${r.ticker}` : `/stock/${r.ticker}`} className="truncate font-semibold hover:text-primary hover:underline">{r.ticker}</Link>
+                            <TickerHover t={r.ticker}><Link to={r.etf ? `/etf/${r.ticker}` : `/stock/${r.ticker}`} className="truncate font-semibold hover:text-primary hover:underline">{r.ticker}</Link></TickerHover>
                             {r.etf && <span className="shrink-0 rounded bg-secondary px-1 text-[10px] font-semibold text-muted-foreground sm:hidden">ETF</span>}
                           </div>
                           <span className="block truncate text-[11px] text-muted-foreground sm:max-w-24 sm:text-[13px] 2xl:max-w-40" title={niceName(r.name)}>{r.name && r.name !== r.ticker ? niceName(r.name) : ''}</span>

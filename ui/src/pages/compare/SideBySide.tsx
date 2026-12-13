@@ -9,6 +9,7 @@ import { big, fmt, pctSigned } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover } from '@/components/app/TickerHover'
 
 /* The comparison table (blueprint §6.4): a row per company, a column per number, view tabs on top, the period under
  * every column name, and Median and Average rows at the bottom. The numbers are the Screener's (one row per company,
@@ -163,9 +164,11 @@ export function SideBySide({ tickers, colors, onPlot }: { tickers: string[]; col
             {list.map((x) => (
               <tr key={x.t}>
                 <td>
+                  <TickerHover t={x.t}>
                   <Link to={x.isEtf ? `/etf/${x.t}` : `/stock/${x.t}`} className="inline-flex items-center gap-1.5 font-semibold text-foreground hover:underline">
                     <span className="size-2.5 rounded-sm" style={{ background: x.color }} /><Logo t={x.t} size={16} />{x.t}
                   </Link>
+                  </TickerHover>
                   {x.isEtf && <span className="ml-1.5 text-[11px] text-muted-foreground">ETF</span>}
                 </td>
                 {cols.map((col) => {

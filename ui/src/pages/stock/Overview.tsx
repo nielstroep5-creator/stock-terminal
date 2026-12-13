@@ -1,10 +1,12 @@
 import { useAuth } from '@/lib/auth'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Activity, ArrowRight, CalendarDays, Replace, ChartLine, CircleAlert, Ellipsis, Flag, Info, Target, TrendingUp } from 'lucide-react'
+import { Activity, ArrowRight, CalendarDays, Replace, ChartLine, CircleAlert, Ellipsis, Flag, ImageDown, Info, Target, TrendingUp } from 'lucide-react'
 import { Suspense, lazy, useMemo, useState } from 'react'
 import type React from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card } from '@/components/app/Page'
 import { useChartColors } from '@/components/chart/EChart'
 import type { ChartColors } from '@/components/chart/EChart'
@@ -238,6 +240,25 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
     return px.data ? dailyChart(c, t, px.data, range, { candles, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv, rsi: showRsi }) : null
   }, [intra, iq.data, vq.data, px.data, vsPx.data, ev.data, c, t, vs, vsOn, range, candles, latest, showEv, showRsi])
 
+  const [exp, setExp] = useState<ExportSpec | null>(null)
+  const openExport = () => {
+    if (!props) return
+    const word = RANGES.find(([k]) => k === range)?.[2]
+    const when = (x: string | number) => (typeof x === 'number' ? new Date(x * 1000).toISOString().slice(0, 16).replace('T', ' ') : x)
+    setExp({
+      title: `${t} · ${vsOn ? `vs ${vs === 'SPY' ? 'S&P 500' : 'Nasdaq 100'}` : 'Share price'} · ${range}`,
+      subtitle: change != null ? `${pctSigned(change)} ${word ?? ''}`.trim() : '',
+      name: `${t} price ${range}`,
+      legend: vsOn ? props.lines?.map((l) => ({ name: l.name, color: l.color })) : undefined,
+      // drawn again in the colours of the chosen theme
+      lw: (cc) => (intra ? (iq.data ? intradayChart(cc, t, iq.data, vsOn ? { name: vs, data: vq.data } : undefined) : null) : px.data ? dailyChart(cc, t, px.data, range, { candles, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv, rsi: showRsi }) : null),
+      csv: () => props.candles?.length
+        ? ['Date,Open,High,Low,Close', ...props.candles.map((k) => [when(k.time), k.open, k.high, k.low, k.close].join(','))].join('\r\n')
+        : [['Date', ...(props.lines ?? []).map((l) => l.name)].join(','), ...(props.lines?.[0]?.data ?? []).map((pt, i) => [when(pt.time), ...(props.lines ?? []).map((l) => l.data[i]?.value ?? '')].join(','))].join('\r\n'),
+      source: 'Prices: Yahoo Finance',
+    })
+  }
+
   const options = (
     <>
       <Segmented
@@ -260,6 +281,11 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
           <Activity />
         </IconToggle>
       )}
+      <Hint label="Export the chart as a picture (preview, title, theme, size)">
+        <Button size="icon" aria-label="Export chart" disabled={!props} onClick={openExport}>
+          <ImageDown />
+        </Button>
+      </Hint>
       <ChangeSymbol t={t} />
       <Hint label="Compare the price with another company">
         <Button asChild size="icon" aria-label="Compare the price with another company">
@@ -274,6 +300,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const loading = intra ? iq.isLoading : px.isLoading
   return (
     <Card className="flex min-w-0 flex-col gap-3 p-card">
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       <div className="flex flex-wrap items-center gap-2 max-sm:flex-nowrap" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
         <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-11 min-w-[40px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" className="max-sm:min-w-0 max-sm:flex-1 max-sm:overflow-x-auto" />
         {(settings.range_change === 'always' || hover) && (

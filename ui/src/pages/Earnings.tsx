@@ -6,6 +6,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { Empty, H2, HowToRead, Stat } from '@/components/app/bits'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover, useCanHover } from '@/components/app/TickerHover'
 import { Bone, TableBones } from '@/components/app/Skeleton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -333,13 +334,15 @@ function EarnRow({ e, today }: { e: Entry; today: string }) {
     </span>
   ) : <span className="text-xs text-muted-foreground">{daysBetween(today, e.date) < 0 ? 'Not in yet' : 'Coming'}</span>
   const tip = r ? `EPS ${eps(r.eps_act)} vs ${eps(r.eps_est)} expected${has(r.revenue_pct) ? ` · revenue ${big(r.revenue)} vs ${big(r.revenue_est)}` : ''}` : n && has(n.eps_low) && has(n.eps_high) ? `${has(n.analysts) ? `${n.analysts} analysts, ` : ''}${eps(n.eps_low)} to ${eps(n.eps_high)}${has(n.year_ago_eps) ? ` · a year ago ${eps(n.year_ago_eps)}` : ''}` : undefined
+  // with a mouse the ticker's hover card previews the company; the row's numbers already show the estimates
+  const hover = useCanHover()
   return (
     <div role="listitem" className="border-b last:border-b-0">
-      <button type="button" onClick={() => nav(to)} title={tip} className={cn('w-full px-4 py-1.5 text-left text-[13px] outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', DESK_MD)}>
+      <button type="button" onClick={() => nav(to)} title={hover ? undefined : tip} className={cn('w-full px-4 py-1.5 text-left text-[13px] outline-none hover:bg-panel focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', DESK_MD)}>
         {/* company (phones: with the day line and the numbers under it) */}
         <span className="flex min-w-0 items-center gap-2">
           <Logo t={c.ticker} size={18} keep />
-          <span className="w-12 shrink-0 font-semibold">{c.ticker}</span>
+          <TickerHover t={c.ticker}><span className="w-12 shrink-0 font-semibold">{c.ticker}</span></TickerHover>
           <span className="min-w-0 flex-1 truncate text-muted-foreground max-lg:hidden">{niceName(c.name)}</span>
           <WatchBadge c={c} compact />
           {c.held && <Hint label="In your portfolio"><span className="size-1.5 shrink-0 rounded-full bg-primary" aria-label="In your portfolio" /></Hint>}
@@ -426,7 +429,7 @@ function Latest({ d }: { d: Cal }) {
               <td>
                 <span className="flex items-center gap-2">
                   <Logo t={c.ticker} size={18} keep />
-                  <span className="font-semibold">{c.ticker}</span>
+                  <TickerHover t={c.ticker}><span className="font-semibold">{c.ticker}</span></TickerHover>
                   <WatchBadge c={c} compact />
                   <span className="max-w-48 truncate text-muted-foreground">{niceName(c.name)}</span>
                 </span>
@@ -513,7 +516,7 @@ function PerCompany({ d }: { d: Cal }) {
                 <td>
                   <span className="flex items-center gap-2">
                     <Logo t={c.ticker} size={18} keep />
-                    <span className="font-semibold">{c.ticker}</span>
+                    <TickerHover t={c.ticker}><span className="font-semibold">{c.ticker}</span></TickerHover>
                     <WatchBadge c={c} compact />
                     <span className="max-w-48 truncate text-muted-foreground">{niceName(c.name)}</span>
                   </span>

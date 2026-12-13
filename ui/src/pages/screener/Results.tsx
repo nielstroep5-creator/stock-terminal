@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover } from '@/components/app/TickerHover'
 import { Hint } from '@/components/ui/tooltip'
 import { fmt, big, niceName, pctSigned, tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -158,10 +159,12 @@ export function ResultsTable({ rows, cols, sortKey, sortDir, onSort, onOpen, pho
                       <div key={cell.id} role="cell" className={cn('sticky left-0 z-[1] flex shrink-0 items-center gap-2 bg-card pl-3 group-hover:bg-panel group-focus-visible:bg-panel', shadow && 'shadow-[6px_0_8px_-6px_rgba(0,0,0,0.25)]')} style={{ width: cell.column.getSize() }}>
                         {!phone && <span className="num w-7 shrink-0 text-right text-xs text-muted-foreground">{it.index + 1}</span>}
                         <Logo t={r.ticker} size={phone ? 16 : 18} keep />
+                        <TickerHover t={r.ticker}>
                         <div className={cn('min-w-0 flex-1', !phone && 'flex items-center gap-2')}>
                           <Link to={`/stock/${r.ticker}`} tabIndex={-1} onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return; e.preventDefault(); onOpen(r, it.index, e) }} className={cn('block shrink-0 font-semibold hover:underline', !phone && 'w-14')}>{r.ticker}</Link>
-                          <span className={cn('block truncate text-muted-foreground', phone ? 'text-[11px] leading-tight' : 'text-[13px]')} title={niceName(r.name)}>{niceName(r.name)}</span>
+                          <span className={cn('block truncate text-muted-foreground', phone ? 'text-[11px] leading-tight' : 'text-[13px]')}>{niceName(r.name)}</span>
                         </div>
+                        </TickerHover>
                         {r.hidden && !phone && (
                           <Hint label={`${r.hidden}. These values are left out and sort last. See Data health.`}>
                             <span className="mr-1 inline-flex shrink-0 text-flag" aria-label={r.hidden}><TriangleAlert className="size-3.5" /></span>

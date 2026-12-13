@@ -3,6 +3,7 @@ import { Check, ChevronDown, Download, Plus, Search, X } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Ago } from '@/components/app/Ago'
+import { TickerHover } from '@/components/app/TickerHover'
 import { Logo } from '@/components/app/Logo'
 import { Card, Page } from '@/components/app/Page'
 import { RiskChip } from '@/components/app/RiskChip'
@@ -129,12 +130,12 @@ export function EtfsPage() {
         <Logo t={r.ticker} size={phone ? 16 : 18} keep />
         {phone ? (
           <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5"><Link to={`/etf/${r.ticker}`} tabIndex={-1} className="font-semibold hover:underline">{r.ticker}</Link><RiskChip name={r.name} className="px-1 text-[10px]" /></span>
+            <span className="flex items-center gap-1.5"><TickerHover t={r.ticker}><Link to={`/etf/${r.ticker}`} tabIndex={-1} className="font-semibold hover:underline">{r.ticker}</Link></TickerHover><RiskChip name={r.name} className="px-1 text-[10px]" /></span>
             <span className="block truncate text-[11px] leading-tight text-muted-foreground" title={r.name}>{r.name}</span>
           </span>
         ) : (
           <>
-            <Link to={`/etf/${r.ticker}`} tabIndex={-1} className="w-12 shrink-0 font-semibold hover:underline">{r.ticker}</Link>
+            <TickerHover t={r.ticker}><Link to={`/etf/${r.ticker}`} tabIndex={-1} className="w-12 shrink-0 font-semibold hover:underline">{r.ticker}</Link></TickerHover>
             <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground" title={r.name}>{r.name}</span>
             <RiskChip name={r.name} className="mr-1" />
           </>
