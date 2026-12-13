@@ -1,7 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { Download, ImageDown } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
+import { Button } from '@/components/ui/button'
+import { useCsvExport } from '@/lib/csv'
 import type { ReactNode } from 'react'
-import { fiscalYearEnd, shortDay } from '@/pages/stock/Financials'
+import { fiscalYearEnd, scrollToNewest, shortDay } from '@/pages/stock/Financials'
 import type { Period } from '@/pages/stock/types'
 import { Card } from '@/components/app/Page'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, FOCUS_SELF, STRIPES, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
@@ -152,12 +157,28 @@ function AnnualCard({ t, d, k }: { t: string; d: AnalystData; k: 'revenue' | 'ep
   const cell = (a: Annual) => cn(a.est && 'bg-accent/40')
   const e = d.eps_base
   const b = d.basis?.[k]
+  const [exp, setExp] = useState<ExportSpec | null>(null)
+  const csvExport = useCsvExport()
+  const title = k === 'revenue' ? 'Revenue' : 'Earnings per share'
+  const saveCsv = () => void csvExport(`${t} ${title} estimates`, ['Fiscal year', 'Estimate', 'Period ending', k === 'revenue' ? 'Revenue' : 'EPS', 'Growth', 'Low (est.)', 'High (est.)', 'Analysts'],
+    d.annual.map((a) => [a.label, a.est ? 'yes' : '', typeof a.end === 'string' ? a.end : '', num(a, k), num(a, k + '_growth'), a.est ? num(a, k + '_low') : '', a.est ? num(a, k + '_high') : '', a.est ? a.analysts : '']))
   const fye = fiscalYearEnd(d.annual.filter((a) => !a.est && typeof a.end === 'string').map((a) => ({ key: a.label, end: a.end as string, fy: a.fy as number, fq: null, cq: null, label: a.label })) as unknown as Period[])
   return (
     <Card className="min-w-0">
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
-        <H2>{k === 'revenue' ? 'Revenue' : 'Earnings per share'}</H2>
+        <H2>{title}</H2>
         <div className="grow" />
+        <Hint label="Export the chart as a picture (preview, title, theme, size)">
+          <Button size="icon" variant="ghost" aria-label={`Export the ${title} chart`} onClick={() => setExp({ title: `${t} · ${title}: reported and estimates`, subtitle: [k === 'revenue' ? 'USD' : 'USD per share', 'Fiscal years', fye && `Fiscal year ends ${fye}`, 'E = analyst estimate'].filter(Boolean).join(' · '), name: `${t} ${title} estimates`, echarts: () => option, csv: () => [['Fiscal year', 'Estimate', k === 'revenue' ? 'Revenue' : 'EPS', 'Growth'], ...d.annual.map((a) => [a.label, a.est ? 'yes' : '', num(a, k) ?? '', num(a, k + '_growth') ?? ''])].map((r) => r.join(',')).join('\r\n'), source: 'Data: SEC filings, Yahoo Finance analyst estimates' })}>
+            <ImageDown />
+          </Button>
+        </Hint>
+        <Hint label="Save the reported numbers and estimates as a spreadsheet (CSV)">
+          <Button size="icon" variant="ghost" aria-label={`Save the ${title} numbers as a spreadsheet`} onClick={saveCsv}>
+            <Download />
+          </Button>
+        </Hint>
         <Legend
           items={[
             ['Reported', <span key="r" className="size-2.5 rounded-[3px] bg-primary" />],
@@ -173,7 +194,7 @@ function AnnualCard({ t, d, k }: { t: string; d: AnalystData; k: 'revenue' | 'ep
       <div className="border-t px-4 py-2 text-xs text-muted-foreground">
         {[k === 'revenue' ? 'USD · Billions' : 'USD per share', 'Fiscal years', fye && `Fiscal year ends ${fye}`, 'Tinted columns (E) are estimates'].filter(Boolean).join(' · ')}
       </div>
-      <div className="overflow-x-auto border-t">
+      <div ref={scrollToNewest} className="relative overflow-x-auto border-t">
         <table className="tbl tight fin sticky-first edge">
           <thead>
             <tr>
@@ -346,7 +367,7 @@ export function Estimates({ t }: { t: string }) {
           )}
         </Top>
         <Top label="Analyst rating">
-          <div className={cn('mt-1 text-2xl font-bold tracking-tight', has(r.mean) && (r.mean < 2.5 ? 'text-up' : r.mean >= 3.5 ? 'text-down' : ''))}>{ratingText(r.mean)}</div>
+          <div className="mt-1 text-2xl font-bold tracking-tight">{ratingText(r.mean)}</div>
           <div className="text-xs text-muted-foreground">Score {r.mean ? r.mean.toFixed(1) : '–'} (1 = strong buy, 5 = strong sell) · {recN || r.analysts || '–'} ratings</div>
           {recN > 0 && rec0 && (
             <>

@@ -42,6 +42,9 @@ the Portfolio page (`src/pages/portfolio/`) and the stock page (`src/pages/stock
 | A preview card on a ticker (hover / keyboard focus, never on touch; data from `/api/quote-card/{t}`, cached an hour) | `<TickerHover t>` around the ticker text or link (not the whole row) | `components/app/TickerHover.tsx` |
 | Sortable header of a plain `.tbl` table (button + `aria-sort`, fixed arrow slot) | `SortTh` | `components/app/SortTh.tsx` |
 | Save a chart as a picture (title, theme, size, 1x/2x, footer, copy / PNG / CSV with a live preview) | `ChartExportDialog` with an `ExportSpec` (`echarts: () => option` or `lw: (colors) => props`) | `components/app/ChartExport.tsx` |
+| The remembered sort of a plain table (pref `ui2.<key>` = `key:dir`, empty values last) | `const s = useSortPref('my_sort', 'date:desc')`, then `s.th('date', 'Date')` in the header and `s.sort(rows, get)` | `components/app/SortTh.tsx` |
+| CSV export of a table with the standard toast (browser download on the website, "Show in folder" locally) | `useCsvExport()(name, head, rows)` (never `api.post('/api/export')` by hand) | `lib/csv.ts` |
+| A money flow for one period (revenue to net income, losses as their own band, never negative bands) | `buildFlow(get, segments)` + `flowOption(flow, colors, compact)`, ECharts `sankey` | `pages/stock/IncomeFlow.tsx` |
 | Pop-up window | `Dialog` | `components/ui/dialog.tsx` |
 | Short confirmation ("Saved") | `useToast()` | `lib/toast.tsx` |
 | Charts | `EChart` with `baseOption(useChartColors())`; bars use `BAR_FIT`; hover rules below | `components/chart/EChart.tsx` |
@@ -120,3 +123,16 @@ Every switch, tab, sort order and range must be remembered across restarts, per 
 2. Look at the page in light and in dark, and at a narrow window.
 3. Commit the source and the built `stockterminal/app/static/new/` together. The self-test fails when the
    built files are older than the source.
+
+## Blueprint milestone (Wave 3, Dec 2026)
+
+The TENKRA UI/UX blueprint (waves 1 to 3) is built. When you add to a page, keep these habits it settled on:
+- Every chart a person may want to keep gets the image button (`ImageDown`, aria-label "Export chart") that opens
+  `ChartExportDialog`; tables get a CSV button through `useCsvExport`.
+- Plain tables sort with `SortTh` / `useSortPref`; lists of companies or ETFs put `TickerHover` on the ticker.
+- Multiples and other valuation numbers use calm, neutral colours (primary / muted); up / down colours are only for
+  gains, losses, beats and misses, so the colour-blind palette works everywhere.
+- Glossary cards (`Term`) give the definition and the formula only, never industry medians.
+- Phones (390 px): the page never scrolls sideways; wide tables scroll inside their card (`relative` on the scroller)
+  and open on the newest period (`scrollToNewest`).
+

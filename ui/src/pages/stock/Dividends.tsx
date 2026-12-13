@@ -1,8 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { TriangleAlert } from 'lucide-react'
-import { useMemo } from 'react'
+import { Download, HandCoins, ImageDown, TriangleAlert } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card } from '@/components/app/Page'
+import { useSortPref } from '@/components/app/SortTh'
+import { useCsvExport } from '@/lib/csv'
 import { Bone, TableBones } from '@/components/app/Skeleton'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, FOCUS_SELF, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
@@ -49,6 +53,8 @@ type DividendData = {
 
 const pct = (v: number | null | undefined, dec = 2) => (v === null || v === undefined ? '–' : (v * 100).toFixed(dec) + '%')
 // dollars with 2 decimals, or up to 4 when the amount needs them ($0.125, $0.0025)
+/** per-share payments in the history table: always 4 decimals, so $0.0100 and $0.0025 line up */
+const usd4 = (v: number | null | undefined) => (v === null || v === undefined ? '–' : '$' + v.toFixed(4))
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? '–' : '$' + v.toFixed(4).replace(/(\.\d\d\d*?)0+$/, '$1'))
 
 function Tile({ label, value, sub, hint, className }: { label: string; value: ReactNode; sub?: ReactNode; hint?: string; className?: string }) {
@@ -135,6 +141,9 @@ export function Dividends({ t }: { t: string }) {
   const top = live.data?.has_dividends ? live.data : d
   const years = pref<string>('ui2', 'div_years', '20')
   const all = pref('ui2', 'div_all', false)
+  const [exp, setExp] = useState<ExportSpec | null>(null)
+  const hs = useSortPref('div_hist_sort', 'date:desc', ['type'])
+  const csvExport = useCsvExport()
 
   const yearOption = useMemo(() => {
     if (!d?.has_dividends) return null
@@ -181,7 +190,7 @@ export function Dividends({ t }: { t: string }) {
         axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, formatter: (v: string) => v.slice(0, 4), interval: (i: number) => { const y = +h[i][0].slice(0, 4); return i > 0 && y % step === 0 && y !== +h[i - 1][0].slice(0, 4) } },
       },
       // from 0: a yield axis that starts at 1% cuts off the years below it, which looks like missing data
-      yAxis: { ...o.yAxis, scale: false, min: 0, axisLabel: { ...o.yAxis.axisLabel, formatter: (x: number) => (x * 100).toFixed(1) + '%' } },
+      yAxis: { ...o.yAxis, scale: false, min: 0, axisLabel: { ...o.yAxis.axisLabel, formatter: (x: number) => (x * 100).toFixed(Math.max(...vals) < 0.01 ? 2 : 1) + '%' } },
       tooltip: { ...o.tooltip, valueFormatter: (x: number) => pct(x) },
       series: [
         {
@@ -237,7 +246,14 @@ export function Dividends({ t }: { t: string }) {
         <TableBones rows={6} />
       </div>
     )
-  if (!d.has_dividends) return <Card className="p-10 text-center text-muted-foreground">{t} has not paid a dividend.</Card>
+  if (!d.has_dividends)
+    return (
+      <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+        <HandCoins className="size-5 text-muted-foreground" />
+        <h2 className="text-[15px] font-semibold">{t} doesn't pay a dividend</h2>
+        <p className="max-w-md text-[13px] text-muted-foreground">There is no regular or special dividend in its payment history. Many companies return cash through buybacks instead: see Cash flow on the Financials tab.</p>
+      </Card>
+    )
   const g = d.growth ?? {}
   const next = d.next ?? top.next
   const growthRows: [string, ReactNode][] = [
@@ -257,6 +273,7 @@ export function Dividends({ t }: { t: string }) {
 
   return (
     <>
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       {d.stopped && (
         <div className="flex items-center gap-2 rounded-lg border border-flag/40 bg-flag/10 px-3 py-2 text-[13px]">
           <TriangleAlert className="size-4 text-flag" />
@@ -274,6 +291,16 @@ export function Dividends({ t }: { t: string }) {
               </>
             )}
             <Segmented label="Years shown" value={years} onChange={(v) => setPref('ui2', 'div_years', v)} options={[{ value: '10', label: '10Y' }, { value: '20', label: '20Y' }, { value: 'all', label: 'All' }]} />
+            <Hint label="Export the chart as a picture (preview, title, theme, size)">
+              <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!yearOption} onClick={() => setExp({
+                title: `${t} · Annual dividend per share`, subtitle: 'Regular dividends of the last 12 months at each year end, per share, split-adjusted', name: `${t} Annual dividend per share`,
+                legend: [{ name: 'Annual dividend', color: c.series[0] }, ...(d.per_year.some((y) => y.special > 0) ? [{ name: 'Special dividend', color: c.series[1] }] : [])],
+                echarts: () => yearOption, source: 'Data: Yahoo Finance dividends',
+                csv: () => [['Year', 'Annual dividend', 'Special dividend', 'Paid in year', 'Payments'], ...d.per_year.map((y) => [y.year, y.rate ?? '', y.special || '', y.amount, y.payments])].map((r) => r.join(',')).join('\r\n'),
+              })}>
+                <ImageDown />
+              </Button>
+            </Hint>
           </Head>
           <div className="px-4 pt-1 pb-3">{yearOption && <EChart focusPeriod option={yearOption} className="h-[260px]" />}</div>
         </Card>
@@ -308,42 +335,45 @@ export function Dividends({ t }: { t: string }) {
         <div className="flex items-center gap-3 border-b px-4 py-3">
           <h2 className="text-[15px] font-semibold">Dividend history</h2>
           <div className="grow" />
-          <span className="text-muted-foreground">{d.history.length} payments</span>
+          <span className="text-[13px] text-muted-foreground">{d.history.length} payments</span>
+          <Button size="sm" onClick={() => void csvExport(`${t} dividend history`, ['Ex-dividend date', 'Amount per share (USD)', 'Change', 'Type'], d.history.map((h) => [h.date, h.amount.toFixed(4), h.change != null ? (h.change * 100).toFixed(1) + '%' : '', h.special ? 'Special' : 'Regular']))}>
+            <Download /> CSV
+          </Button>
         </div>
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="tbl">
             <thead>
               <tr>
-                <th>Ex-dividend date</th>
-                <th>Amount</th>
-                <th>Change</th>
-                <th>Type</th>
+                {hs.th('date', 'Ex-dividend date', { left: true })}
+                {hs.th('amount', 'Amount')}
+                {hs.th('change', 'Change')}
+                {hs.th('type', 'Type', { left: true })}
               </tr>
             </thead>
             <tbody>
               {next && (
                 <tr className="[&>td]:bg-accent/60">
-                  <td>{day(next.ex_date)}</td>
+                  <td className="text-left!">{day(next.ex_date)}</td>
                   <td>
                     <Hint label="The company announced the dates. The amount is expected to equal the last regular payment.">
                       <span>
-                        {usd(d.last_amount)} <span className="text-muted-foreground">(expected)</span>
+                        {usd4(d.last_amount)} <span className="text-muted-foreground">(expected)</span>
                       </span>
                     </Hint>
                   </td>
                   <td />
-                  <td>
+                  <td className="text-left!">
                     <span className="rounded-md bg-up-bg px-1.5 py-0.5 text-xs font-semibold text-up">Upcoming</span>
                     {next.pay_date && <span className="text-muted-foreground"> paid {day(next.pay_date)}</span>}
                   </td>
                 </tr>
               )}
-              {d.history.slice(0, all ? undefined : 20).map((h) => (
+              {hs.sort(d.history, (h, k) => (k === 'date' ? h.date : k === 'amount' ? h.amount : k === 'change' ? h.change : h.special ? 'Special' : 'Regular')).slice(0, all ? undefined : 20).map((h) => (
                 <tr key={h.date}>
-                  <td>{day(h.date)}</td>
-                  <td>{usd(h.amount)}</td>
+                  <td className="text-left!">{day(h.date)}</td>
+                  <td>{usd4(h.amount)}</td>
                   <td className={tone(h.change)}>{h.change != null && Math.abs(h.change) > 0.0005 ? pctSigned(h.change, 1) : ''}</td>
-                  <td>{h.special ? <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-semibold">Special</span> : 'Regular'}</td>
+                  <td className="text-left!">{h.special ? <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-semibold">Special</span> : 'Regular'}</td>
                 </tr>
               ))}
             </tbody>

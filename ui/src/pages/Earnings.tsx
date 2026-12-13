@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Loader2, Moon, Plus, Search, Star, Sun, SunMedium, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, LayoutGrid, List, Loader2, Moon, Plus, Search, Star, Sun, SunMedium, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { Empty, H2, HowToRead, Stat } from '@/components/app/bits'
 import { Logo } from '@/components/app/Logo'
@@ -112,6 +112,8 @@ export function EarningsPage() {
   const caps = useMemo(() => new Map((companies.data ?? []).map((r) => [r.ticker, r.market_cap ?? null])), [companies.data])
   const allCaps = pref('ui2', 'earn_caps_all', false)
   const query = params.get('q') ?? ''
+  const view = (params.get('v') ?? pref<string>('ui2', 'earn_view', 'list')) === 'map' ? 'map' : 'list'
+  const mapBy = pref('ui2', 'earn_map_c', 'surprise') as 'surprise' | 'reaction'
   const set = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(changes)) {
@@ -195,6 +197,7 @@ export function EarningsPage() {
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <Segmented label="Show as" value={view} onChange={(v) => { setPref('ui2', 'earn_view', v); set({ v: v === 'map' ? 'map' : null }) }} options={[{ value: 'list', icon: <List />, label: 'List' }, { value: 'map', icon: <LayoutGrid />, label: 'Map' }]} />
         <Segmented label="Whose companies" value={listName ? '' : want} onChange={choose} options={scopeOpts} />
         {listName && <button type="button" aria-label={`Show all companies instead of the list ${listName}`} onClick={() => choose('all')} className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-medium">List: {listName} <X className="size-3" /></button>}
         {allCaps ? (
@@ -269,10 +272,11 @@ export function EarningsPage() {
           </Empty>
         </Card>
       ) : (
+        view === 'map' ? <EarningsMap days={days} today={today} by={mapBy} setBy={(v) => setPref('ui2', 'earn_map_c', v)} /> : (
         <div className="flex flex-col gap-4">
           {days.map(([dd, list]) => <DayCard key={dd} day={dd} today={today} list={list} />)}
         </div>
-      )}
+      ))}
       <Past d={d} />
       <div className="flex flex-col items-start gap-1 text-xs text-muted-foreground">
         <HowToRead>
@@ -533,6 +537,101 @@ function PerCompany({ d }: { d: Cal }) {
           })}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+/* ---- Map view (?v=map): the range's reporters as tiles per day and session, sized by market cap, coloured by the
+ * EPS surprise (or the price reaction) once reported; upcoming reports stay a calm neutral. Tiles open the company's
+ * Earnings tab; with a mouse the ticker's hover card previews it. */
+const STEPS = [0.02, 0.1] // |surprise| or |reaction| bins: small, medium, large
+function tileTone(v: N): { bg: string; fg: string; word: string } {
+  if (!has(v)) return { bg: 'var(--secondary)', fg: 'var(--muted-foreground)', word: 'no estimate' }
+  if (Math.abs(v) <= 0.005) return { bg: 'color-mix(in srgb, var(--muted-foreground) 18%, var(--card))', fg: 'var(--foreground)', word: 'in line' }
+  const k = Math.abs(v) <= STEPS[0] ? 22 : Math.abs(v) <= STEPS[1] ? 42 : 64
+  const c = v > 0 ? 'var(--up)' : 'var(--down)'
+  return { bg: `color-mix(in srgb, ${c} ${k}%, var(--card))`, fg: k >= 64 ? 'white' : 'var(--foreground)', word: v > 0 ? 'beat' : 'miss' }
+}
+const tileSize = (cap: number | null) => ((cap ?? 0) >= 2e11 ? 'basis-full h-[68px]' : (cap ?? 0) >= 2e10 ? 'basis-[calc(50%-3px)] h-[56px]' : 'basis-[calc(33.333%-4px)] h-[48px]')
+const GROUPS: { key: string; label: string; icon: ReactNode }[] = [
+  { key: 'reported', label: 'Reported', icon: null },
+  { key: 'before', label: 'Before open', icon: TIME.before[0] },
+  { key: 'during', label: 'During the day', icon: TIME.during[0] },
+  { key: 'after', label: 'After close', icon: TIME.after[0] },
+  { key: 'tbd', label: 'Time not set', icon: null },
+]
+
+function EarningsMap({ days, today, by, setBy }: { days: [string, Entry[]][]; today: string; by: 'surprise' | 'reaction'; setBy: (v: 'surprise' | 'reaction') => void }) {
+  const anyReported = days.some(([, l]) => l.some((e) => e.result))
+  return (
+    <Card className="min-w-0 p-card">
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <H2 className="mb-0">Earnings map</H2>
+        <span className="text-xs text-muted-foreground">Tile size: market cap. {anyReported ? `Colour: ${by === 'surprise' ? 'EPS against the estimate' : 'price reaction after the report'}.` : 'Nothing reported yet in this range.'}</span>
+        <div className="grow" />
+        {anyReported && <Segmented label="Colour by" value={by} onChange={setBy} options={[{ value: 'surprise', label: 'EPS surprise' }, { value: 'reaction', label: 'Price reaction' }]} />}
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
+        {days.map(([dd, list]) => (
+          <section key={dd} aria-label={wday(dd)} className={cn('min-w-0 rounded-lg border p-2', dd === today && 'border-primary ring-1 ring-primary')}>
+            <h3 className="mb-1.5 flex items-baseline justify-between px-0.5 text-[13px] font-semibold">
+              {wday(dd)}
+              <span className="text-xs font-normal text-muted-foreground">{list.length} {list.length === 1 ? 'report' : 'reports'}</span>
+            </h3>
+            {GROUPS.map((g) => {
+              const items = list.filter((e) => (e.result ? 'reported' : e.c.next?.time ?? 'tbd') === g.key)
+              if (!items.length) return null
+              return (
+                <div key={g.key} className="mt-1.5 first:mt-0">
+                  <div className="mb-1 flex items-center gap-1 px-0.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{g.icon}{g.label}</div>
+                  <ul className="flex flex-wrap gap-1.5" role="list">
+                    {items.map((e) => <MapTile key={e.c.ticker} e={e} by={by} />)}
+                  </ul>
+                </div>
+              )
+            })}
+          </section>
+        ))}
+      </div>
+      <MapLegend by={by} show={anyReported} />
+    </Card>
+  )
+}
+
+function MapTile({ e, by }: { e: Entry; by: 'surprise' | 'reaction' }) {
+  const r = e.result
+  const v = r ? (by === 'surprise' ? r.surprise : r.reaction) : null
+  const t = r ? tileTone(v) : { bg: 'var(--panel)', fg: 'var(--foreground)', word: 'coming' }
+  const label = r ? `${e.c.ticker}: ${has(r.surprise) ? `EPS ${pctSigned(r.surprise, 1)} against the estimate` : 'no EPS estimate'}${has(r.reaction) ? `, price ${pctSigned(r.reaction, 1)} after the report` : ''}` : `${e.c.ticker}: reports ${e.c.next?.time ? SESSION_WORD[e.c.next.time].toLowerCase() : ''}, EPS estimate ${eps(e.c.next?.eps_avg)}`
+  return (
+    <li className={cn('min-w-0 grow-0', tileSize(e.cap))}>
+      <TickerHover t={e.c.ticker} side="bottom" align="center">
+        <Link to={`/stock/${encodeURIComponent(e.c.ticker)}/earnings`} aria-label={label} className="flex size-full min-w-0 flex-col justify-center rounded-md border border-black/5 px-2 leading-tight outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring dark:border-white/5 dark:hover:brightness-110" style={{ background: t.bg, color: t.fg }}>
+          <span className="truncate text-[13px] font-semibold">{e.c.ticker}</span>
+          <span className="num truncate text-[11px] opacity-90">
+            {r ? (has(v) ? `${pctSigned(v, 1)}${by === 'surprise' && has(r.reaction) && (e.cap ?? 0) >= 2e11 ? ` · px ${pctSigned(r.reaction, 1)}` : ''}` : '–') : (e.cap ?? 0) < 2e10 ? eps(e.c.next?.eps_avg) : `est. ${eps(e.c.next?.eps_avg)}`}
+          </span>
+        </Link>
+      </TickerHover>
+    </li>
+  )
+}
+
+function MapLegend({ by, show }: { by: 'surprise' | 'reaction'; show: boolean }) {
+  const cells: [N, string][] = [[-0.2, '< −10%'], [-0.05, '−2 to −10%'], [-0.01, '0 to −2%'], [0, 'in line'], [0.01, '0 to +2%'], [0.05, '+2 to +10%'], [0.2, '> +10%']]
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+      {show && (
+        <span className="flex items-center gap-1.5">
+          <span>{by === 'surprise' ? 'Miss' : 'Fell'}</span>
+          <span className="flex overflow-hidden rounded">
+            {cells.map(([v, l]) => <Hint key={l} label={l}><span className="h-3 w-6" style={{ background: tileTone(v).bg }} aria-label={l} /></Hint>)}
+          </span>
+          <span>{by === 'surprise' ? 'Beat' : 'Rose'}</span>
+        </span>
+      )}
+      <span className="flex items-center gap-1.5"><span className="h-3 w-6 rounded border" style={{ background: 'var(--panel)' }} /> Still to report (EPS estimate)</span>
+      <span>Big tiles: $200B+, medium: $20B+. In line: within ±0.5%. px = price reaction.</span>
     </div>
   )
 }

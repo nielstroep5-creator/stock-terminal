@@ -1,4 +1,4 @@
-import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts'
+import { BarChart, CustomChart, LineChart, SankeyChart, ScatterChart } from 'echarts/charts'
 import { AriaComponent, DataZoomSliderComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, TitleComponent, TooltipComponent, VisualMapPiecewiseComponent } from 'echarts/components'
 import * as echarts from 'echarts/core'
 import type { EChartsCoreOption } from 'echarts/core'
@@ -6,7 +6,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 
-echarts.use([AriaComponent, LineChart, BarChart, CustomChart, ScatterChart, GridComponent, TooltipComponent, MarkPointComponent, MarkLineComponent, MarkAreaComponent, DataZoomSliderComponent, LegendComponent, TitleComponent, VisualMapPiecewiseComponent, CanvasRenderer])
+echarts.use([AriaComponent, LineChart, BarChart, CustomChart, SankeyChart, ScatterChart, GridComponent, TooltipComponent, MarkPointComponent, MarkLineComponent, MarkAreaComponent, DataZoomSliderComponent, LegendComponent, TitleComponent, VisualMapPiecewiseComponent, CanvasRenderer])
 
 export { echarts }
 export type ChartOption = EChartsCoreOption
