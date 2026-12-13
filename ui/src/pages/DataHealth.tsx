@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { CircleCheck, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { Button } from '@/components/ui/button'
+import { useAuth } from '@/lib/auth'
 import { Card, Page } from '@/components/app/Page'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
@@ -29,6 +31,22 @@ function shown(p: Problem, f: Health['fields']) {
 
 /** Every company with a number that cannot be right, so you know which numbers to double-check. */
 export function DataHealthPage() {
+  const { isCloud, isAdmin } = useAuth()
+  // a maintenance page: in cloud mode only for admins (the server refuses everyone else too)
+  if (isCloud && !isAdmin)
+    return (
+      <Page title="Data health">
+        <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+          <h2 className="text-base font-semibold">For admins only</h2>
+          <p className="max-w-md text-[13px] text-muted-foreground">Data health lists the numbers the data checks flagged, for the people who maintain the data. Every stock page shows its own checks under Data quality.</p>
+          <Button asChild><Link to="/">Go to Home</Link></Button>
+        </Card>
+      </Page>
+    )
+  return <DataHealthBody />
+}
+
+function DataHealthBody() {
   const nav = useNavigate()
   const { pref, setPref } = useSettings()
   const show = pref<Show>('ui2', 'health_show', 'all')
@@ -68,7 +86,7 @@ export function DataHealthPage() {
         </div>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-64">
+        <div className="relative w-64 max-sm:w-full">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a company" className="pl-8" />
         </div>
@@ -91,14 +109,14 @@ export function DataHealthPage() {
         </Card>
       )}
       {items.length > 0 && (
-        <Card className="overflow-x-auto p-0">
+        <Card className="min-w-0 overflow-x-auto p-0">
           <table className="w-full text-left">
             <thead className="text-[12px] text-muted-foreground">
               <tr className="border-b">
                 <th className="px-4 py-2 font-medium">Company</th>
                 <th className="px-4 py-2 font-medium">What looks wrong</th>
-                <th className="px-4 py-2 text-right font-medium">Value</th>
-                <th className="px-4 py-2 text-right font-medium">Checks passed</th>
+                <th className="px-4 py-2 text-right font-medium max-sm:hidden">Value</th>
+                <th className="px-4 py-2 text-right font-medium max-sm:hidden">Checks passed</th>
               </tr>
             </thead>
             <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e, (row) => row.dataset.href && nav(row.dataset.href))}>
@@ -110,28 +128,30 @@ export function DataHealthPage() {
                   onClick={() => nav(`/stock/${it.ticker}`)}
                   className="cursor-pointer border-b align-top outline-none last:border-0 hover:bg-panel focus-visible:bg-panel"
                 >
-                  <td className="px-4 py-2.5">
+                  <td className="px-4 py-2.5 max-sm:px-3">
                     <div className="flex items-center gap-2 font-semibold"><Logo t={it.ticker} size={16} />{it.ticker}</div>
-                    <div className="max-w-56 truncate text-[12px] text-muted-foreground">
+                    <div className="max-w-56 truncate text-[12px] text-muted-foreground max-sm:max-w-32">
                       {it.name}
                       {KIND[it.kind] ? ` · ${KIND[it.kind]}` : ''}
                     </div>
                   </td>
-                  <td className="px-4 py-2.5">
+                  <td className="px-4 py-2.5 max-sm:px-3">
                     {it.problems.map((p) => (
                       <div key={p.field + p.why} className="py-0.5">
                         {p.why}
+                        {/* phones: the value sits on the line itself instead of its own column */}
+                        <span className={cn('num block text-[12px] sm:hidden', p.value === null ? 'text-muted-foreground' : 'text-foreground/80')}>{shown(p, d!.fields)}</span>
                       </div>
                     ))}
                   </td>
-                  <td className="num px-4 py-2.5 text-right">
+                  <td className="num px-4 py-2.5 text-right max-sm:hidden">
                     {it.problems.map((p) => (
                       <div key={p.field + p.why} className={cn('py-0.5', p.value === null && 'text-muted-foreground')}>
                         {shown(p, d!.fields)}
                       </div>
                     ))}
                   </td>
-                  <td className={cn('num px-4 py-2.5 text-right', (it.quality ?? 1) < 0.95 && 'text-flag')}>{it.quality != null ? fmt(it.quality, 'pct') : '–'}</td>
+                  <td className={cn('num px-4 py-2.5 text-right max-sm:hidden', (it.quality ?? 1) < 0.95 && 'text-flag')}>{it.quality != null ? fmt(it.quality, 'pct') : '–'}</td>
                 </tr>
               ))}
             </tbody>

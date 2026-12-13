@@ -9,10 +9,12 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
 import { Hint } from '@/components/ui/tooltip'
-import { api } from '@/lib/api'
+import { api, downloadExport } from '@/lib/api'
+import { useCsvExport } from '@/lib/csv'
 import { useAuth } from '@/lib/auth'
-import { day } from '@/lib/format'
+import { day, dayShort } from '@/lib/format'
 import { useToast } from '@/lib/toast'
+import { usePhone } from '@/lib/phone'
 import { cn } from '@/lib/utils'
 import { qty, sharePrice } from './common'
 import { TableBones } from '@/components/app/Skeleton'
@@ -43,12 +45,14 @@ export function OwnTrades() {
   const { isCloud } = useAuth()
   const qc = useQueryClient()
   const toast = useToast()
+  const save = useCsvExport()
   const own = useOwn()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const blank = { date: today(), symbol: '', side: 'BUY', quantity: '', price: '', fees: '', note: '' }
   const [form, setForm] = useState(blank)
   const [editing, setEditing] = useState<Trade | null>(null)
+  const phone = usePhone()
   const [found, setFound] = useState<Found | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [csv, setCsv] = useState('')
@@ -115,8 +119,10 @@ export function OwnTrades() {
   }
   const saveExample = async () => {
     try {
-      const j = await api.post<{ path: string }>('/api/export', { kind: 'csv', name: 'My trades example', data: own.data?.example_csv ?? '' })
-      toast(<>Saved: {j.path} <button type="button" className="font-semibold underline" onClick={() => void api.post('/api/reveal', { path: j.path }).catch(() => {})}>Show in folder</button></>)
+      // a browser download on the website, a file in Downloads locally (the same for every export, §10)
+      const j = await downloadExport('/api/export', { kind: 'csv', name: 'My trades example', data: own.data?.example_csv ?? '' }, 'My trades example.csv')
+      if (j.downloaded) toast(`Downloaded: ${j.filename}`)
+      else if (j.path) { const path = j.path; toast(<>Saved: {path} <button type="button" className="font-semibold underline" onClick={() => void api.post('/api/reveal', { path }).catch(() => {})}>Show in folder</button></>) }
     } catch (e) {
       toast('Could not save: ' + errText(e))
     }
@@ -178,6 +184,7 @@ export function OwnTrades() {
           <div className="col-span-full flex gap-2">
             <Button type="submit" variant="default" disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : editing ? <Check /> : <Plus />} {editing ? 'Save' : 'Add'}</Button>
             {editing && <Button type="button" onClick={cancelEdit}>Cancel</Button>}
+            {editing && phone && <Button type="button" className="text-down" disabled={busy} onClick={() => { const id = editing.id; cancelEdit(); void run(() => api.del<Own>(`/api/portfolio/own/trades/${id}`)) }}><Trash2 /> Delete</Button>}
           </div>
         </form>
         <div className="mt-2 min-h-5 text-[13px]">
@@ -185,30 +192,42 @@ export function OwnTrades() {
         </div>
       </Card>
 
-      <Card className="min-w-0 overflow-x-auto">
+      <Card className="relative min-w-0 overflow-x-auto">
+        {d.trades.length > 0 && (
+          <div className="flex items-center gap-2 px-4 pt-3 pb-1">
+            <h2 className="text-[15px] font-semibold">Your trades</h2>
+            <span className="text-[13px] text-muted-foreground">{d.trades.length}</span>
+            <div className="grow" />
+            <Hint label="Save your trades as a CSV file (it imports again as it is)">
+              <Button onClick={() => void save('My trades', ['Date', 'Ticker', 'Name', 'Side', 'Shares', 'Price', 'Currency', 'Fees', 'Note'], d.trades.map((t) => [t.date, t.symbol, t.name ?? '', t.side, t.quantity, t.price, t.currency ?? '', t.fees ?? '', t.note ?? '']))}><Download /> <span className="max-sm:sr-only">Export</span></Button>
+            </Hint>
+          </div>
+        )}
         {d.trades.length ? (
           <table className="tbl sticky-first">
             <thead>
-              <tr><th>Holding</th><th>Date</th><th>Side</th><th>Shares</th><th>Price</th><th>Fees</th><th><span className="sr-only">Change or delete</span></th></tr>
+              <tr><th>Holding</th><th>Date</th><th>Side</th><th className="max-sm:hidden">Shares</th><th className="max-sm:hidden">Price</th><th className="max-sm:hidden">Fees</th><th className="sm:hidden">Amount</th><th className="max-sm:hidden"><span className="sr-only">Change or delete</span></th></tr>
             </thead>
             <tbody>
               {d.trades.map((t) => (
-                <tr key={t.id} className={cn(editing?.id === t.id && 'bg-accent/60')}>
-                  <td className="max-w-72">
-                    <div className="flex items-center gap-2.5">
-                      <Logo t={t.symbol.includes('.') ? t.symbol : t.symbol.replace('-', '.')} size={24} keep />
+                <tr key={t.id} className={cn(editing?.id === t.id && 'bg-accent/60', phone && 'cursor-pointer')} onClick={phone ? () => edit(t) : undefined}>
+                  {/* phones: Holding, Date, Side, Amount; tap a trade to change or delete it */}
+                  <td className="max-w-72 max-sm:max-w-[104px]">
+                    <div className="flex items-center gap-2.5 max-sm:gap-2">
+                      <Logo t={t.symbol.includes('.') ? t.symbol : t.symbol.replace('-', '.')} size={phone ? 20 : 24} keep />
                       <div className="min-w-0">
                         <div className="truncate font-medium">{t.name || t.symbol}</div>
                         <div className="truncate text-xs text-muted-foreground" title={t.note ?? undefined}>{t.symbol}{t.note ? ` · ${t.note}` : ''}</div>
                       </div>
                     </div>
                   </td>
-                  <td>{day(t.date)}</td>
+                  <td><span className="max-sm:hidden">{day(t.date)}</span><span className="sm:hidden">{dayShort(t.date)}</span></td>
                   <td className={cn('font-medium', t.side === 'BUY' ? 'text-up' : 'text-down')}>{t.side === 'BUY' ? 'Buy' : 'Sell'}</td>
-                  <td>{qty(t.quantity)}</td>
-                  <td>{sharePrice(t.price, t.currency)}</td>
-                  <td>{t.fees ? sharePrice(t.fees, t.currency) : '–'}</td>
-                  <td className="w-20 whitespace-nowrap">
+                  <td className="max-sm:hidden">{qty(t.quantity)}</td>
+                  <td className="max-sm:hidden">{sharePrice(t.price, t.currency)}</td>
+                  <td className="max-sm:hidden">{t.fees ? sharePrice(t.fees, t.currency) : '–'}</td>
+                  <td className="sm:hidden">{t.price ? sharePrice(t.quantity * t.price, t.currency) : '–'}</td>
+                  <td className="w-20 whitespace-nowrap max-sm:hidden">
                     <Hint label="Change this trade">
                       <Button size="icon" variant="ghost" aria-label="Change this trade" disabled={busy} onClick={() => edit(t)}><Pencil /></Button>
                     </Hint>

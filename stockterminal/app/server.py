@@ -2407,8 +2407,9 @@ def _start_screener_warm():
 
 
 @app.get("/api/data-health")
-def data_health():
-    """Every company with a number that cannot be right (stockterminal/health.py), worst first."""
+def data_health(_admin: dict | None = Depends(_require_admin)):
+    """Every company with a number that cannot be right (stockterminal/health.py), worst first.
+    A maintenance page: admins only in cloud mode (blueprint §10), open in local mode."""
     from .. import health
     return health.summary(screener.rows())
 
@@ -3570,6 +3571,10 @@ _PAGE_META = {
     "settings": (
         "Settings | Tenkra",
         "Display preferences, account settings, and notifications.",
+    ),
+    "data-health": (
+        "Data Health | Tenkra",
+        "Companies whose filed numbers look impossible or are missing, so you know which figures to treat with care.",
     ),
 }
 

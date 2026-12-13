@@ -9,8 +9,9 @@ import type { ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { AlertBell } from '@/components/app/AlertBell'
 import { Card, Page } from '@/components/app/Page'
+import { ScrollRow } from '@/components/app/ScrollRow'
 import { SignInCard } from '@/components/app/SignInCard'
-import { Empty, H2 } from '@/components/app/bits'
+import { Empty, H2, Stat } from '@/components/app/bits'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
@@ -133,6 +134,7 @@ function Feed() {
 
   return (
     <>
+      <Status unread={d.unread} total={d.total} />
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="relative w-full max-w-64">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -144,8 +146,8 @@ function Feed() {
             <Button size="icon" variant="ghost" className="size-6" aria-label="Show all stocks" onClick={() => { params.delete('t'); setParams(params) }}><X /></Button>
           </span>
         )}
-        <Segmented label="Kind of alert" value={kind} onChange={(v) => setPref('ui2', 'alert_kind', v)} options={KIND_FILTER} />
-        <Segmented label="Which stocks" value={from} onChange={(v) => setPref('ui2', 'alert_from', v)} options={FROM_FILTER} />
+        <ScrollRow className="max-w-full"><Segmented label="Kind of alert" value={kind} onChange={(v) => setPref('ui2', 'alert_kind', v)} options={KIND_FILTER} /></ScrollRow>
+        <ScrollRow className="max-w-full"><Segmented label="Which stocks" value={from} onChange={(v) => setPref('ui2', 'alert_from', v)} options={FROM_FILTER} /></ScrollRow>
         <label className="flex h-8 items-center gap-2 text-[13px]">
           <Switch checked={unreadOnly} onCheckedChange={(v) => setPref('ui2', 'alert_unread', v)} />
           Unread only
@@ -198,6 +200,40 @@ function Feed() {
       )}
     </>
   )
+}
+
+/** Where your alerts stand: the limits still waiting (active), how close the nearest is, and the alerts that fired
+ *  (triggered) that you have not read yet. */
+function Status({ unread, total }: { unread: number; total: number }) {
+  const q = useQuery({ queryKey: ['alert-stocks'], queryFn: () => api.get<{ stocks: StockAlert[] }>('/api/alerts/stocks') })
+  const limits = (q.data?.stocks ?? [])
+    .filter((s) => !s.mute)
+    .map((s) => ({ s, dist: limitDistance(s.price, s.below ?? (s.off.includes('limit') ? null : s.buy_below), s.above) }))
+    .filter((x) => x.dist !== null)
+  const active = limits.filter((x) => x.dist! > 0).sort((a, b) => a.dist! - b.dist!)
+  const passed = limits.length - active.length
+  const near = active[0]
+  return (
+    <Card className="grid grid-cols-2 gap-4 p-card md:grid-cols-4">
+      <Stat label="Active limits" tip="Price limits and buy-below prices that are still waiting for the price to reach them." value={q.data ? active.length : '–'} sub={<Link to="/alerts/rules" className="text-primary hover:underline">See them under Rules</Link>} />
+      <Stat label="Nearest limit" value={near ? (near.s.ticker ?? near.s.name) : '–'} sub={near ? `${(near.dist! * 100).toFixed(1)}% away` : 'no limit waiting'} />
+      <Stat label="Triggered" tip="Limits the price has passed: the alert came, and it comes again after the price moves back." value={q.data ? passed : '–'} sub={passed ? 'past their limit' : 'none right now'} />
+      <Stat label="New alerts" value={unread} sub={`${total.toLocaleString('en-US')} in total`} />
+    </Card>
+  )
+}
+
+/** One stock's limit: Active (how far away), Triggered (past it) or Muted. */
+function LimitStatus({ dist, muted }: { dist: number | null; muted: boolean }) {
+  if (muted) return <span className="text-muted-foreground">Muted</span>
+  if (dist === null) return <span className="text-muted-foreground">–</span>
+  if (dist <= 0)
+    return (
+      <Hint label="The price is past this limit: the alert came, and it comes again after the price moves back">
+        <span className="inline-flex cursor-help items-center rounded bg-flag/15 px-1.5 py-px text-[11px] font-semibold text-flag">Triggered</span>
+      </Hint>
+    )
+  return <span className={cn('num', dist < 0.03 && 'font-semibold text-flag')}>{`${(dist * 100).toFixed(1)}%`} <span className="text-[11px] font-normal text-muted-foreground max-sm:hidden">to go</span></span>
 }
 
 /** Body text with its line breaks kept and links shown as links ("Press release: https://..."). */
@@ -601,7 +637,7 @@ function YourStocks() {
       <H2 side={
         <div className="flex flex-wrap items-center gap-2">
           <Input className="h-8 w-44" value={text} onChange={(e) => setText(e.target.value)} placeholder="Find a stock" aria-label="Find a stock" />
-          <Segmented label="Which stocks" value={show} onChange={(v) => setPref('ui2', 'alert_stocks_show', v)} options={SHOW} />
+          <ScrollRow className="max-w-full"><Segmented label="Which stocks" value={show} onChange={(v) => setPref('ui2', 'alert_stocks_show', v)} options={SHOW} /></ScrollRow>
         </div>
       }>
         <span className="inline-flex items-center gap-1.5"><Target className="size-4" /> Your stocks</span>
@@ -620,13 +656,13 @@ function YourStocks() {
             <thead>
               <tr>
                 <th>Stock</th>
-                <th className="text-left!">From</th>
-                <th>Price</th>
+                <th className="text-left! max-sm:hidden">From</th>
+                <th className="max-sm:hidden">Price</th>
                 <th>Below</th>
-                <th>Above</th>
-                <th><Hint label="How far the price still has to move to reach your nearest limit"><span className="cursor-help">To limit</span></Hint></th>
-                <th>Daily move</th>
-                <th className="text-left!">Not about</th>
+                <th className="max-sm:hidden">Above</th>
+                <th><Hint label="Active: how far the price still has to move to reach your nearest limit. Triggered: the price is past it; the alert comes again after it moves back."><span className="cursor-help">Status</span></Hint></th>
+                <th className="max-sm:hidden">Daily move</th>
+                <th className="text-left! max-sm:hidden">Not about</th>
                 <th aria-label="Change" />
               </tr>
             </thead>
@@ -640,19 +676,19 @@ function YourStocks() {
                         className="flex max-w-[260px] items-center gap-2 hover:text-primary">
                         <Logo t={s.ticker} size={16} keep />
                         <span className="w-14 shrink-0 font-semibold">{s.ticker ?? t212Symbol(s.t212_ticker)}</span>
-                        <span className="min-w-0 truncate">{s.name}</span>
+                        <span className="min-w-0 truncate max-sm:hidden">{s.name}</span>
                       </Link>
                     </td>
-                    <td className="max-w-40 truncate text-left! text-muted-foreground">{from(s)}</td>
-                    <td>{s.price ? sharePrice(s.price, s.currency) : '–'}</td>
+                    <td className="max-w-40 truncate text-left! text-muted-foreground max-sm:hidden">{from(s)}</td>
+                    <td className="max-sm:hidden">{s.price ? sharePrice(s.price, s.currency) : '–'}</td>
                     <td>
                       {below ? (s.below ? sharePrice(below, s.currency)
                         : <Hint label="Your buy-below price on the watchlist"><span className="cursor-help text-muted-foreground">{sharePrice(below, 'USD')} <Star className="inline size-3 -translate-y-px" /></span></Hint>) : '–'}
                     </td>
-                    <td>{s.above ? sharePrice(s.above, s.currency) : '–'}</td>
-                    <td className={cn(dist !== null && dist < 0.03 && 'font-semibold text-flag')}>{dist === null ? '–' : dist <= 0 ? <Hint label="The price is past this limit; the alert comes again after it moves back"><span className="cursor-help">passed</span></Hint> : `${(dist * 100).toFixed(1)}%`}</td>
-                    <td>{s.move ? `${s.move}%` : <span className="text-muted-foreground">{s.move_rule ? `${s.move_rule}%` : 'off'}</span>}</td>
-                    <td className="text-left! text-muted-foreground">
+                    <td className="max-sm:hidden">{s.above ? sharePrice(s.above, s.currency) : '–'}</td>
+                    <td><LimitStatus dist={dist} muted={s.mute || s.off.length >= 6} /></td>
+                    <td className="max-sm:hidden">{s.move ? `${s.move}%` : <span className="text-muted-foreground">{s.move_rule ? `${s.move_rule}%` : 'off'}</span>}</td>
+                    <td className="text-left! text-muted-foreground max-sm:hidden">
                       {s.mute || s.off.length >= 6 ? <span className="inline-flex items-center gap-1"><BellOff className="size-3.5" /> muted</span>
                         : s.origin === 'other' ? (s.on.length ? `only price${s.on.map((k) => `, ${SHORT[k] ?? k}`).join('')}` : 'only price')
                           : s.off.length ? s.off.map((k) => SHORT[k] ?? k).join(', ') : ''}

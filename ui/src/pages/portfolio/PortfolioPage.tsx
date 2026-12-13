@@ -1,4 +1,8 @@
-import { ArrowDown, ArrowUp, Briefcase, Landmark, ListPlus, RefreshCw } from 'lucide-react'
+import { Briefcase, ChartLine, Download, Landmark, ListPlus, RefreshCw } from 'lucide-react'
+import { SortTh } from '@/components/app/SortTh'
+import { compareHref } from '@/pages/compare/state'
+import { numCell, pctCell, useCsvExport } from '@/lib/csv'
+import { usePhone } from '@/lib/phone'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { SignInCard } from '@/components/app/SignInCard'
@@ -180,6 +184,8 @@ const COLS: Col[] = [
 
 function Holdings({ d }: { d: Portfolio }) {
   const nav = useNavigate()
+  const phone = usePhone()
+  const save = useCsvExport()
   const { pref, setPref } = useSettings()
   const { m, ms, cur } = useMoney(d.account_currency, d.other_currency, d.fx?.rate)
   const [sortCol, sortDir] = pref<string>('ui2', 'pf_sort', 'value|desc').split('|')
@@ -194,47 +200,55 @@ function Holdings({ d }: { d: Portfolio }) {
     return sortDir === 'asc' ? r : -r
   })
   const sortBy = (id: string) => setPref('ui2', 'pf_sort', `${id}|${sortCol === id && sortDir === 'desc' ? 'asc' : id === 'name' && sortCol !== id ? 'asc' : 'desc'}`)
+  // phones: holding, value and return fit the screen (no sideways scrolling), plus the column you sort by
+  const shown = phone ? COLS.filter((c) => c.id === 'name' || c.id === 'value' || c.id === 'pl_pct' || c.id === col.id) : COLS
+  const on = (id: string) => shown.some((c) => c.id === id)
+  const tickers = rows.filter((p) => p.ticker && p.link).map((p) => p.ticker as string).slice(0, 10)
+  const acc = d.account_currency // the export keeps the account's own currency (the switch only changes the screen)
+  const exportCsv = () => save('Portfolio holdings', ['Ticker', 'Name', 'ISIN', 'Shares', 'Currency', 'Avg. price', 'Price', 'Today (%)', `Value (${acc})`, 'Weight (%)', `Return (${acc})`, 'Return (%)', `Currency effect (${acc})`, `Dividends (${acc})`],
+    rows.map((p) => [p.ticker || t212Symbol(p.t212_ticker), p.name ?? '', p.isin ?? '', p.quantity, p.currency ?? '', numCell(p.avg_price), numCell(p.current_price), pctCell(p.today_pct), numCell(p.value, 2), pctCell(p.weight), numCell(p.pl, 2), pctCell(p.pl_pct), numCell(p.fx_impact, 2), numCell(p.dividends, 2)]))
   return (
     <div className="flex flex-col gap-2">
-      <Card className="min-w-0 overflow-x-auto">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {tickers.length > 1 && (
+          <Hint label="Compare the price of your biggest holdings (up to 10)">
+            <Button asChild><Link to={compareHref(tickers, { v: 'price' })}><ChartLine /> Compare</Link></Button>
+          </Hint>
+        )}
+        <Hint label="Save the holdings as a CSV file (Excel)"><Button disabled={!rows.length} onClick={() => void exportCsv()}><Download /> Export</Button></Hint>
+      </div>
+      <Card className="relative min-w-0 overflow-x-auto">
         <table className="tbl sticky-first">
           <thead>
             <tr>
-              {COLS.map((c) => (
-                <th key={c.id}>
-                  <button type="button" onClick={() => sortBy(c.id)} title={c.tip} className={cn('inline-flex items-center gap-1 hover:text-foreground', col.id === c.id && 'text-foreground')}>
-                    {c.label}
-                    {col.id === c.id && (sortDir === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
-                  </button>
-                </th>
-              ))}
+              {shown.map((c) => <SortTh key={c.id} label={c.label} tip={c.tip} on={col.id === c.id} dir={sortDir === 'asc' ? 'asc' : 'desc'} onSort={() => sortBy(c.id)} left={c.id === 'name'} />)}
             </tr>
           </thead>
           <tbody>
             {rows.map((p) => (
               <tr key={p.t212_ticker} className="cursor-pointer" onClick={() => nav(`/portfolio/${encodeURIComponent(p.t212_ticker)}`)}>
-                <td className="max-w-72">
+                <td className="max-w-72 max-sm:max-w-36">
                   <div className="flex items-center gap-2.5">
-                    <Logo t={p.ticker || p.yahoo} size={24} keep />
+                    <Logo t={p.ticker || p.yahoo} size={phone ? 20 : 24} keep />
                     <div className="min-w-0">
                       <div className="truncate font-medium" title={p.isin || ''}>{p.name || p.t212_ticker}</div>
                       <div className="text-xs text-muted-foreground" title={p.yahoo ? `Yahoo: ${p.yahoo}` : undefined}>{p.ticker || t212Symbol(p.t212_ticker)}</div>
                     </div>
                   </div>
                 </td>
-                <td>{qty(p.quantity)}</td>
-                <td>{sharePrice(p.avg_price, p.currency)}</td>
-                <td>{sharePrice(p.current_price, p.currency)}</td>
-                <td className={tone(p.today_pct)}>{p.today_pct === null || p.today_pct === undefined ? '–' : pctTxt(p.today_pct)}</td>
-                <td className="font-medium">{m(p.value)}</td>
-                <td>{fmt(p.weight, 'pct')}</td>
-                <td className={tone(p.pl)}>{ms(p.pl)}</td>
-                <td className={tone(p.pl)}>{pctTxt(p.pl_pct)}</td>
-                <td className={tone(p.fx_impact)}>{ms(p.fx_impact)}</td>
-                <td>{p.dividends ? m(p.dividends) : '–'}</td>
+                {on('quantity') && <td>{qty(p.quantity)}</td>}
+                {on('avg') && <td>{sharePrice(p.avg_price, p.currency)}</td>}
+                {on('price') && <td>{sharePrice(p.current_price, p.currency)}</td>}
+                {on('today') && <td className={tone(p.today_pct)}>{p.today_pct === null || p.today_pct === undefined ? '–' : pctTxt(p.today_pct)}</td>}
+                {on('value') && <td className="font-medium">{m(p.value)}</td>}
+                {on('weight') && <td>{fmt(p.weight, 'pct')}</td>}
+                {on('pl') && <td className={tone(p.pl)}>{ms(p.pl)}</td>}
+                {on('pl_pct') && <td className={tone(p.pl)}>{pctTxt(p.pl_pct)}</td>}
+                {on('fx') && <td className={tone(p.fx_impact)}>{ms(p.fx_impact)}</td>}
+                {on('divs') && <td>{p.dividends ? m(p.dividends) : '–'}</td>}
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={COLS.length} className="py-10! text-center! text-muted-foreground">No open positions.</td></tr>}
+            {!rows.length && <tr><td colSpan={shown.length} className="py-10! text-center! text-muted-foreground">No open positions.</td></tr>}
           </tbody>
         </table>
       </Card>

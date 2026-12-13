@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, useMemo } from 'react'
 import { Card } from '@/components/app/Page'
+import { ScrollRow } from '@/components/app/ScrollRow'
 import { Empty, H2, Stat } from '@/components/app/bits'
 import { EChart, baseOption, echarts, useChartColors } from '@/components/chart/EChart'
 import { Input } from '@/components/ui/input'
@@ -97,6 +98,7 @@ export function Performance({ cur }: { cur: string }) {
           <>
             <Segmented label="What the chart shows" value={mode} onChange={(v) => setPref('state', 'pfMode', v)} options={[{ value: 'ret', label: 'Return %' }, { value: 'val', label: 'Value' }, { value: 'mon', label: 'Monthly' }]} />
             {mode !== 'mon' && (
+              <ScrollRow className="max-w-full">
               <Segmented
                 label="Period"
                 value={range}
@@ -109,6 +111,7 @@ export function Performance({ cur }: { cur: string }) {
                 }}
                 options={RANGES.map((r) => ({ value: r, label: r }))}
               />
+              </ScrollRow>
             )}
           </>
         }
