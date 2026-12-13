@@ -1,1 +1,0 @@
-import{f as e,l as t}from"./utils-DFGqmPnX.js";var n=e(t(),1);function r(){let e=`(max-width: 639px)`,[t,r]=(0,n.useState)(()=>window.matchMedia(e).matches);return(0,n.useEffect)(()=>{let t=window.matchMedia(e),n=()=>r(t.matches);return t.addEventListener(`change`,n),()=>t.removeEventListener(`change`,n)},[]),t}export{r as t};

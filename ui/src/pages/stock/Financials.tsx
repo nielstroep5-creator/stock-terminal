@@ -19,6 +19,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { big, day, fmt, pctSigned } from '@/lib/format'
 import type { Unit } from '@/lib/format'
+import { usePhone } from '@/lib/phone'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { cn, copyRows, rowFocus, rowKeys } from '@/lib/utils'
@@ -110,6 +111,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
   const fin = mode === 'fin'
   const { settings, pref, setPref } = useSettings()
   const c = useChartColors()
+  const phone = usePhone()
   const statement = fin ? pref<string>('ui2', 'fin_statement', 'income') : 'ratios'
   const period = pref('ui2', `${mode}_period`, settings.default_period) as PeriodKind
   const unit = pref('ui2', `${mode}_unit`, 'M') as Unit
@@ -182,13 +184,13 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
           name: r.label, type, yAxisIndex: axisOf(r), data: periods.map((p) => val(r.values[p.key])),
           itemStyle: { color: col, borderRadius: [3, 3, 0, 0] }, lineStyle: { color: col, width: 2 },
           symbol: 'circle', symbolSize: 6, showSymbol: type === 'line' && periods.length <= 24, connectNulls: true,
-          label: { show: labels && periods.length * shown.length <= 48, position: 'top', fontSize: 10, color: c.muted, formatter: (p: { value: number | null }) => (p.value === null ? '' : show(r.fmt)(p.value)) },
+          label: { show: labels && periods.length * shown.length <= (phone ? 8 : 48), position: 'top', fontSize: 10, color: c.muted, formatter: (p: { value: number | null }) => (p.value === null ? '' : show(r.fmt)(p.value)) },
           ...BAR_FIT, ...FOCUS,
         }
       }),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [charted, hidden, periods, kind, labels, c])
+  }, [charted, hidden, periods, kind, labels, phone, c])
 
   /* one floating tooltip for the whole table: where a number comes from, and its change against a year earlier */
   const [tip, setTip] = useState<Tip | null>(null)
@@ -331,40 +333,43 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         {/* the rows picked with their chart button, drawn in a fixed-height panel above the table (it never replaces it) */}
         {charted.length > 0 && (
           <div className="border-b px-4 pt-3 pb-2">
-            <div className="flex items-center gap-1.5 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 sm:flex-wrap">
-              {charted.map((r) => {
-                const off = hidden.has(r.key)
-                const g = cagr(r, periods, period)
-                return (
-                  <button
-                    key={r.key}
-                    type="button"
-                    aria-pressed={!off}
-                    onClick={() => setHidden((h) => { const n = new Set(h); if (off) n.delete(r.key); else n.add(r.key); return n })}
-                    className={cn('inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs font-medium whitespace-nowrap outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', off && 'text-muted-foreground line-through opacity-60')}
-                  >
-                    <span className="size-2.5 rounded-[3px]" style={{ background: colorOf(r.key) }} />
-                    {r.label}
-                    {g && <span className="num font-normal text-muted-foreground">{g.text}</span>}
-                  </button>
-                )
-              })}
-              <div className="grow" />
-              <Hint label="Export the chart as a picture (preview, title, theme, size)">
-                <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!option || !shownCharted.length} onClick={() => setExp({
-                  title: `${t} · ${shownCharted.map((r) => r.label).join(' · ')}`, subtitle: caption, name: `${t} ${shownCharted.map((r) => r.label).join(' ')}`,
-                  legend: shownCharted.map((r) => ({ name: r.label, color: colorOf(r.key) })), echarts: () => option,
-                  csv: () => [['Period', ...shownCharted.map((r) => r.label)], ...periods.map((p) => [p.label ?? p.key, ...shownCharted.map((r) => val(r.values[p.key]) ?? '')])].map((row) => row.map((x) => /[",\n]/.test(String(x)) ? `"${String(x).replace(/"/g, '""')}"` : String(x)).join(',')).join('\r\n'),
-                  source: 'Data: SEC filings',
-                })}>
-                  <ImageDown />
-                </Button>
-              </Hint>
-              <Hint label="Remove all rows from the chart">
-                <Button size="icon" variant="ghost" aria-label="Clear the chart" onClick={() => setPref('ui2', `${mode}_rows_${statement}`, '-')}>
-                  <X />
-                </Button>
-              </Hint>
+            <div className="flex items-start gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 max-sm:overflow-x-auto sm:flex-wrap">
+                {charted.map((r) => {
+                  const off = hidden.has(r.key)
+                  const g = cagr(r, periods, period)
+                  return (
+                    <button
+                      key={r.key}
+                      type="button"
+                      aria-pressed={!off}
+                      onClick={() => setHidden((h) => { const n = new Set(h); if (off) n.delete(r.key); else n.add(r.key); return n })}
+                      className={cn('inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs font-medium whitespace-nowrap outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', off && 'text-muted-foreground line-through opacity-60')}
+                    >
+                      <span className="size-2.5 rounded-[3px]" style={{ background: colorOf(r.key) }} />
+                      {r.label}
+                      {g && <span className="num font-normal text-muted-foreground">{g.text}</span>}
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <Hint label="Export the chart as a picture (preview, title, theme, size)">
+                  <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!option || !shownCharted.length} onClick={() => setExp({
+                    title: `${t} · ${shownCharted.map((r) => r.label).join(' · ')}`, subtitle: caption, name: `${t} ${shownCharted.map((r) => r.label).join(' ')}`,
+                    legend: shownCharted.map((r) => ({ name: r.label, color: colorOf(r.key) })), echarts: () => option,
+                    csv: () => [['Period', ...shownCharted.map((r) => r.label)], ...periods.map((p) => [p.label ?? p.key, ...shownCharted.map((r) => val(r.values[p.key]) ?? '')])].map((row) => row.map((x) => /[",\n]/.test(String(x)) ? `"${String(x).replace(/"/g, '""')}"` : String(x)).join(',')).join('\r\n'),
+                    source: 'Data: SEC filings',
+                  })}>
+                    <ImageDown />
+                  </Button>
+                </Hint>
+                <Hint label="Remove all rows from the chart">
+                  <Button size="icon" variant="ghost" aria-label="Clear the chart" onClick={() => setPref('ui2', `${mode}_rows_${statement}`, '-')}>
+                    <X />
+                  </Button>
+                </Hint>
+              </div>
             </div>
             <div className="pt-2">{option && shownCharted.length ? <EChart option={option} hoverTip className="h-[160px] sm:h-[240px]" /> : <div className="flex h-[160px] sm:h-[240px] items-center justify-center text-muted-foreground">All lines hidden: click a name above to show it.</div>}</div>
           </div>

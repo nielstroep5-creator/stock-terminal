@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { Download, ExternalLink, Loader2, TriangleAlert } from 'lucide-react'
+import { Download, ExternalLink, ImageDown, Loader2, TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card } from '@/components/app/Page'
 import { Empty, H2 } from '@/components/app/bits'
 import { Logo } from '@/components/app/Logo'
@@ -121,6 +123,7 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
   const c = useChartColors()
   const show = pref<string>('ui2', 'own_ins_show', 'market')
   const [more, setMore] = useState(false)
+  const [exp, setExp] = useState<ExportSpec | null>(null)
   const trades = useMemo(() => (d?.trades ?? []).filter((g) => show === 'all' || g.code === 'P' || g.code === 'S'), [d, show])
 
   const option = useMemo(() => {
@@ -150,6 +153,7 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
     sortedTrades.map((g) => [g.date ?? g.filed, g.owner, g.role, g.kind, (g.ad === 'D' ? -1 : 1) * g.shares, g.price, g.value, g.owned_after, g.change == null ? '' : (g.change * 100).toFixed(1) + '%', g.plan ? 'yes' : '', g.url]))
   return (
     <Card className="p-5">
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       <H2 side={
         <div className="flex flex-wrap items-center gap-2">
           {loadingMore && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Getting filings from the SEC…</span>}
@@ -171,10 +175,21 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
         <>
           {option && (
             <div className="mb-4">
-              <div className="mb-1 flex items-center gap-3 text-xs text-muted-foreground">
+              <div className="mb-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                 <span>Bought and sold on the open market per month</span>
                 <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-[3px]" style={{ background: c.up }} /> Bought</span>
                 <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-[3px]" style={{ background: c.down }} /> Sold</span>
+                <div className="grow" />
+                <Hint label="Export the chart as a picture (preview, title, theme, size)">
+                  <Button size="icon" variant="ghost" aria-label="Export chart" onClick={() => setExp({
+                    title: `${t} · Insider open-market trades`, subtitle: 'Bought and sold on the open market per month (USD)', name: `${t} Insider trades chart`,
+                    legend: [{ name: 'Bought', color: c.up }, { name: 'Sold', color: c.down }],
+                    echarts: () => option, source: 'Data: SEC Form 4 filings',
+                    csv: () => [['Month', 'Bought (USD)', 'Sold (USD)'], ...(d.months ?? []).map((m) => [m.month, m.buy || 0, m.sell || 0])].map((r) => r.join(',')).join('\r\n'),
+                  })}>
+                    <ImageDown />
+                  </Button>
+                </Hint>
               </div>
               <EChart option={option} hoverTip className="h-[200px]" />
             </div>

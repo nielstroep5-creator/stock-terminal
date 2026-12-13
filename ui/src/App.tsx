@@ -12,13 +12,10 @@ import { useAuth } from '@/lib/auth'
 import { useApplyDisplay, useApplyTheme, useSettings } from '@/lib/settings'
 import { ComingSoon } from '@/pages/ComingSoon'
 import { HomePage } from '@/pages/Home'
-import { LoadPage } from '@/pages/Load'
 import { SettingsPage } from '@/pages/Settings'
-import { StockPage } from '@/pages/stock/StockPage'
 import { Bone, TableSkeleton } from '@/components/app/Skeleton'
 
-// Pages loaded when they are first opened, so the app starts with less JavaScript (Home and the stock page
-// are in the first file).
+// Pages loaded when they are first opened, so the app starts with less JavaScript.
 const AlertsPage = lazy(() => import('@/pages/Alerts').then((m) => ({ default: m.AlertsPage })))
 const ComparePage = lazy(() => import('@/pages/compare/ComparePage').then((m) => ({ default: m.ComparePage })))
 const DataHealthPage = lazy(() => import('@/pages/DataHealth').then((m) => ({ default: m.DataHealthPage })))
@@ -26,9 +23,11 @@ const EarningsPage = lazy(() => import('@/pages/Earnings').then((m) => ({ defaul
 const EtfPage = lazy(() => import('@/pages/Etf').then((m) => ({ default: m.EtfPage })))
 const HeatmapPage = lazy(() => import('@/pages/Heatmap').then((m) => ({ default: m.HeatmapPage })))
 const EtfsPage = lazy(() => import('@/pages/Etf').then((m) => ({ default: m.EtfsPage })))
+const LoadPage = lazy(() => import('@/pages/Load').then((m) => ({ default: m.LoadPage })))
 const PortfolioRoute = lazy(() => import('@/pages/portfolio/PortfolioPage').then((m) => ({ default: m.PortfolioRoute })))
 const ScreenerPage = lazy(() => import('@/pages/Screener').then((m) => ({ default: m.ScreenerPage })))
 const SectorsPage = lazy(() => import('@/pages/Sectors').then((m) => ({ default: m.SectorsPage })))
+const StockPage = lazy(() => import('@/pages/stock/StockPage').then((m) => ({ default: m.StockPage })))
 const TaxPage = lazy(() => import('@/pages/Tax').then((m) => ({ default: m.TaxPage })))
 const WatchlistPage = lazy(() => import('@/pages/Watchlist').then((m) => ({ default: m.WatchlistPage })))
 

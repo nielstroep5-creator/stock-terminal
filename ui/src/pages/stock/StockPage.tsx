@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { LiveHealth } from '@/components/app/LiveHealth'
 import { CalendarDays, ChartLine, House, Loader2, Plus, RefreshCw, Search, SearchX } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { TrackRecent } from '@/lib/recent'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Card, Title } from '@/components/app/Page'
@@ -18,19 +18,21 @@ import { useAuth } from '@/lib/auth'
 import { day, money, niceName, pctSigned } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
-import { Dividends } from '@/pages/stock/Dividends'
-import { EarningsHistory } from '@/pages/stock/EarningsHistory'
-import { Estimates } from '@/pages/stock/Estimates'
-import { Financials, Ratios } from '@/pages/stock/Financials'
 import { Overview } from '@/pages/stock/Overview'
-import { Ownership } from '@/pages/stock/Ownership'
 import { ResultsBar } from '@/pages/stock/ResultsBar'
-import { Segments } from '@/pages/stock/Segments'
-import { Valuation } from '@/pages/stock/Valuation'
 import type { CompanyInfo } from '@/pages/stock/types'
 import { Logo } from '@/components/app/Logo'
 import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
-import { StockSkeleton } from '@/components/app/Skeleton'
+import { StockSkeleton, TableSkeleton } from '@/components/app/Skeleton'
+
+const Dividends = lazy(() => import('@/pages/stock/Dividends').then((m) => ({ default: m.Dividends })))
+const EarningsHistory = lazy(() => import('@/pages/stock/EarningsHistory').then((m) => ({ default: m.EarningsHistory })))
+const Estimates = lazy(() => import('@/pages/stock/Estimates').then((m) => ({ default: m.Estimates })))
+const Financials = lazy(() => import('@/pages/stock/Financials').then((m) => ({ default: m.Financials })))
+const Ratios = lazy(() => import('@/pages/stock/Financials').then((m) => ({ default: m.Ratios })))
+const Ownership = lazy(() => import('@/pages/stock/Ownership').then((m) => ({ default: m.Ownership })))
+const Segments = lazy(() => import('@/pages/stock/Segments').then((m) => ({ default: m.Segments })))
+const Valuation = lazy(() => import('@/pages/stock/Valuation').then((m) => ({ default: m.Valuation })))
 import { ListNav } from '@/components/app/ListNav'
 import { useScrolledPast } from '@/lib/stuck'
 import { sectorPath } from '@/components/app/IndustryRank'
@@ -361,14 +363,18 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
       </div>
 
       {tab === 'overview' && <Overview t={t} info={info} />}
-      {tab === 'financials' && <Financials t={t} name={name} />}
-      {tab === 'ratios' && <Ratios t={t} name={name} />}
-      {tab === 'segments' && <Segments t={t} />}
-      {tab === 'valuation' && <Valuation t={t} info={info} />}
-      {tab === 'estimates' && <Estimates t={t} />}
-      {tab === 'earnings' && <EarningsHistory t={t} />}
-      {tab === 'dividends' && <Dividends t={t} />}
-      {tab === 'ownership' && <Ownership t={t} />}
+      {tab !== 'overview' && (
+        <Suspense fallback={<TableSkeleton label="Loading section…" />}>
+          {tab === 'financials' && <Financials t={t} name={name} />}
+          {tab === 'ratios' && <Ratios t={t} name={name} />}
+          {tab === 'segments' && <Segments t={t} />}
+          {tab === 'valuation' && <Valuation t={t} info={info} />}
+          {tab === 'estimates' && <Estimates t={t} />}
+          {tab === 'earnings' && <EarningsHistory t={t} />}
+          {tab === 'dividends' && <Dividends t={t} />}
+          {tab === 'ownership' && <Ownership t={t} />}
+        </Suspense>
+      )}
     </main>
   )
 }

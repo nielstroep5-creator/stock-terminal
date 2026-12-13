@@ -268,6 +268,7 @@ export function Estimates({ t }: { t: string }) {
   const c = useChartColors()
   const q = useQuery({ queryKey: ['company', t, 'analyst'], queryFn: () => api.get<AnalystData>(`/api/analyst/${t}?live=1`) })
   const d = q.data
+  const [exp, setExp] = useState<ExportSpec | null>(null)
 
   const recOption = useMemo(() => {
     if (!d?.has_coverage) return null
@@ -333,6 +334,7 @@ export function Estimates({ t }: { t: string }) {
 
   return (
     <>
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Top label="Price target">
           {pt.mean ? (
@@ -488,6 +490,16 @@ export function Estimates({ t }: { t: string }) {
             <H2>Expected growth vs. S&P 500</H2>
             <div className="grow" />
             <Legend items={[[t, <span key="a" className="size-2.5 rounded-[3px] bg-primary" />], ['S&P 500', <span key="b" className="size-2.5 rounded-[3px] bg-muted-foreground/50" />]]} />
+            <Hint label="Export the chart as a picture (preview, title, theme, size)">
+              <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!growthOption} onClick={() => setExp({
+                title: `${t} · Expected growth vs. S&P 500`, subtitle: 'Expected EPS growth by period', name: `${t} Expected growth`,
+                legend: [{ name: t, color: c.primary }, { name: 'S&P 500', color: c.muted }],
+                echarts: () => growthOption, source: `Data: Yahoo Finance analyst data (${d.snapshot_date})`,
+                csv: () => [['Period', t, 'S&P 500'], ...d.growth.map((x) => [x.period === 'LTG' ? 'Next 5Y (a year)' : x.label, x.stock ?? '', x.index ?? ''])].map((r) => r.join(',')).join('\r\n'),
+              })}>
+                <ImageDown />
+              </Button>
+            </Hint>
           </div>
           {growthOption && <EChart option={growthOption} hoverTip className="mt-2 h-[240px]" />}
           <Note>Expected EPS growth for {t} and for the S&P 500. "Next 5Y" is the expected long-term growth per year{ltg && has(ltg.stock) ? '' : ' (Yahoo has no long-term estimate for this company)'}.</Note>
@@ -500,6 +512,16 @@ export function Estimates({ t }: { t: string }) {
             <H2>Rating history</H2>
             <div className="grow" />
             <Legend items={REC.map(([k, l, col]) => [l, <span key={k} className="size-2.5 rounded-[3px]" style={{ background: col }} />])} />
+            <Hint label="Export the chart as a picture (preview, title, theme, size)">
+              <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!recOption} onClick={() => setExp({
+                title: `${t} · Analyst rating history`, subtitle: 'Number of analysts per rating, by month', name: `${t} Rating history`,
+                legend: REC.map(([, l, col]) => ({ name: l, color: css(col.slice(4, -1)) })),
+                echarts: () => recOption, source: `Data: Yahoo Finance analyst data (${d.snapshot_date})`,
+                csv: () => [['Month', ...REC.map(([, l]) => l)], ...d.recommendations.map((x) => [x.label, ...REC.map(([k]) => x[k])])].map((r) => r.join(',')).join('\r\n'),
+              })}>
+                <ImageDown />
+              </Button>
+            </Hint>
           </div>
           {recOption && <EChart option={recOption} hoverTip className="mt-2 h-[240px]" />}
           <Note>Number of analysts per rating, by month.</Note>
@@ -573,6 +595,21 @@ export function Estimates({ t }: { t: string }) {
           <H2>Estimate history</H2>
           <div className="grow" />
           <Legend items={histKeys.map((k, i) => [`EPS ${k}`, <span key={k} className="size-2.5 rounded-[3px]" style={{ background: c.series[i % c.series.length] }} />])} />
+          {histOption && (
+            <Hint label="Export the chart as a picture (preview, title, theme, size)">
+              <Button size="icon" variant="ghost" aria-label="Export chart" onClick={() => setExp({
+                title: `${t} · Estimate history`, subtitle: 'How consensus EPS estimates evolved over daily snapshots', name: `${t} Estimate history`,
+                legend: histKeys.map((k, i) => ({ name: `EPS ${k}`, color: c.series[i % c.series.length] })),
+                echarts: () => histOption, source: `Data: Yahoo Finance analyst snapshots (${d.snapshot_date})`,
+                csv: () => {
+                  const dates = [...new Set(histKeys.flatMap((k) => d.history[k].map((p) => p.date)))].sort()
+                  return [['Date', ...histKeys.map((k) => `EPS ${k}`)], ...dates.map((dt) => [dt, ...histKeys.map((k) => d.history[k].find((p) => p.date === dt)?.eps ?? '')])].map((r) => r.join(',')).join('\r\n')
+                },
+              })}>
+                <ImageDown />
+              </Button>
+            </Hint>
+          )}
         </div>
         {histOption && <EChart option={histOption} className="mt-2 h-[220px]" />}
         <Note>

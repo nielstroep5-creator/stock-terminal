@@ -320,6 +320,15 @@ export function Dividends({ t }: { t: string }) {
         <Card className="min-w-0">
           <Head title="Dividend yield">
             <span className="text-xs text-muted-foreground">annual dividend / price</span>
+            <Hint label="Export the chart as a picture (preview, title, theme, size)">
+              <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!yieldOption} onClick={() => setExp({
+                title: `${t} · Dividend yield`, subtitle: 'Trailing 12-month regular dividends divided by price', name: `${t} Dividend yield`,
+                legend: [{ name: 'Dividend yield', color: c.primary }], echarts: () => yieldOption, source: 'Data: Yahoo Finance dividends & prices',
+                csv: () => [['Date', 'Dividend yield'], ...d.yield_history.map(([dt, v]) => [dt, (v * 100).toFixed(2) + '%'])].map((r) => r.join(',')).join('\r\n'),
+              })}>
+                <ImageDown />
+              </Button>
+            </Hint>
           </Head>
           <div className="px-4 pt-1 pb-3">{yieldOption ? <EChart option={yieldOption} className="h-[240px]" /> : <div className="py-8 text-muted-foreground">No yield history.</div>}</div>
         </Card>
@@ -327,6 +336,19 @@ export function Dividends({ t }: { t: string }) {
           <Head title="Payout ratio">
             {payout?.names.map((n, i) => dot(i === 0 ? 0 : 2, n))}
             <span className="text-xs text-muted-foreground">per fiscal year</span>
+            <Hint label="Export the chart as a picture (preview, title, theme, size)">
+              <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!payout} onClick={() => setExp({
+                title: `${t} · Payout ratio`, subtitle: 'Dividends as a share of earnings / FCF per fiscal year', name: `${t} Payout ratio`,
+                legend: (payout?.names ?? []).map((n, i) => ({ name: n, color: c.series[i === 0 ? 0 : 2] })),
+                echarts: () => payout?.option ?? null, source: 'Data: SEC filings, Yahoo Finance dividends',
+                csv: () => {
+                  const py = (d.payout_years ?? []).slice(-12)
+                  return [['Fiscal year', 'Payout of earnings', 'Payout of FCF', 'Payout of FFO'], ...py.map((y) => [`FY${y.fy}`, y.payout ?? '', y.fcf_payout ?? '', y.ffo_payout ?? ''])].map((r) => r.join(',')).join('\r\n')
+                },
+              })}>
+                <ImageDown />
+              </Button>
+            </Hint>
           </Head>
           <div className="px-4 pt-1 pb-3">{payout ? <EChart option={payout.option} hoverTip focusPeriod={payout.names.length === 1} className="h-[240px]" /> : <div className="py-8 text-muted-foreground">No payout data in the SEC filings.</div>}</div>
         </Card>
