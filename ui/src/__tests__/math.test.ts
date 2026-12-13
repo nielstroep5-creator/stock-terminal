@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildFlow } from '@/pages/stock/IncomeFlow'
+import { rsi, sma } from '@/pages/stock/Overview'
 import { stats } from '@/pages/stock/Valuation'
 import type { ValuationData } from '@/pages/stock/Valuation'
 import { filterRows, inputText, parseValue, sortRows } from '@/pages/screener/model'
@@ -148,5 +149,18 @@ describe('Compare state & formulas', () => {
     expect(readBoard(writeBoard(board))).toEqual(board)
     expect(splitEntry('NVDA@seg:dc:revenue')).toEqual({ only: 'NVDA', key: 'seg:dc:revenue' })
     expect(splitEntry('item:revenue')).toEqual({ key: 'item:revenue' })
+  })
+})
+
+describe('Overview technical indicators', () => {
+  it('computes simple moving average accurately', () => {
+    expect(sma([10, 20, 30, 40, 50], 3)).toEqual([null, null, 20, 30, 40])
+  })
+
+  it('computes RSI (14) bounded between 0 and 100', () => {
+    const up = Array.from({ length: 20 }, (_, i) => 100 + i)
+    const r = rsi(up, 14)
+    expect(r.slice(0, 14).every((v) => v === null)).toBe(true)
+    expect(r[14]).toBe(100)
   })
 })

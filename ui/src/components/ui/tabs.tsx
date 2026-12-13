@@ -14,7 +14,7 @@ function TabMenu({ tab, active }: { tab: Tab; active: boolean }) {
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger
         aria-label={`${tab.label}: more`}
-        className={cn(TAB, 'flex items-center rounded-sm px-1 data-[state=open]:text-foreground', active && 'border-primary text-foreground')}
+        className={cn(TAB, 'flex items-center rounded-sm px-1 data-[state=open]:text-foreground', active && 'text-foreground')}
       >
         <ChevronDown className="size-3.5" />
       </DropdownMenu.Trigger>

@@ -1,6 +1,6 @@
 import { useAuth } from '@/lib/auth'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Activity, ArrowRight, CalendarDays, Replace, ChartLine, CircleAlert, Ellipsis, Flag, ImageDown, Info, Target, TrendingUp } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Activity, ArrowRight, CalendarDays, ChartLine, CircleAlert, Ellipsis, Flag, ImageDown, Info, Target, TrendingUp } from 'lucide-react'
 import { Suspense, lazy, useMemo, useState } from 'react'
 import type React from 'react'
 import type { ReactNode } from 'react'
@@ -17,8 +17,6 @@ import { Segmented } from '@/components/ui/segmented'
 import { IconToggle } from '@/components/ui/toggle'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
-import type { SearchHit } from '@/lib/api'
-import { Input } from '@/components/ui/input'
 import { compareHref } from '@/pages/compare/state'
 import { big, day, fmt, money, niceName, pctSigned, signed, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
@@ -96,7 +94,19 @@ export function rsi(close: number[], n = 14): (number | null)[] {
   return out
 }
 
-function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: { candles: boolean; latest?: Latest | null; other?: Prices; vs: string; ev?: ChartEvents; showEv: boolean; rsi?: boolean }): LwProps | null {
+/** Simple moving average over `n` closes: null until `n` closes are available. */
+export function sma(close: number[], n: number): (number | null)[] {
+  const out: (number | null)[] = close.map(() => null)
+  let sum = 0
+  for (let i = 0; i < close.length; i++) {
+    sum += close[i]
+    if (i >= n) sum -= close[i - n]
+    if (i >= n - 1) out[i] = sum / n
+  }
+  return out
+}
+
+function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: { tech: boolean; latest?: Latest | null; other?: Prices; vs: string; ev?: ChartEvents; showEv: boolean }): LwProps | null {
   if (!all.dates.length) return null
   const since = sinceDate(range, all.dates[all.dates.length - 1])
   const i0 = Math.max(0, all.dates.findIndex((d) => d >= since))
@@ -124,7 +134,7 @@ function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: 
   // the newest price (live, after hours, pre-market) on the end of the line: today's close replaced, or a day added
   let last: { time: string; value: number } | null = null
   let lastLabel: string | undefined
-  if (opts.latest && !opts.candles) {
+  if (opts.latest && !opts.tech) {
     const d = opts.latest.date.slice(0, 10)
     if (d >= dates[dates.length - 1]) {
       last = { time: d, value: opts.latest.price }
@@ -137,9 +147,9 @@ function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: 
     else pts.push(last)
   }
   const col = pts[pts.length - 1].value >= pts[0].value ? c.up : c.down
-  const vol = all.volume?.slice(i0)
+  const vol = opts.tech ? all.volume?.slice(i0) : undefined
   const volume = vol?.some((v) => v) ? dates.flatMap((d, i) => (vol![i] ? [{ time: d, value: vol![i] as number, up: i === 0 || close[i] >= close[i - 1] }] : [])) : undefined
-  const ohlc = opts.candles && all.open && all.high && all.low
+  const ohlc = opts.tech && all.open && all.high && all.low
   const candles = ohlc
     ? dates.map((d, k) => {
         const j = i0 + k
@@ -169,13 +179,19 @@ function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: 
       }
     }
   }
-  // studies in their own named pane under the price (blueprint §4.3: "RSI (14)", never a generic "Plots")
+  const lines: LwProps['lines'] = candles ? [] : [{ name: t, color: col, main: true, data: pts }]
   const studies: LwProps['studies'] = []
-  if (opts.rsi) {
+  if (opts.tech) {
+    const ma50 = sma(all.close, 50)
+    const ma200 = sma(all.close, 200)
+    const d50 = dates.flatMap((d, k) => (ma50[i0 + k] === null ? [] : [{ time: d, value: ma50[i0 + k] as number }]))
+    const d200 = dates.flatMap((d, k) => (ma200[i0 + k] === null ? [] : [{ time: d, value: ma200[i0 + k] as number }]))
+    if (d50.length) lines.push({ name: 'SMA 50', color: c.series[2], data: d50 })
+    if (d200.length) lines.push({ name: 'SMA 200', color: c.series[0], data: d200 })
     const r = rsi(all.close)
     studies.push({ name: 'RSI (14)', color: c.primary, levels: [30, 70], data: dates.flatMap((d, k) => (r[i0 + k] === null ? [] : [{ time: d, value: r[i0 + k] as number }])) })
   }
-  return { lines: candles ? [] : [{ name: t, color: col, main: true, data: pts }], candles, volume, markers, lastLabel, studies }
+  return { lines, candles, volume, markers, lastLabel, studies }
 }
 
 /** 1D / 5D for the Lightweight chart: exchange-clock times, the hours outside the session shaded, previous close. */
@@ -216,29 +232,37 @@ function TradingViewCredit() {
 function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const { settings, pref, setPref } = useSettings()
   const c = useChartColors()
-  const candles = settings.chart_style === 'candles'
-  const px = useQuery({ queryKey: ['company', t, 'prices', candles ? 'ohlc' : 'close'], queryFn: () => api.get<Prices>(`/api/prices/${t}${candles ? '?ohlc=1' : ''}`) })
-  const ev = useQuery({ queryKey: ['company', t, 'chart-events'], queryFn: () => api.get<ChartEvents>(`/api/chart-events/${t}`), retry: false })
   const range = pref('ui2', 'price_range', settings.price_range) as Range
   const showEv = pref('ui2', 'price_events', true)
-  const showRsi = pref('ui2', 'price_rsi', false)
+  const tech = pref('ui2', 'price_tech', false)
   // "Compare with": the S&P 500 or the Nasdaq 100 on the same chart, both as % change from the start
   const vs = pref('ui2', 'price_vs', 'none') as 'none' | 'SPY' | 'QQQ'
   const vsOn = vs !== 'none' && vs !== t
+  const intra = isIntraday(range)
+  const techOn = tech && !intra && !vsOn
+  const px = useQuery({ queryKey: ['company', t, 'prices', tech ? 'ohlc' : 'close'], queryFn: () => api.get<Prices>(`/api/prices/${t}${tech ? '?ohlc=1' : ''}`) })
+  const ev = useQuery({ queryKey: ['company', t, 'chart-events'], queryFn: () => api.get<ChartEvents>(`/api/chart-events/${t}`), retry: false })
   const vsPx = useQuery({ queryKey: ['company', vs, 'prices'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vsOn, retry: false })
   const [hover, setHover] = useState(false)
 
   // 1D / 5D: minute prices live from Yahoo (the same request as the header, so asked once)
-  const intra = isIntraday(range)
   const iq = useIntraday(t, range)
   const vq = useIntraday(vs, range, { enabled: intra && vsOn })
   const change = intra ? intradayChange(iq.data) : px.data ? rangeChange(px.data, range, latest?.price) : null
   const hasEvents = !!ev.data && (ev.data.earnings.length > 0 || ev.data.dividends.length > 0 || (ev.data.splits?.length ?? 0) > 0)
 
+  const toggleTech = (on: boolean) => {
+    setPref('ui2', 'price_tech', on)
+    if (on) {
+      if (intra) setPref('ui2', 'price_range', '1Y')
+      if (vs !== 'none') setPref('ui2', 'price_vs', 'none')
+    }
+  }
+
   const props = useMemo(() => {
     if (intra) return iq.data ? intradayChart(c, t, iq.data, vsOn ? { name: vs, data: vq.data } : undefined) : null
-    return px.data ? dailyChart(c, t, px.data, range, { candles, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv, rsi: showRsi }) : null
-  }, [intra, iq.data, vq.data, px.data, vsPx.data, ev.data, c, t, vs, vsOn, range, candles, latest, showEv, showRsi])
+    return px.data ? dailyChart(c, t, px.data, range, { tech: techOn, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv }) : null
+  }, [intra, iq.data, vq.data, px.data, vsPx.data, ev.data, c, t, vs, vsOn, range, techOn, latest, showEv])
 
   const [exp, setExp] = useState<ExportSpec | null>(null)
   const openExport = () => {
@@ -246,12 +270,12 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
     const word = RANGES.find(([k]) => k === range)?.[2]
     const when = (x: string | number) => (typeof x === 'number' ? new Date(x * 1000).toISOString().slice(0, 16).replace('T', ' ') : x)
     setExp({
-      title: `${t} · ${vsOn ? `vs ${vs === 'SPY' ? 'S&P 500' : 'Nasdaq 100'}` : 'Share price'} · ${range}`,
+      title: `${t} · ${vsOn ? `vs ${vs === 'SPY' ? 'S&P 500' : 'Nasdaq 100'}` : techOn ? 'Technical analysis' : 'Share price'} · ${range}`,
       subtitle: change != null ? `${pctSigned(change)} ${word ?? ''}`.trim() : '',
       name: `${t} price ${range}`,
-      legend: vsOn ? props.lines?.map((l) => ({ name: l.name, color: l.color })) : undefined,
+      legend: vsOn || techOn ? props.lines?.map((l) => ({ name: l.name, color: l.color })) : undefined,
       // drawn again in the colours of the chosen theme
-      lw: (cc) => (intra ? (iq.data ? intradayChart(cc, t, iq.data, vsOn ? { name: vs, data: vq.data } : undefined) : null) : px.data ? dailyChart(cc, t, px.data, range, { candles, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv, rsi: showRsi }) : null),
+      lw: (cc) => (intra ? (iq.data ? intradayChart(cc, t, iq.data, vsOn ? { name: vs, data: vq.data } : undefined) : null) : px.data ? dailyChart(cc, t, px.data, range, { tech: techOn, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv }) : null),
       csv: () => props.candles?.length
         ? ['Date,Open,High,Low,Close', ...props.candles.map((k) => [when(k.time), k.open, k.high, k.low, k.close].join(','))].join('\r\n')
         : [['Date', ...(props.lines ?? []).map((l) => l.name)].join(','), ...(props.lines?.[0]?.data ?? []).map((pt, i) => [when(pt.time), ...(props.lines ?? []).map((l) => l.data[i]?.value ?? '')].join(','))].join('\r\n'),
@@ -259,7 +283,32 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
     })
   }
 
-  const options = (
+  const topRightActions = (
+    <>
+      <IconToggle
+        on={techOn}
+        onChange={toggleTech}
+        label="Technical analysis: candlesticks, 50 & 200-day moving averages, volume, and RSI (14)"
+        text="Technical analysis"
+      >
+        <Activity />
+      </IconToggle>
+      <Hint label="Compare the price with another company">
+        <Button asChild size="icon" aria-label="Compare the price with another company">
+          <Link to={compareHref([t], { v: 'price', r: range })}>
+            <ChartLine />
+          </Link>
+        </Button>
+      </Hint>
+      <Hint label="Export the chart as a picture (preview, title, theme, size)">
+        <Button size="icon" aria-label="Export chart" disabled={!props} onClick={openExport}>
+          <ImageDown />
+        </Button>
+      </Hint>
+    </>
+  )
+
+  const secondaryOptions = (
     <>
       <Segmented
         label="Compare with"
@@ -276,31 +325,14 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
           <Flag />
         </IconToggle>
       )}
-      {vs === 'none' && !intra && (
-        <IconToggle on={showRsi} onChange={(v) => setPref('ui2', 'price_rsi', v)} label="RSI (14): the relative strength index in its own pane under the price (above 70 often called overbought, under 30 oversold)" text="RSI">
-          <Activity />
-        </IconToggle>
-      )}
-      <Hint label="Export the chart as a picture (preview, title, theme, size)">
-        <Button size="icon" aria-label="Export chart" disabled={!props} onClick={openExport}>
-          <ImageDown />
-        </Button>
-      </Hint>
-      <ChangeSymbol t={t} />
-      <Hint label="Compare the price with another company">
-        <Button asChild size="icon" aria-label="Compare the price with another company">
-          <Link to={compareHref([t], { v: 'price', r: range })}>
-            <ChartLine />
-          </Link>
-        </Button>
-      </Hint>
     </>
   )
 
   const loading = intra ? iq.isLoading : px.isLoading
   return (
-    <Card className="flex min-w-0 flex-col gap-3 p-card">
+    <Card className="flex min-w-0 flex-col gap-2.5 p-card">
       <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
+      {/* Top row: range selector + % change on the left; Technical analysis, Compare, and Download in the top right */}
       <div className="flex flex-wrap items-center gap-2 max-sm:flex-nowrap" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
         <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-11 min-w-[40px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" className="max-sm:min-w-0 max-sm:flex-1 max-sm:overflow-x-auto" />
         {(settings.range_change === 'always' || hover) && (
@@ -309,7 +341,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
           </ChangePill>
         )}
         <div className="grow max-sm:hidden" />
-        <div className="hidden flex-wrap items-center gap-2 sm:flex">{options}</div>
+        <div className="hidden items-center gap-1.5 sm:flex">{topRightActions}</div>
         {/* phones: the chart's settings behind one button, so the key numbers come right after the chart */}
         <Popover>
           <PopoverTrigger asChild>
@@ -319,8 +351,22 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
           </PopoverTrigger>
           {/* focus stays on the menu itself, not its first control: that focus popped the first control's tooltip
               ("The share price") over the menu on phones. Tab still walks into the controls. */}
-          <PopoverContent tabIndex={-1} className="flex w-auto flex-col items-start gap-2 p-3 outline-none" onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus() }}>{options}</PopoverContent>
+          <PopoverContent tabIndex={-1} className="flex w-auto flex-col items-start gap-2 p-3 outline-none" onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus() }}>
+            <div className="flex items-center gap-1.5">{topRightActions}</div>
+            {secondaryOptions}
+          </PopoverContent>
         </Popover>
+      </div>
+      {/* Second row (desktop): benchmark comparison, events toggle, and SMA legend when Technical analysis is active */}
+      <div className="hidden flex-wrap items-center gap-2 sm:flex">
+        {secondaryOptions}
+        {techOn && (
+          <div className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full" style={{ background: c.series[2] }} /> SMA 50</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full" style={{ background: c.series[0] }} /> SMA 200</span>
+            <span>Volume · RSI (14)</span>
+          </div>
+        )}
       </div>
       {props ? (
         <Suspense fallback={<ChartSkeleton label="Loading the chart…" className="h-[320px] flex-1" />}>
@@ -1078,43 +1124,5 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
       <IndustryRankCard t={t} />
       <QualityCard info={info} />
     </>
-  )
-}
-
-/** "Change symbol…" (blueprint §6.4): another company's chart in place. Range, style, studies and the compare
- *  line are view choices of the chart, not of the company, so the new chart opens exactly as this one was. */
-function ChangeSymbol({ t }: { t: string }) {
-  const nav = useNavigate()
-  const [open, setOpen] = useState(false)
-  const [q, setQ] = useState('')
-  const [at, setAt] = useState(0)
-  const { data: hits = [] } = useQuery({ queryKey: ['find', q], queryFn: () => api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(q)}&limit=8`), enabled: q.trim().length > 0, placeholderData: keepPreviousData })
-  const shown = q.trim() ? hits.filter((h) => h.ticker !== t) : []
-  const pick = (h: SearchHit) => { setOpen(false); setQ(''); nav(h.etf ? `/etf/${h.ticker}` : `/stock/${h.ticker}`, { preventScrollReset: true }) }
-  return (
-    <Popover open={open} onOpenChange={(o) => { setOpen(o); setQ(''); setAt(0) }}>
-      <Hint label="Change symbol: the same chart for another company">
-        <PopoverTrigger asChild><Button aria-label="Change symbol"><Replace /> <span className="max-2xl:sr-only">Change symbol…</span></Button></PopoverTrigger>
-      </Hint>
-      <PopoverContent align="end" className="w-72 p-1">
-        <Input autoFocus value={q} placeholder="Ticker or company name" aria-label="Change symbol: ticker or company name" spellCheck={false} autoComplete="off" className="h-8"
-          onChange={(e) => { setQ(e.target.value); setAt(0) }}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, shown.length - 1)) }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)) }
-            else if (e.key === 'Enter' && shown[at]) pick(shown[at])
-          }} />
-        <div className="mt-1 max-h-72 overflow-y-auto">
-          {shown.map((h, i) => (
-            <button key={h.ticker} type="button" onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none', i === at && 'bg-secondary')}>
-              <Logo t={h.ticker} size={16} keep />
-              <span className="w-14 shrink-0 font-semibold">{h.ticker}</span>
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(h.name)}</span>
-            </button>
-          ))}
-          {!q.trim() && <p className="px-2 py-2 text-xs text-muted-foreground">Opens the same chart (range, style, studies) for another company.</p>}
-        </div>
-      </PopoverContent>
-    </Popover>
   )
 }
