@@ -31,7 +31,8 @@ const WHY: Record<string, string> = { pe_ttm: 'loss-making', pfcf_ttm: 'negative
 function stats(d: ValuationData, key: string, years: number) {
   const last = d.dates[d.dates.length - 1]
   const since = new Date(+new Date(last) - years * 365.25 * 864e5).toISOString().slice(0, 10)
-  const xs = (d.series[key] ?? []).filter((v, i): v is number => v !== null && d.dates[i] >= since)
+  const isPct = d.fields.find((f) => f.key === key)?.fmt === 'pct'
+  const xs = (d.series[key] ?? []).filter((v, i): v is number => v !== null && (v > 0 || isPct) && d.dates[i] >= since)
   if (!xs.length) return null
   const avg = xs.reduce((a, b) => a + b, 0) / xs.length
   const sd = Math.sqrt(xs.reduce((a, b) => a + (b - avg) ** 2, 0) / xs.length)

@@ -112,7 +112,7 @@ export function EarningsPage() {
   const caps = useMemo(() => new Map((companies.data ?? []).map((r) => [r.ticker, r.market_cap ?? null])), [companies.data])
   const allCaps = pref('ui2', 'earn_caps_all', false)
   const query = params.get('q') ?? ''
-  const view = params.get('v') === 'map' ? 'map' : 'list'
+  const view = (params.get('v') ?? pref<string>('ui2', 'earn_view', 'list')) === 'map' ? 'map' : 'list'
   const mapBy = pref('ui2', 'earn_map_c', 'surprise') as 'surprise' | 'reaction'
   const set = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params)
@@ -197,7 +197,7 @@ export function EarningsPage() {
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented label="Show as" value={view} onChange={(v) => set({ v: v === 'map' ? 'map' : null })} options={[{ value: 'list', icon: <List />, label: 'List' }, { value: 'map', icon: <LayoutGrid />, label: 'Map' }]} />
+        <Segmented label="Show as" value={view} onChange={(v) => { setPref('ui2', 'earn_view', v); set({ v: v === 'map' ? 'map' : null }) }} options={[{ value: 'list', icon: <List />, label: 'List' }, { value: 'map', icon: <LayoutGrid />, label: 'Map' }]} />
         <Segmented label="Whose companies" value={listName ? '' : want} onChange={choose} options={scopeOpts} />
         {listName && <button type="button" aria-label={`Show all companies instead of the list ${listName}`} onClick={() => choose('all')} className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-medium">List: {listName} <X className="size-3" /></button>}
         {allCaps ? (

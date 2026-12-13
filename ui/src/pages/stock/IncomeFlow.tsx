@@ -120,13 +120,16 @@ export function buildFlow(get: (k: string) => number | null, segs: Seg[] | null)
     notes.push('No net income line for this period, so the flow stops at operating income.')
     return { nodes, links, revenue: rev, notes, lines }
   }
-  const tax = get('income_tax') ?? 0
+  const rawTax = get('income_tax')
+  const tax = rawTax ?? 0
   const taxCost = Math.max(tax, 0)
-  const rest = op - taxCost - ni + Math.min(tax, 0) // interest and other non-operating items, net (cost when positive)
+  const rest = op - tax - ni // interest and other non-operating items, net (cost when positive)
   const kids: { id: string; value: number }[] = []
   if (taxCost > tiny) { node('tax', 'Income tax', 'cost', taxCost, col + 1); kids.push({ id: 'tax', value: taxCost }) }
   if (rest > tiny) { node('nonop', 'Interest & other', 'cost', rest, col + 1); kids.push({ id: 'nonop', value: rest }) }
-  lines.push({ label: 'Income tax', value: tax, kind: 'cost', indent: true })
+  if (rawTax !== null) {
+    lines.push({ label: rawTax < 0 ? 'Tax benefit' : 'Income tax', value: Math.abs(rawTax), kind: rawTax < 0 ? 'gain' : 'cost', indent: true })
+  }
   lines.push({ label: rest >= 0 ? 'Interest & other (net cost)' : 'Interest & other (net income)', value: Math.abs(rest), kind: rest >= 0 ? 'cost' : 'gain', indent: true })
   if (ni <= 0) {
     const L = node('net_loss', 'Net loss', 'loss', -ni, col)
