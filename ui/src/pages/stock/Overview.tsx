@@ -309,7 +309,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
           </ChangePill>
         )}
         <div className="grow max-sm:hidden" />
-        <div className="hidden items-center gap-2 sm:flex">{options}</div>
+        <div className="hidden flex-wrap items-center gap-2 sm:flex">{options}</div>
         {/* phones: the chart's settings behind one button, so the key numbers come right after the chart */}
         <Popover>
           <PopoverTrigger asChild>
@@ -1094,7 +1094,7 @@ function ChangeSymbol({ t }: { t: string }) {
   return (
     <Popover open={open} onOpenChange={(o) => { setOpen(o); setQ(''); setAt(0) }}>
       <Hint label="Change symbol: the same chart for another company">
-        <PopoverTrigger asChild><Button aria-label="Change symbol"><Replace /> <span className="max-md:sr-only">Change symbol…</span></Button></PopoverTrigger>
+        <PopoverTrigger asChild><Button aria-label="Change symbol"><Replace /> <span className="max-2xl:sr-only">Change symbol…</span></Button></PopoverTrigger>
       </Hint>
       <PopoverContent align="end" className="w-72 p-1">
         <Input autoFocus value={q} placeholder="Ticker or company name" aria-label="Change symbol: ticker or company name" spellCheck={false} autoComplete="off" className="h-8"

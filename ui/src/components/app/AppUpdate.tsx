@@ -1,4 +1,4 @@
-import { CircleCheck, Download, Loader2, RefreshCw, RotateCw } from 'lucide-react'
+import { CircleCheck, Download, History, Loader2, RefreshCw, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
@@ -103,13 +103,61 @@ export function UpdateBody({ info, onDone }: { info: UpdateInfo; onDone?: () => 
   )
 }
 
-/** Settings > About: the version, a check button and, when there is one, the newer version. */
+type ChangelogRelease = { version: string; date: string; groups: { heading: string; items: string[] }[] }
+type ChangelogData = { version: string; releases: ChangelogRelease[] }
+
+function ChangelogDialog({ open, onOpenChange, current }: { open: boolean; onOpenChange: (o: boolean) => void; current?: string }) {
+  const q = useQuery({
+    queryKey: ['changelog'],
+    queryFn: () => api.get<ChangelogData>('/api/changelog'),
+    enabled: open,
+    staleTime: 60 * 60 * 1000,
+  })
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[82vh] max-w-2xl flex-col gap-0 p-0">
+        <div className="flex items-center gap-2.5 border-b px-5 py-4 pr-12">
+          <History className="size-4 text-primary" />
+          <DialogTitle className="text-base font-semibold">Tenkra changelog</DialogTitle>
+          {current && <span className="rounded-full bg-primary/10 px-2 py-0.5 font-mono text-xs font-medium text-primary">v{current}</span>}
+          <DialogDescription className="sr-only">Release history and changes in Tenkra.</DialogDescription>
+        </div>
+        <div className="flex-1 space-y-6 overflow-y-auto px-5 py-4">
+          {q.isLoading && <p className="text-[13px] text-muted-foreground">Loading changelog…</p>}
+          {q.isError && <p className="text-[13px] text-down">Could not load the changelog.</p>}
+          {(q.data?.releases ?? []).map((rel, idx) => (
+            <section key={rel.version} className={idx > 0 ? 'border-t pt-5' : undefined}>
+              <div className="mb-2.5 flex flex-wrap items-baseline gap-2">
+                <h3 className="font-mono text-[15px] font-semibold">v{rel.version}</h3>
+                {rel.date && <span className="text-xs text-muted-foreground">{rel.date}</span>}
+                {idx === 0 && <span className="rounded-full bg-up-bg px-2 py-0.5 text-[11px] font-semibold text-up">Current</span>}
+              </div>
+              <div className="space-y-3">
+                {rel.groups.map((g, gi) => (
+                  <div key={gi}>
+                    {g.heading && <h4 className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{g.heading}</h4>}
+                    <ul className="list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-foreground/90">
+                      {g.items.map((item, ii) => <li key={ii}>{item}</li>)}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Settings > About: the version (clickable for the changelog), and in local mode a check-for-updates control. */
 export function UpdateField() {
   const qc = useQueryClient()
   const about = useAbout()
   const isCloud = isCloudMode(about.data)
   const check = useUpdateCheck(about.data !== undefined && !isCloud)
   const [checking, setChecking] = useState(false)
+  const [logOpen, setLogOpen] = useState(false)
   const recheck = async () => {
     setChecking(true)
     try {
@@ -121,12 +169,19 @@ export function UpdateField() {
   const info = check.data
   return (
     <div className="flex w-full flex-col gap-3">
+      <ChangelogDialog open={logOpen} onOpenChange={setLogOpen} current={about.data?.version} />
       <div className="flex flex-wrap items-center gap-3">
         {about.data && (
-          <span className="font-mono text-[13px] tabular-nums">
-            {about.data.version}
-            {about.data.commit && <span className="text-muted-foreground"> · {about.data.commit}</span>}
-          </span>
+          <button
+            type="button"
+            onClick={() => setLogOpen(true)}
+            className="inline-flex items-center gap-2 rounded-md border bg-card px-2.5 py-1 font-mono text-[13px] tabular-nums outline-none hover:bg-panel focus-visible:ring-2 focus-visible:ring-ring"
+            title="View full changelog"
+          >
+            <span className="font-semibold">v{about.data.version}</span>
+            {about.data.commit && <span className="text-muted-foreground">· {about.data.commit}</span>}
+            <span className="font-sans text-xs font-medium text-primary">Changelog</span>
+          </button>
         )}
         <span className="flex-1" />
         {isCloud ? (

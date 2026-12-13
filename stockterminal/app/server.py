@@ -2652,6 +2652,17 @@ def about():
                 window=close_window is not None)
 
 
+@app.get("/api/changelog")
+def changelog():
+    """Parsed CHANGELOG.md releases for the Settings > About changelog dialog."""
+    from .. import __version__, release_notes
+    try:
+        releases = release_notes.all_releases()
+    except Exception:  # noqa: BLE001
+        releases = []
+    return dict(version=__version__, releases=releases)
+
+
 @app.post("/api/data/open-folder")
 def open_data_folder():
     """Settings > Data folder: show the folder in Explorer / Finder (only in the app window on this computer)."""

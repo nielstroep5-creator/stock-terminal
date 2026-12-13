@@ -80,6 +80,32 @@ def release_body(version, changelog=None):
     return notes + "\n" + INSTALL
 
 
+def all_releases(changelog=None):
+    """Parse CHANGELOG.md into [{version, date, groups: [{heading, items: [str]}]}], newest first."""
+    text = changelog if changelog is not None else (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    releases, cur, group = [], None, None
+    for line in unwrap(text).splitlines():
+        if line.startswith("## "):
+            m = re.match(r"##\s+(\S+)(?:\s*\(([^)]+)\))?", line)
+            if not m:
+                continue
+            cur = dict(version=m.group(1), date=m.group(2) or "", groups=[])
+            releases.append(cur)
+            group = None
+        elif cur is not None and line.startswith("### "):
+            group = dict(heading=line[4:].strip(), items=[])
+            cur["groups"].append(group)
+        elif cur is not None and re.match(r"^\*\*[^*]+\*\*$", line.strip()):
+            group = dict(heading=line.strip().strip("*").strip(), items=[])
+            cur["groups"].append(group)
+        elif cur is not None and line.startswith("- "):
+            if group is None:
+                group = dict(heading="", items=[])
+                cur["groups"].append(group)
+            group["items"].append(plain(line[2:].strip()))
+    return [r for r in releases if any(g["items"] for g in r["groups"])]
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     print(release_body(sys.argv[1]))

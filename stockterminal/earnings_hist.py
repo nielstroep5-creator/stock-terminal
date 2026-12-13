@@ -303,6 +303,17 @@ def move(conn, t, day, when):
     return None
 
 
+def _q_label(fy, fq, end, fallback):
+    """Human quarter label: normal quarters as 'Q3 FY26'; transition quarters (fq > 4) as calendar quarter."""
+    if fy and fq and 1 <= fq <= 4:
+        return f"Q{fq} FY{str(fy)[2:]}"
+    if end:
+        ed = _day(end)
+        if ed:
+            return f"Q{(ed.month - 1) // 3 + 1} {ed.year}"
+    return fallback
+
+
 def build(conn, ticker, company=None, today=None, refresh_now=False):
     """The Earnings tab of one company: results newest first, the summary at the top and the next results."""
     t = ticker.upper()
@@ -360,7 +371,7 @@ def build(conn, ticker, company=None, today=None, refresh_now=False):
         ep = pct(e_act, e_est)
         results.append(dict(
             date=d, time=when, fy=fy, fq=fq, quarter_end=end,
-            label=f"Q{fq} FY{str(fy)[2:]}" if fy else day.strftime("%b %Y"),
+            label=_q_label(fy, fq, end, day.strftime("%b %Y")),
             eps_est=e_est, eps_act=e_act, eps_pct=ep, eps_word=word(ep),
             eps_gaap=q.get("eps_gaap"),
             revenue_est=rev_est, revenue=rev, revenue_pct=rp, revenue_word=word(rp), revenue_from=rev_from,
@@ -377,7 +388,7 @@ def build(conn, ticker, company=None, today=None, refresh_now=False):
             qd = _day(qe)
             k = next(((fy, fq) for (fy, fq), v in qs.items() if qd and abs((_day(v["end"]) - qd).days) <= 20), None)
             results.append(dict(date=None, time=None, fy=k[0] if k else None, fq=k[1] if k else None, quarter_end=qe[:10],
-                                label=f"Q{k[1]} FY{str(k[0])[2:]}" if k else qe[:7], eps_est=est_, eps_act=act,
+                                label=_q_label(k[0], k[1], qe[:10], qe[:7]) if k else qe[:7], eps_est=est_, eps_act=act,
                                 eps_pct=ep, eps_word=word(ep), revenue_est=None, revenue=None, revenue_pct=None,
                                 revenue_word=None, move=None))
 
