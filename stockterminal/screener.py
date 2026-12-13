@@ -360,6 +360,7 @@ def _hide_impossible(r):
             gone[k] = r[k]
             r[k] = None
     r["hidden"] = why
+    r["hidden_keys"] = [k for k in keys if k in gone]     # the cells that get a warning sign (and sort last)
 
 
 def _price_fields(r, px):

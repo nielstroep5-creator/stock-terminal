@@ -2441,6 +2441,26 @@ def screener_fields():
     return [dict(key=k, label=l, group=g, fmt=f, tip=t) for k, l, g, f, t in screener.FIELDS if f != "text"]
 
 
+@app.get("/api/screener/sparks")
+def screener_sparks(t: str = ""):
+    """Mini charts for the Screener's Charts view: about three months of daily closes (at most 60 points) for up to
+    60 tickers at a time (only the tiles on screen ask). {ticker: [close, ...]}, oldest first."""
+    ticks = [x.strip().upper() for x in (t or "").split(",") if re.fullmatch(r"[A-Za-z0-9.\-]{1,12}", x.strip())][:60]
+    if not ticks:
+        return {}
+    since = (dt.date.today() - dt.timedelta(days=92)).isoformat()
+    ph = ",".join("?" * len(ticks))
+    hist: dict[str, list[float]] = {}
+    for r in q(f"SELECT ticker, close FROM prices WHERE ticker IN ({ph}) AND date>=? AND close IS NOT NULL "
+               "ORDER BY ticker, date", (*ticks, since)):
+        hist.setdefault(r["ticker"], []).append(r["close"])
+    out = {}
+    for k, xs in hist.items():
+        stepn = max(1, -(-len(xs) // 60))
+        out[k] = xs[::stepn] + ([xs[-1]] if (len(xs) - 1) % stepn else [])
+    return out
+
+
 @app.get("/api/sectors")
 def sectors_overview():
     """The Sectors page: every sector with its medians (stockterminal/sectors.py, from the Screener table)."""
