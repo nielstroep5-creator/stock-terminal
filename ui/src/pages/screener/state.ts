@@ -15,7 +15,7 @@ const parse = <T,>(s: string, fallback: T): T => {
     return fallback
   }
 }
-const KEYS = ['f', 'sec', 'q', 'v', 'c', 's', 'n']
+const KEYS = ['f', 'sec', 'ind', 'q', 'v', 'c', 's', 'n']
 
 export type ScreenState = {
   screen: Screen
@@ -32,7 +32,7 @@ function read(p: URLSearchParams): ScreenState {
   const s = (p.get('s') || DEFAULT_SORT.replace(':', '-')).split('-')
   const v = p.get('v') as View | null
   return {
-    screen: { f, sec: p.getAll('sec'), q: p.get('q') ?? '' },
+    screen: { f, sec: p.getAll('sec'), q: p.get('q') ?? '', ind: p.getAll('ind') },
     view: v && VIEWS.some(([k]) => k === v) ? v : 'general',
     customCols: p.get('c') ? p.get('c')!.split(',').filter(Boolean) : null,
     sortKey: s[0] || 'market_cap',
@@ -45,6 +45,7 @@ function write(st: ScreenState): URLSearchParams {
   const p = new URLSearchParams()
   st.screen.f.forEach((c) => p.append('f', encodeFilter(c)))
   st.screen.sec.forEach((x) => p.append('sec', x))
+  ;(st.screen.ind ?? []).forEach((x) => p.append('ind', x))
   if (st.screen.q) p.set('q', st.screen.q)
   if (st.view !== 'general') p.set('v', st.view)
   if (st.customCols) p.set('c', st.customCols.join(','))

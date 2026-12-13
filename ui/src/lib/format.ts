@@ -53,8 +53,13 @@ export function fmt(v: number | null | undefined, f: Fmt | string = 'num', opts:
 export function signed(v: number | null | undefined, f: Fmt | string = 'num', opts: { unit?: Unit; noX?: boolean } = {}): string {
   if (!isNum(v)) return DASH
   const body = fmt(Math.abs(v), f, opts)
+  // a value that rounds to zero is written without a sign: "0.0%", never "−0.0%"
+  if (shownZero(body)) return body
   return v > 0 ? '+' + body : v < 0 ? MINUS + body : body
 }
+
+/** True for a written number that reads as zero ("0", "0.0%", "0.00", "0.0x"): it gets no sign, arrow or colour. */
+export const shownZero = (s: string) => /^0(\.0+)?(%|x| pp)?$/.test(s.replace(/^[+−-]/, ''))
 
 /** A change in percentage points ("+2.1 pp"), for margins and other ratios: never a growth rate of a margin. */
 export function pp(v: number | null | undefined, digits = 1): string {
@@ -80,13 +85,16 @@ export function fixed(v: number | null | undefined, digits = 1): string {
 export function pctSigned(v: number | null | undefined, digits = 2): string {
   if (!isNum(v)) return DASH
   const a = Math.abs(v * 100)
-  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${a >= 1000 ? Math.round(a).toLocaleString('en-US') : a.toFixed(digits)}%`
+  const body = a >= 1000 ? Math.round(a).toLocaleString('en-US') : a.toFixed(digits)
+  if (shownZero(body)) return body + '%'      // −0.004% at 2 decimals is "0.00%", not "−0.00%"
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${body}%`
 }
 
 export const money = (v: number | null | undefined) => (isNum(v) ? '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : DASH)
 
 /** Text colour for a number where up is good and down is bad. */
-export const tone = (v: number | null | undefined) => (!isNum(v) || v === 0 ? '' : v > 0 ? 'text-up' : 'text-down')
+// below 0.005% a change reads as 0.00% (or 0.0%): no colour, like no change
+export const tone = (v: number | null | undefined) => (!isNum(v) || Math.abs(v) < 5e-5 ? '' : v > 0 ? 'text-up' : 'text-down')
 
 /** SEC names come in capitals ("NVIDIA CORP"): make them readable. */
 export function niceName(n: string | null | undefined): string {

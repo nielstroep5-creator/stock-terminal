@@ -85,8 +85,8 @@ export function ScreenerPage() {
   // the live count: computed 150 ms after the last change (no Run button); the address updates at once
   const counted = useDebounced(screen, 150)
   const hits = useMemo(() => sortRows(filterRows(rows, counted), sortKey, sortDir, byKey), [rows, counted, sortKey, sortDir, byKey])
-  const filtered = screen.f.length > 0 || screen.sec.length > 0 || !!screen.q
-  const activeCount = screen.f.filter(active).length + (screen.sec.length ? 1 : 0)
+  const filtered = screen.f.length > 0 || screen.sec.length > 0 || !!screen.ind?.length || !!screen.q
+  const activeCount = screen.f.filter(active).length + (screen.sec.length ? 1 : 0) + (screen.ind?.length ? 1 : 0)
 
   // the columns: the view's (or yours), the filtered-on view = one per filter, and the sorted number always shown
   const cols = useMemo(() => {
@@ -263,7 +263,7 @@ export function ScreenerPage() {
       {screen.f.map((c, i) => byKey[c.k] && (
         <FilterRow key={`${i}-${c.k}`} c={c} fl={byKey[c.k]} rows={rows} screen={screen} index={i} focus={focusNew === i} onRemove={() => removeFilter(i)} onChange={(next) => writeScreen({ ...screen, f: screen.f.map((x, j) => (j === i ? next : x)) })} />
       ))}
-      {!screen.f.length && <p className="text-[13px] text-muted-foreground">No filters yet: every US company is shown. Search above, pick a preset, or try “cheap”, “safe” or “pays dividends”.</p>}
+      {!screen.f.length && !screen.sec.length && !screen.ind?.length && <p className="text-[13px] text-muted-foreground">No filters yet: every US company is shown. Search above, pick a preset, or try “cheap”, “safe” or “pays dividends”.</p>}
     </div>
   )
   const count = (
@@ -316,6 +316,7 @@ export function ScreenerPage() {
           <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <span className="inline-flex h-7 shrink-0 items-center rounded-full border px-2.5 text-xs text-muted-foreground">US stocks</span>
             {screen.sec.length > 0 && <span className="inline-flex h-7 shrink-0 items-center rounded-full border px-2.5 text-xs">{screen.sec.length === 1 ? screen.sec[0] : `${screen.sec.length} sectors`}</span>}
+            {!!screen.ind?.length && <button type="button" aria-label={`Remove the industry filter ${screen.ind.join(', ')}`} onClick={() => writeScreen({ ...screen, ind: [] })} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-medium">{screen.ind.length === 1 ? screen.ind[0] : `${screen.ind.length} industries`} <X className="size-3" /></button>}
             {screen.f.filter((c) => byKey[c.k]).map((c, i) => (
               <button key={i} type="button" onClick={() => setSheet(true)} className={cn('inline-flex h-7 shrink-0 items-center rounded-full border bg-card px-2.5 text-xs font-medium', !active(c) && 'border-dashed text-muted-foreground')}>{short(c, byKey[c.k])}</button>
             ))}
@@ -334,7 +335,7 @@ export function ScreenerPage() {
           {filtersOpen ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
-                <UniverseChips rows={rows} screen={screen} sectors={sectors} onSectors={(s) => writeScreen({ ...screen, sec: s })} />
+                <UniverseChips rows={rows} screen={screen} sectors={sectors} onSectors={(s) => writeScreen({ ...screen, sec: s })} onIndustries={(x) => writeScreen({ ...screen, ind: x })} />
                 <Input value={screen.q} onChange={(e) => writeScreen({ ...screen, q: e.target.value })} placeholder="Name, ticker or industry" spellCheck={false} aria-label="Search in the results" className="h-8 w-56" />
               </div>
               {filterRowsList}
@@ -358,7 +359,7 @@ export function ScreenerPage() {
           </div>
           <div className="flex shrink-0"><FilterSearch fields={fields} onAdd={addFilter} autoFocus /></div>
           <div className="flex flex-wrap items-center gap-2">
-            <UniverseChips rows={rows} screen={screen} sectors={sectors} onSectors={(s) => writeScreen({ ...screen, sec: s })} />
+            <UniverseChips rows={rows} screen={screen} sectors={sectors} onSectors={(s) => writeScreen({ ...screen, sec: s })} onIndustries={(x) => writeScreen({ ...screen, ind: x })} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">{filterRowsList}</div>
           <Button variant="default" className="h-11" onClick={() => setSheet(false)}>Show {hits.length.toLocaleString('en-US')} results</Button>
