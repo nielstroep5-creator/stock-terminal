@@ -9,5 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels / Antigravity: v2.0.0 release prep, Overview toolbar & Q7 quarter fixes, Settings Changelog viewer, cloud deploy (stockterminal/, ui/, CHANGELOG.md) - since 2026-12-13
 
