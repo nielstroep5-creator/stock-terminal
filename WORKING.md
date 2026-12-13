@@ -9,5 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Claude (part 22): Tenkra blueprint Wave 2: Compare and charts (PR #20), then Compare Studio (ui/src/pages/compare, stockterminal/app/server.py) - since 2026-12-12
+- Claude (part 22): Tenkra blueprint Wave 2: Compare and charts (PR #20), Compare Studio (PR #21), then Markets: Heatmap, Sectors performance, Home blocks (ui/src/pages/compare, Home, Sectors, Heatmap, dashboard; stockterminal/app/server.py, screener.py, sectors.py, heatmap.py) - since 2026-12-12
 
