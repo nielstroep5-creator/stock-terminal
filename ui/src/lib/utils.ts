@@ -19,8 +19,10 @@ export function rowKeys(e: React.KeyboardEvent<HTMLTableSectionElement>, open?: 
   const row = (e.target as HTMLElement).closest('tr')
   if (!row || row.parentElement !== e.currentTarget) return
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    const next = (e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling) as HTMLElement | null
-    if (next?.hasAttribute('tabindex')) {
+    // skip rows that are not stops (the growth / margin lines under a Financials row)
+    let next = (e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling) as HTMLElement | null
+    while (next && !next.hasAttribute('tabindex')) next = (e.key === 'ArrowDown' ? next.nextElementSibling : next.previousElementSibling) as HTMLElement | null
+    if (next) {
       e.preventDefault()
       next.focus()
     }

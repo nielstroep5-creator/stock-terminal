@@ -96,10 +96,11 @@ export type Cell = { v: number | null; src?: string; m?: string; filed?: string;
 export type Row = { key: string; label: string; statement?: string; group?: string; fmt: string; bold?: boolean; values: Record<string, Cell> }
 export type Statements = { periods: Period[]; rows: Row[]; statements: Record<string, string>; currency?: string; converted_from?: string | null; annual_only?: boolean }
 
-export type Prices = { dates: string[]; close: number[]; open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[] }
+export type Prices = { dates: string[]; close: number[]; volume?: (number | null)[]; open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[] }
 export type ChartEvents = {
   earnings: { date: string; form: string; period?: string | null; eps?: number | null }[]
   dividends: { date: string; amount: number }[]
+  splits?: { date: string; ratio: number | null }[]
 }
 export type Peer = { ticker: string; name: string; market_cap?: number | null; pe?: number | null; revenue_yoy?: number | null; operating_margin?: number | null; r_1y?: number | null; roe?: number | null; pb?: number | null; kind?: string }
 export type Peers = { by: string; group?: string; me: Peer; peers: Peer[] }

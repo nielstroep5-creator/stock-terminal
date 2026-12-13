@@ -683,15 +683,25 @@ def full(ticker, company, price=None):
         del g["order"]
 
     # annual chart: last 6 reported fiscal years + estimated years not yet reported
-    annual = [dict(fy=y, label=f"FY{y}", est=False, revenue=d.get("revenue"), eps=d.get("eps"),
+    annual = [dict(fy=y, label=f"FY{y}", est=False, end=d.get("end"), revenue=d.get("revenue"), eps=d.get("eps"),
                    eps_adjusted=(adj.get(y) or {}).get("value"))
               for y, d in sorted(fy_rep.items())[-6:]]
+    last_fy = max(fy_rep) if fy_rep else None
+    last_end = fy_rep[last_fy].get("end") if last_fy is not None else None
+
+    def _est_end(fy):
+        """The expected end of an estimated fiscal year: the last reported year end moved on by whole years."""
+        try:
+            d = dt.date.fromisoformat(str(last_end)[:10])
+            return d.replace(year=d.year + (fy - last_fy)).isoformat()
+        except (TypeError, ValueError):
+            return None
     yr = res["rows"]["year"]
     for fy in sorted(set(yr["eps"]) | set(yr["revenue"])):
         if fy in fy_rep:
             continue
         e, r = yr["eps"].get(fy) or {}, yr["revenue"].get(fy) or {}
-        annual.append(dict(fy=fy, label=f"FY{fy}", est=True, revenue=r.get("avg"), eps=e.get("avg"),
+        annual.append(dict(fy=fy, label=f"FY{fy}", est=True, end=_est_end(fy), revenue=r.get("avg"), eps=e.get("avg"),
                            revenue_low=r.get("low"), revenue_high=r.get("high"), eps_low=e.get("low"), eps_high=e.get("high"),
                            analysts=r.get("analysts") or e.get("analysts"),
                            revenue_derived=bool(r.get("derived")), eps_derived=bool(e.get("derived"))))

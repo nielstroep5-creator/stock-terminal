@@ -1412,7 +1412,7 @@ def peers(ticker: str, n: int = 5, live: int = 0):
 @app.get("/api/chart-events/{ticker}")
 def chart_events(ticker: str):
     """Markers for the price chart: the days results were filed with the SEC (10-Q / 10-K, with the reported
-    EPS where known) and every dividend (ex-date and amount)."""
+    EPS where known), every dividend (ex-date and amount) and every stock split (S)."""
     t = _resolve_ticker(ticker)
     c = company(t) or {}
     earn = []
@@ -1424,7 +1424,8 @@ def chart_events(ticker: str):
             earn.append(dict(date=r["filing_date"], form=r["form"], period=r["report_date"],
                              eps=eps.get(r["report_date"])))
     divs = q("SELECT date, amount FROM dividends WHERE ticker=? ORDER BY date", (t,))
-    return dict(earnings=earn, dividends=divs)
+    splits = q("SELECT date, ratio FROM splits WHERE ticker=? ORDER BY date", (t,))
+    return dict(earnings=earn, dividends=divs, splits=splits)
 
 
 @app.get("/api/dividends/{ticker}")
@@ -1595,6 +1596,15 @@ def etf_info(ticker: str, live: int = 0):
         if rp and out.get("has_prices"):
             out.update(price=rp[0], price_date=rp[1], price_live=rp[2], change=qt["regular"].get("change_pct"))
     return out
+
+
+@app.get("/api/held-by/{ticker}")
+def held_by(ticker: str):
+    """The ETFs in the database that hold this stock, biggest weight first (the "Held by" chips on the stock page)."""
+    t = _resolve_ticker(ticker)
+    rows = q("SELECT h.etf, h.weight, e.name FROM etf_holdings h LEFT JOIN etfs e ON e.ticker = h.etf "
+             "WHERE h.ticker=? AND h.weight IS NOT NULL ORDER BY h.weight DESC LIMIT 8", (t,))
+    return dict(etfs=[dict(ticker=r["etf"], name=r["name"], weight=r["weight"]) for r in rows])
 
 
 @app.get("/api/etf/{ticker}/holdings")

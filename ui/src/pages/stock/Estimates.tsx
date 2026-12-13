@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
+import { fiscalYearEnd, shortDay } from '@/pages/stock/Financials'
+import type { Period } from '@/pages/stock/types'
 import { Card } from '@/components/app/Page'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, FOCUS_SELF, STRIPES, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
 import type { ChartColors } from '@/components/chart/EChart'
@@ -150,6 +152,7 @@ function AnnualCard({ t, d, k }: { t: string; d: AnalystData; k: 'revenue' | 'ep
   const cell = (a: Annual) => cn(a.est && 'bg-accent/40')
   const e = d.eps_base
   const b = d.basis?.[k]
+  const fye = fiscalYearEnd(d.annual.filter((a) => !a.est && typeof a.end === 'string').map((a) => ({ key: a.label, end: a.end as string, fy: a.fy as number, fq: null, cq: null, label: a.label })) as unknown as Period[])
   return (
     <Card className="min-w-0">
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
@@ -167,15 +170,26 @@ function AnnualCard({ t, d, k }: { t: string; d: AnalystData; k: 'revenue' | 'ep
       <div className="px-4 pt-1 pb-2">
         <EChart focusPeriod option={option} className="h-[240px]" />
       </div>
+      <div className="border-t px-4 py-2 text-xs text-muted-foreground">
+        {[k === 'revenue' ? 'USD · Billions' : 'USD per share', 'Fiscal years', fye && `Fiscal year ends ${fye}`, 'Tinted columns (E) are estimates'].filter(Boolean).join(' · ')}
+      </div>
       <div className="overflow-x-auto border-t">
-        <table className="tbl tight">
+        <table className="tbl tight fin sticky-first edge">
           <thead>
             <tr>
               <th>Fiscal year</th>
               {years.map((a) => (
-                <th key={a.label} className={cell(a)}>
+                <th key={a.label} className={cn(cell(a), 'font-semibold text-foreground')}>
                   {a.label}
                   {a.est && <span className="ml-0.5 text-[10px] font-semibold text-primary">E</span>}
+                </th>
+              ))}
+            </tr>
+            <tr className="ends">
+              <th className="font-normal">Period ending</th>
+              {years.map((a) => (
+                <th key={a.label} className={cn(cell(a), 'font-normal')} title={a.est ? 'Expected year end' : undefined}>
+                  {typeof a.end === 'string' ? `${a.est ? '≈ ' : ''}${shortDay(a.end)}` : '–'}
                 </th>
               ))}
             </tr>
@@ -195,8 +209,8 @@ function AnnualCard({ t, d, k }: { t: string; d: AnalystData; k: 'revenue' | 'ep
                 ))}
               </tr>
             )}
-            <tr>
-              <td>Growth</td>
+            <tr className="derived">
+              <td className="pl-6!">Growth</td>
               {years.map((a) => (
                 <td key={a.label} className={cell(a)}><Signed v={num(a, k + '_growth')} /></td>
               ))}
@@ -376,7 +390,7 @@ export function Estimates({ t }: { t: string }) {
       </div>
 
       <Card className="min-w-0">
-        <div className="border-b px-4 py-3"><H2>Estimates per period</H2></div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b px-4 py-3"><H2>Estimates per period</H2><span className="text-xs text-muted-foreground">USD · EPS per share, revenue in billions · consensus average</span></div>
         <div className="overflow-x-auto">
           <table className="tbl">
             <thead>

@@ -41,7 +41,7 @@ type Result = {
   move: N
 }
 type Count = { beats: number; misses: number; counted: number; avg: N }
-type HistoryData = {
+export type HistoryData = {
   ticker: string
   results: Result[]
   next: { date: string; time: When; label?: string | null; eps_est: N; revenue_est: N } | null

@@ -54,6 +54,15 @@ function Segmented<T extends string>({
     }
   }, [updateFade, options.length])
 
+  // the chosen option stays in view when the row scrolls (a phone shows 1D…YTD of the price ranges; 1Y was hidden)
+  useEffect(() => {
+    const el = scrollRef.current
+    const on = el?.querySelector<HTMLElement>('[data-state="on"]')
+    if (!el || !on || el.scrollWidth <= el.clientWidth) return
+    if (on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = on.offsetLeft + on.offsetWidth - el.clientWidth + 16
+    else if (on.offsetLeft < el.scrollLeft) el.scrollLeft = Math.max(0, on.offsetLeft - 16)
+  }, [value])
+
   return (
     <div className="relative inline-flex max-w-full min-w-0 overflow-hidden rounded-lg">
       <ToggleGroupPrimitive.Root

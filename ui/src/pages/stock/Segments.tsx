@@ -1,17 +1,19 @@
-import { scrollToNewest } from '@/pages/stock/Financials'
+import { fiscalYearEnd, scrollToNewest, shortDay } from '@/pages/stock/Financials'
 import { useQuery } from '@tanstack/react-query'
-import { Percent } from 'lucide-react'
+import { SlidersHorizontal } from 'lucide-react'
 import { useMemo } from 'react'
 import { Card } from '@/components/app/Page'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Segmented } from '@/components/ui/segmented'
-import { IconToggle } from '@/components/ui/toggle'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger, focusPanel } from '@/components/ui/popover'
+import { Switch } from '@/components/ui/switch'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { big, fmt } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
-import { cn } from '@/lib/utils'
+import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import type { Period } from '@/pages/stock/types'
 
 type SegCell = { v: number; part?: number; m: string; src: string } | undefined
@@ -25,6 +27,9 @@ type SegData = {
   totals: Record<string, number | null>
 }
 const ITEMS: [string, string][] = [['revenue', 'Revenue'], ['operating_income', 'Operating income'], ['gross_profit', 'Gross profit'], ['adjusted_ebitda', 'Adjusted EBITDA']]
+/** A part's share of the sum; null (shown as –) when either number is missing or the sum is zero. */
+const share = (v: number | null | undefined, sum: number | null) => (v == null || !sum ? null : v / sum)
+
 // more segments than series colours: continue with softer shades
 const EXTRA = ['#8a94a6', '#d4a017', '#3b9ae1', '#e0607e', '#7cb342', '#9575cd']
 
@@ -48,9 +53,16 @@ export function Segments({ t }: { t: string }) {
     if (!data) return null
     const n = span === 'all' ? data.periods.length : +span * (period === 'FY' ? 1 : 4)
     const periods = data.periods.slice(-n)
-    const inPart = (m: Member, p: Period) => !!m.values[p.key]?.part
+    // the parts that add up to the total; a split the server could not mark (no "part" flags in these periods)
+    // shows every reported line as a part instead of an empty chart and a 0.0 sum
+    const flagged = data.members.some((m) => periods.some((p) => !!m.values[p.key]?.part))
+    const inPart = (m: Member, p: Period) => (flagged ? !!m.values[p.key]?.part : m.values[p.key]?.v != null)
     const main = data.members.filter((m) => periods.some((p) => inPart(m, p)))
-    const sumOf = (p: Period) => main.reduce((s, m) => s + (inPart(m, p) ? (m.values[p.key]?.v ?? 0) : 0), 0)
+    // null when no part has a number in that period: "–", never a made-up 0.0
+    const sumOf = (p: Period): number | null => {
+      const xs = main.filter((m) => inPart(m, p)).map((m) => m.values[p.key]?.v).filter((v): v is number => v != null)
+      return xs.length ? xs.reduce((a, b) => a + b, 0) : null
+    }
     return { periods, main, others: data.members.filter((m) => !main.includes(m)), inPart, sumOf }
   }, [data, span, period])
 
@@ -67,7 +79,7 @@ export function Segments({ t }: { t: string }) {
       tooltip: { ...o.tooltip, ...BAR_TIP, formatter: axisTip(c, (_, x) => f(x)) },
       series: view.main.map((m) => ({
         name: m.label, type: 'bar', stack: 's', ...BAR_FIT, ...FOCUS,
-        data: view.periods.map((p) => (view.inPart(m, p) ? (mix ? (m.values[p.key]?.v ?? 0) / view.sumOf(p) : m.values[p.key]?.v) : null)),
+        data: view.periods.map((p) => (view.inPart(m, p) ? (mix ? share(m.values[p.key]?.v, view.sumOf(p)) : m.values[p.key]?.v) : null)),
       })),
     }
   }, [view, mix, c, colors])
@@ -80,7 +92,7 @@ export function Segments({ t }: { t: string }) {
   const show = (m: Member, p: Period) => {
     const cell = m.values[p.key]
     if (!cell) return '–'
-    return mix ? fmt(cell.v / view.sumOf(p), 'pct') : fmt(cell.v, 'usd', { unit: 'M' })
+    return mix ? fmt(share(cell.v, view.sumOf(p)), 'pct') : fmt(cell.v, 'usd', { unit: 'M' })
   }
 
   return (
@@ -90,10 +102,24 @@ export function Segments({ t }: { t: string }) {
         {items.length > 1 && <Segmented label="Number" value={data.items.includes(item) ? item : items[0][0]} onChange={(v) => setPref('ui2', 'seg_item', v)} options={items.map(([k, l]) => ({ value: k, label: l }))} />}
         <div className="grow" />
         <Segmented label="Period" value={period} onChange={(v) => setPref('ui2', 'fin_period', v)} options={[{ value: 'FY', label: 'Annual' }, { value: 'Q', label: 'Quarterly' }, { value: 'TTM', label: 'TTM' }]} />
-        <Segmented label="Years shown" value={span} onChange={(v) => setPref('ui2', 'seg_span', v)} options={[{ value: '5', label: '5Y' }, { value: '10', label: '10Y' }, { value: 'all', label: 'All' }]} />
-        <IconToggle on={mix} onChange={(v) => setPref('ui2', 'seg_mix', v)} label="Show as share of the total" text="Share of total">
-          <Percent />
-        </IconToggle>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button aria-label="View options">
+              <SlidersHorizontal />
+              <span className="max-sm:hidden">View options</span>
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-72 space-y-3 p-3" onOpenAutoFocus={focusPanel}>
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-muted-foreground">Years shown</div>
+              <Segmented label="Years shown" value={span} onChange={(v) => setPref('ui2', 'seg_span', v)} options={[{ value: '5', label: '5Y' }, { value: '10', label: '10Y' }, { value: 'all', label: 'All' }]} />
+            </div>
+            <label className="flex items-center justify-between gap-3 text-[13px]">
+              Show as share of the total
+              <Switch checked={mix} onCheckedChange={(v) => setPref('ui2', 'seg_mix', v)} aria-label="Show as share of the total" />
+            </label>
+          </PopoverContent>
+        </Popover>
       </div>
       <Card className="min-w-0">
         <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 pt-3 text-xs">
@@ -105,13 +131,17 @@ export function Segments({ t }: { t: string }) {
           ))}
         </div>
         <div className="px-4 pt-2 pb-3">{option ? <EChart option={option} hoverTip className="h-[320px]" /> : <div className="py-8 text-center text-muted-foreground">Nothing to chart for this split.</div>}</div>
-        <div ref={scrollToNewest} className="overflow-x-auto border-t">
-          <table className="tbl sticky-first">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t px-4 py-2 text-xs text-muted-foreground">
+          <span>{[mix ? 'Share of the total' : 'USD · Millions', `Split by ${data.breakdowns.find((b) => b.key === data.breakdown)?.label.toLowerCase() ?? 'segment'}`, period === 'TTM' ? 'Trailing 12 months' : period === 'Q' ? 'Quarters' : 'Fiscal years', fiscalYearEnd(data.periods) && `Fiscal year ends ${fiscalYearEnd(data.periods)}`].filter(Boolean).join(' · ')}</span>
+          <span className="sm:hidden">← Swipe for older periods</span>
+        </div>
+        <div ref={scrollToNewest} className="max-h-[calc(100vh-9rem)] overflow-auto border-t" role="region" aria-label="Segments table (scrolls sideways)">
+          <table className="tbl fin sticky-first sticky-head edge">
             <thead>
               <tr>
-                <th className="min-w-[150px] sm:min-w-56">{data.breakdowns.find((b) => b.key === data.breakdown)?.label}{mix ? '' : ', $ millions'}</th>
+                <th className="max-w-[40vw] sm:max-w-none sm:min-w-56">{period === 'FY' ? 'Fiscal year' : period === 'TTM' ? '12 months to' : 'Fiscal quarter'}</th>
                 {cols.map((p) => (
-                  <th key={p.key}>
+                  <th key={p.key} className="font-semibold text-foreground">
                     {p.flag ? (
                       <Hint label={p.flag}>
                         <span>
@@ -125,14 +155,20 @@ export function Segments({ t }: { t: string }) {
                   </th>
                 ))}
               </tr>
+              <tr className="ends">
+                <th className="max-w-[40vw] font-normal sm:max-w-none">Period ending</th>
+                {cols.map((p) => (
+                  <th key={p.key} className="font-normal">{shortDay(p.end)}</th>
+                ))}
+              </tr>
             </thead>
-            <tbody>
+            <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e, () => {})}>
               {[...view.main, ...view.others].map((m, i) => (
-                <tr key={m.key} className={cn(i >= view.main.length && 'text-muted-foreground')}>
-                  <td>
-                    <span className="inline-flex items-center gap-2">
+                <tr key={m.key} tabIndex={i === 0 ? 0 : -1} className={cn(i >= view.main.length && 'derived text-muted-foreground')}>
+                  <td className="max-w-[40vw] sm:max-w-none">
+                    <span className={cn('inline-flex max-w-full items-center gap-2', i >= view.main.length && 'pl-4')} title={m.label}>
                       {i < view.main.length && <span className="size-2 rounded-[2px]" style={{ background: colors[i % colors.length] }} />}
-                      {m.label}
+                      <span className="truncate">{m.label}</span>
                     </span>
                   </td>
                   {cols.map((p) => (
@@ -142,14 +178,14 @@ export function Segments({ t }: { t: string }) {
                   ))}
                 </tr>
               ))}
-              <tr className="font-semibold">
+              <tr tabIndex={-1} className="subtotal font-semibold">
                 <td>Sum of segments</td>
                 {cols.map((p) => (
-                  <td key={p.key}>{mix ? '100%' : fmt(view.sumOf(p), 'usd', { unit: 'M' })}</td>
+                  <td key={p.key}>{view.sumOf(p) == null ? '–' : mix ? '100%' : fmt(view.sumOf(p), 'usd', { unit: 'M' })}</td>
                 ))}
               </tr>
               {!mix && (
-                <tr className="text-muted-foreground">
+                <tr tabIndex={-1} className="text-muted-foreground">
                   <td>Company total ({itemLabel})</td>
                   {cols.map((p) => (
                     <td key={p.key}>{fmt(data.totals[p.key], 'usd', { unit: 'M' })}</td>

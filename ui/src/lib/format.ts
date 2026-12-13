@@ -6,13 +6,13 @@ const DASH = '–'
 const MINUS = '−' // a real minus sign: as wide as a plus, and it doesn't break a line like a hyphen can
 const isNum = (v: unknown): v is number => typeof v === 'number' && !Number.isNaN(v)
 
-/** 5.18T, 478.83B, 12.3M */
+/** 5.18T, 478.8B, 93.0B, 12.3M: one fixed precision per unit (blueprint §4.1), so $93.0B sits next to $216.8B */
 export function big(v: number | null | undefined): string {
   if (!isNum(v)) return DASH
   if (v < 0) return MINUS + big(-v)
   const a = Math.abs(v)
   if (a >= 1e12) return (v / 1e12).toFixed(2) + 'T'
-  if (a >= 1e9) return (v / 1e9).toFixed(a >= 1e11 ? 1 : 2) + 'B'
+  if (a >= 1e9) return (v / 1e9).toFixed(1) + 'B'
   if (a >= 1e6) return (v / 1e6).toFixed(1) + 'M'
   return v.toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
