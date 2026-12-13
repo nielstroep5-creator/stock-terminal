@@ -36,6 +36,7 @@ FIELDS = [
     # price
     ("price", "Price", "Price & returns", "usdps", "Last price (live during market hours)"),
     ("change", "Today", "Price & returns", "pct", "Price change today (live), or of the last session in the database"),
+    ("r_1w", "Return 1W", "Price & returns", "pct", "Price change over 1 week (without dividends)"),
     ("r_1m", "Return 1M", "Price & returns", "pct", "Price change over 1 month (without dividends)"),
     ("r_3m", "Return 3M", "Price & returns", "pct", "Price change over 3 months (without dividends)"),
     ("r_6m", "Return 6M", "Price & returns", "pct", "Price change over 6 months (without dividends)"),
@@ -124,7 +125,7 @@ VAL = {"close": "close", "market_cap": "market_cap", "enterprise_value": "enterp
        "ps_ttm": "ps", "pfcf_ttm": "pfcf", "pocf_ttm": "pocf", "pb": "pb", "ev_ebitda_ttm": "ev_ebitda", "ev_sales_ttm": "ev_sales",
        "earnings_yield": "earnings_yield", "fcf_yield": "fcf_yield", "dividend_yield": "div_yield",
        "p_ffo_ttm": "p_ffo"}
-RETURNS = [("r_1m", 30), ("r_3m", 91), ("r_6m", 182), ("r_1y", 365), ("r_3y", 1096), ("r_5y", 1826)]
+RETURNS = [("r_1w", 7), ("r_1m", 30), ("r_3m", 91), ("r_6m", 182), ("r_1y", 365), ("r_3y", 1096), ("r_5y", 1826)]
 STALE_DAYS = 400          # a number older than this (vs the company's newest) is left out, like the stock page
 
 _cache = {"rows": None, "at": 0.0, "stamp": None}
@@ -421,6 +422,8 @@ def load_snapshot(conn=None):
         return None, None
     ver = max((r[0] if r[0] is not None else 0) for r in raw)
     rows_out = [json.loads(r[1]) for r in raw]
+    if rows_out and "r_1w" not in rows_out[0]:
+        ver = -1          # written before the 1-week return existed: served now, rebuilt in the background
     # Refresh days-to-earnings relative to today's calendar date (cached payload may be from yesterday)
     today = dt.date.today()
     for r in rows_out:

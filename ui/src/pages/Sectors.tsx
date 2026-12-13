@@ -1,9 +1,16 @@
 import { compareHref } from '@/pages/compare/state'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, ChartLine, ChevronRight, Hash } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ArrowDown, ArrowUp, ChartLine, ChevronRight, Hash, LayoutGrid, ListFilter } from 'lucide-react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
+import { Ago } from '@/components/app/Ago'
 import { Empty, H2, Stat } from '@/components/app/bits'
+import { ScrollRow } from '@/components/app/ScrollRow'
+import { DivergingBars, PerfTable, screenerHref, useOpenGroup, usePerf } from '@/components/app/SectorPerf'
+import { Bone } from '@/components/app/Skeleton'
+import { PERIODS, periodInfo, periodOf } from '@/lib/heat'
+import type { Period } from '@/lib/heat'
+import { usePhone } from '@/lib/phone'
 import { RankTag, metricText, sectorPath } from '@/components/app/IndustryRank'
 import type { Metric } from '@/components/app/IndustryRank'
 import { Logo } from '@/components/app/Logo'
@@ -143,6 +150,60 @@ function Loading({ q, what }: { q: { isLoading: boolean; error: unknown }; what:
   )
 }
 
+
+/** The horizon of the performance card: in the address (?h=1M) and remembered (prefs ui2 sectors_h). */
+function useHorizon() {
+  const [params, setParams] = useSearchParams()
+  const { pref, setPref } = useSettings()
+  const h = periodOf(params.get('h') || pref<string>('ui2', 'sectors_h', '1D'))
+  const set = (v: Period) => {
+    setPref('ui2', 'sectors_h', v)
+    const next = new URLSearchParams(params)
+    next.set('h', v)
+    setParams(next, { replace: true, preventScrollReset: true })
+  }
+  return [h, set] as const
+}
+
+/** Performance by sector (or by industry inside one sector): diverging bars for the chosen horizon + every horizon in a table.
+ *  Phones: one horizon at a time (a switcher above a single list). */
+function PerformanceCard({ sector }: { sector?: string }) {
+  const phone = usePhone()
+  const [h, setH] = useHorizon()
+  const perf = usePerf(sector)
+  const d = perf.data
+  const open = useOpenGroup(d)
+  const what = sector ? 'industry' : 'sector'
+  const switcher = <Segmented label="Horizon" value={h} onChange={setH} options={PERIODS.map((p) => ({ value: p.value, label: p.value }))} />
+  return (
+    <Card className="min-w-0">
+      <div className="flex flex-col gap-2 border-b px-4 py-3">
+        <H2 className="mb-0" side={d ? <Ago at={perf.at} live={d.live} asOf={d.as_of} /> : undefined}>Performance by {what}</H2>
+        <ScrollRow className="gap-2">
+          {switcher}
+          <span className="text-xs text-muted-foreground max-sm:hidden">Sorted by the {periodInfo(h).long}. Each {what}'s companies held together by market cap, like an index.</span>
+        </ScrollRow>
+      </div>
+      {!d ? (
+        perf.stored.isLoading ? <div className="p-4"><Bone className="h-64 w-full rounded-lg" /></div> : <Empty>No performance yet: it needs the daily prices.</Empty>
+      ) : phone ? (
+        <div className="px-2 py-2">
+          <DivergingBars groups={d.groups} period={h} open={open} />
+          <Link to={screenerHref(sector ?? null, null, h)} className="mt-1 flex items-center gap-1.5 px-1.5 py-2 text-[13px] font-medium text-primary"><ListFilter className="size-4" /> {sector ? `${sector} companies` : 'All companies'} in the Screener, by {h} return</Link>
+        </div>
+      ) : (
+        <div className="grid gap-x-6 gap-y-3 p-3 xl:grid-cols-[360px_minmax(0,1fr)]">
+          <div className="min-w-0">
+            <div className="mb-1 px-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{h} return, best first</div>
+            <DivergingBars groups={d.groups} period={h} open={open} />
+          </div>
+          <div className="min-w-0"><PerfTable d={d} period={h} onPeriod={setH} open={open} industries={!!sector} /></div>
+        </div>
+      )}
+    </Card>
+  )
+}
+
 /* ------------------------------------------------------------------ /sectors */
 function SectorsOverview() {
   const nav = useNavigate()
@@ -154,7 +215,8 @@ function SectorsOverview() {
   const cols = d.metrics.filter((m) => m.group === view)
   const total = d.sectors.reduce((a, x) => a + (x.market_cap || 0), 0) || 1
   return (
-    <Page title="Sectors" actions={<ViewSwitch view={view} onChange={setView} />}>
+    <Page title="Sectors" actions={<Button asChild><Link to="/heatmap"><LayoutGrid /> Heatmap</Link></Button>}>
+      <PerformanceCard />
       <Card className="p-card">
         <H2 side={<span className="text-xs text-muted-foreground">Share of the market cap of all {d.count} companies</span>}>How big each sector is</H2>
         <div className="flex h-7 w-full overflow-hidden rounded-md">
@@ -180,7 +242,7 @@ function SectorsOverview() {
         </div>
       </Card>
       <Card className="min-w-0">
-        <div className="border-b px-4 py-3"><H2 className="mb-0" side={<span className="text-xs text-muted-foreground">{TIPS[view]}</span>}>{view} by sector</H2></div>
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3"><H2 className="mb-0 grow" side={<span className="text-xs text-muted-foreground max-md:hidden">{TIPS[view]}</span>}>{view} by sector</H2><ViewSwitch view={view} onChange={setView} /></div>
         <GroupTable rows={d.sectors} cols={cols} all={d.med} allLabel={`All ${d.count} companies`} open={(n) => nav(sectorPath(n))} s={s} />
       </Card>
       <p className="text-xs text-muted-foreground">
@@ -280,6 +342,7 @@ function GroupPage({ sector, industry }: { sector: string; industry?: string }) 
       <ViewSwitch view={view} onChange={setView} />
       <IconToggle on={ranks} onChange={(on) => setPref('ui2', 'sectors_ranks', on)} label="Show each company's rank in this group" text="Ranks"><Hash /></IconToggle>
       <Button asChild><Link to={compareHref(g.companies.slice(0, 6).map((c) => c.ticker))}><ChartLine /> Compare the biggest</Link></Button>
+      <Button asChild><Link to={screenerHref(sector, industry ?? null, '1D')}><ListFilter /> Screener</Link></Button>
     </div>
   )
   return (
@@ -303,6 +366,7 @@ function GroupPage({ sector, industry }: { sector: string; industry?: string }) 
           })}
         </div>
       </Card>
+      {!industry && g.industries && g.industries.length > 1 && <PerformanceCard sector={sector} />}
       {g.industries && g.industries.length > 1 && (
         <Card className="min-w-0">
           <div className="border-b px-4 py-3"><H2 className="mb-0" side={<span className="text-xs text-muted-foreground">{TIPS[view]}</span>}>Industries in {g.name}</H2></div>

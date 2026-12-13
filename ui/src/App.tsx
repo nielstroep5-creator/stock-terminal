@@ -24,6 +24,7 @@ const ComparePage = lazy(() => import('@/pages/compare/ComparePage').then((m) =>
 const DataHealthPage = lazy(() => import('@/pages/DataHealth').then((m) => ({ default: m.DataHealthPage })))
 const EarningsPage = lazy(() => import('@/pages/Earnings').then((m) => ({ default: m.EarningsPage })))
 const EtfPage = lazy(() => import('@/pages/Etf').then((m) => ({ default: m.EtfPage })))
+const HeatmapPage = lazy(() => import('@/pages/Heatmap').then((m) => ({ default: m.HeatmapPage })))
 const EtfsPage = lazy(() => import('@/pages/Etf').then((m) => ({ default: m.EtfsPage })))
 const PortfolioRoute = lazy(() => import('@/pages/portfolio/PortfolioPage').then((m) => ({ default: m.PortfolioRoute })))
 const ScreenerPage = lazy(() => import('@/pages/Screener').then((m) => ({ default: m.ScreenerPage })))
@@ -119,6 +120,7 @@ export default function App() {
           <Route path="/earnings/:scope?" element={<EarningsPage />} />
           <Route path="/companies" element={<Navigate to="/screener" replace />} />
           <Route path="/screener" element={<ScreenerPage />} />
+          <Route path="/heatmap" element={<HeatmapPage />} />
           <Route path="/sectors/:sector?/:industry?" element={<SectorsPage />} />
           <Route path="/data-health" element={<DataHealthPage />} />
           <Route path="/etfs" element={<EtfsPage />} />

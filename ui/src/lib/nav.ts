@@ -1,4 +1,4 @@
-import { Bell, Briefcase, CalendarDays, ChartLine, HeartPulse, Home, Layers, ListFilter, Receipt, Shapes, Star } from 'lucide-react'
+import { Bell, Briefcase, CalendarDays, ChartLine, HeartPulse, Home, LayoutGrid, Layers, ListFilter, Receipt, Shapes, Star } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 export type NavGroup = 'home' | 'markets' | 'research' | 'mine'
@@ -25,6 +25,7 @@ export const GROUP_LABEL: Record<NavGroup, string> = { home: '', markets: 'Marke
 // The main pages, in the order of the sidebar (grouped). Also offered in the search palette.
 export const NAV: NavItem[] = [
   { to: '/', label: 'Home', icon: Home, group: 'home', words: 'markets overview indexes movers' },
+  { to: '/heatmap', label: 'Heatmap', icon: LayoutGrid, group: 'markets', words: 'heat map treemap market map s&p 500 nasdaq 100 sectors movers today performance' },
   { to: '/sectors', label: 'Sectors & industries', icon: Shapes, group: 'markets', words: 'sector industry industries median margins valuation rank peers groups' },
   { to: '/earnings', label: 'Earnings calendar', icon: CalendarDays, group: 'markets', words: 'earnings calendar results dates surprises beat miss estimates reporting' },
   // the Screener is also the list of all companies (the old Companies page)

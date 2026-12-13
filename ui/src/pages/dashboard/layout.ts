@@ -1,11 +1,11 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { useSettings } from '@/lib/settings'
 
 // Home is a list of blocks you choose, in your order and size. Kept as one text in the settings file
 // (pref ui2.home_layout); empty = the standard Home, so nothing changes until you customize it.
 export type Size = 's' | 'm' | 'l' | 'xl'
 export type Block =
-  | { id: string; kind: 'recent' | 'markets' | 'week' | 'movers' | 'links' | 'portfolio' | 'coming' | 'alerts'; size: Size }
+  | { id: string; kind: 'recent' | 'markets' | 'week' | 'movers' | 'links' | 'portfolio' | 'coming' | 'alerts' | 'heatmap' | 'sectors' | 'earnings'; size: Size }
   | { id: string; kind: 'watchlist'; size: Size; list?: number }
   | { id: string; kind: 'ticker'; size: Size; t: string; name?: string; etf?: boolean; r?: '1D' | '5D' | '1M' | '6M' | 'YTD' | '1Y' | '5Y' }
   | { id: string; kind: 'chart'; size: Size; name: string; q: string }
@@ -27,13 +27,16 @@ export const SIZE_CLS: Record<Size, string> = {
 
 /** The blocks you can add from the list (the ones that need a choice, a watchlist, a stock or a chart, come with it). */
 export const FIXED: { kind: Exclude<Kind, 'watchlist' | 'ticker' | 'chart'>; title: string; text: string; size: Size }[] = [
-  { kind: 'markets', title: 'Markets', text: 'S&P 500, Nasdaq 100 and Dow today', size: 'xl' },
+  { kind: 'markets', title: 'Markets', text: 'S&P 500, Nasdaq 100, Dow and Russell 2000 today', size: 'xl' },
+  { kind: 'heatmap', title: 'Heatmap', text: 'The S&P 500 as a map: today, this week or this month', size: 'l' },
+  { kind: 'sectors', title: 'Sectors', text: 'Every sector over 1 day, 1 week and 1 month', size: 's' },
+  { kind: 'earnings', title: 'Earnings this week', text: 'Companies reporting in the coming 7 days', size: 's' },
   { kind: 'recent', title: 'Recently viewed', text: 'The stocks and ETFs you opened last', size: 'xl' },
   { kind: 'week', title: 'Your week', text: 'Portfolio, coming dates and alerts in one column', size: 's' },
   { kind: 'portfolio', title: 'Portfolio', text: 'Total value, today and in total', size: 's' },
   { kind: 'coming', title: 'Coming up', text: 'Earnings and dividend dates, the coming 30 days', size: 's' },
   { kind: 'alerts', title: 'Alerts', text: 'The latest alerts', size: 's' },
-  { kind: 'movers', title: 'Biggest moves', text: 'Top gainers and losers of all companies', size: 'xl' },
+  { kind: 'movers', title: 'Biggest moves', text: 'Top gainers and losers (large and mid caps by default)', size: 'xl' },
   { kind: 'links', title: 'Shortcuts', text: 'Screener, ETFs, Watchlist and Compare', size: 'xl' },
 ]
 export const TITLE: Record<Kind, string> = { ...Object.fromEntries(FIXED.map((f) => [f.kind, f.title])), watchlist: 'Watchlist', ticker: 'Stock or ETF', chart: 'Compare chart' } as Record<Kind, string>
@@ -41,13 +44,17 @@ export const TITLE: Record<Kind, string> = { ...Object.fromEntries(FIXED.map((f)
 let seq = 0
 export const newId = () => `${Date.now().toString(36)}${(seq++).toString(36)}`
 
-/** The standard Home: what everybody had before Home could be changed. */
+/** The standard Home (blueprint §6.1): indexes first, then the market map, sectors, your list, the week's earnings and movers.
+ *  A Home you customized keeps its own blocks; the new ones are in "Add". */
 export const DEFAULT_LAYOUT: Block[] = [
-  { id: 'recent', kind: 'recent', size: 'xl' },
   { id: 'markets', kind: 'markets', size: 'xl' },
+  { id: 'heatmap', kind: 'heatmap', size: 'l' },
+  { id: 'sectors', kind: 'sectors', size: 's' },
   { id: 'watchlist', kind: 'watchlist', size: 'l' },
+  { id: 'earnings', kind: 'earnings', size: 's' },
+  { id: 'movers', kind: 'movers', size: 'l' },
   { id: 'week', kind: 'week', size: 's' },
-  { id: 'movers', kind: 'movers', size: 'xl' },
+  { id: 'recent', kind: 'recent', size: 'xl' },
   { id: 'links', kind: 'links', size: 'xl' },
 ]
 
@@ -71,6 +78,20 @@ export function parseLayout(text: string): Block[] | null {
   }
 }
 
+/** Version 2 (Wave 2 markets) added the heatmap, sectors and earnings blocks to the standard Home. */
+const LAYOUT_VERSION = 2
+
+/** A Home customized before version 2 gets the new blocks once, right after the Markets block (or first),
+ *  keeping everything else as it was; removing them later sticks (the version is remembered in ui2.home_layout_v). */
+export function migrateLayout(blocks: Block[]): Block[] {
+  const add: Block[] = (['heatmap', 'sectors', 'earnings'] as const)
+    .filter((k) => !blocks.some((b) => b.kind === k))
+    .map((k) => ({ id: blocks.some((b) => b.id === k) ? newId() : k, kind: k, size: k === 'heatmap' ? 'l' : 's' }))
+  if (!add.length) return blocks
+  const at = blocks.findIndex((b) => b.kind === 'markets') + 1
+  return [...blocks.slice(0, at), ...add, ...blocks.slice(at)]
+}
+
 /** The Home layout and the ways to change it. */
 export function useHomeLayout() {
   const { pref, setPref } = useSettings()
@@ -78,6 +99,15 @@ export function useHomeLayout() {
   const custom = useMemo(() => parseLayout(text), [text])
   const blocks = custom ?? DEFAULT_LAYOUT
   const save = useCallback((next: Block[]) => setPref('ui2', 'home_layout', JSON.stringify(next)), [setPref])
+  const version = pref('ui2', 'home_layout_v', 1)
+  useEffect(() => {
+    if (version >= LAYOUT_VERSION) return
+    if (custom) {
+      const next = migrateLayout(custom)
+      if (next !== custom) save(next)
+    }
+    setPref('ui2', 'home_layout_v', LAYOUT_VERSION)
+  }, [version, custom, save, setPref])
   return {
     blocks,
     custom: !!custom,

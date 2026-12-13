@@ -199,7 +199,7 @@ export function FilterRow({ c, fl, rows, screen, index, onChange, onRemove, focu
 }
 
 /** The default universe (Tenkra's data is US companies) as a visible chip, and the sectors. */
-export function UniverseChips({ rows, screen, sectors, onSectors }: { rows: Row[]; screen: Screen; sectors: string[]; onSectors: (s: string[]) => void }) {
+export function UniverseChips({ rows, screen, sectors, onSectors, onIndustries }: { rows: Row[]; screen: Screen; sectors: string[]; onSectors: (s: string[]) => void; onIndustries?: (x: string[]) => void }) {
   const count = useMemo(() => {
     const n: Record<string, number> = {}
     for (const r of filterRows(rows, { ...screen, sec: [] })) n[r.sector || 'Other'] = (n[r.sector || 'Other'] || 0) + 1
@@ -229,6 +229,12 @@ export function UniverseChips({ rows, screen, sectors, onSectors }: { rows: Row[
           <div className="mt-1 border-t p-1 pt-2"><Button size="sm" className="w-full" onClick={() => onSectors([])}>All sectors</Button></div>
         </PopoverContent>
       </Popover>
+      {!!screen.ind?.length && onIndustries && (
+        // an industry from a Sectors drill-down: shown, and removable in one click
+        <button type="button" aria-label={`Remove the industry filter ${screen.ind.join(', ')}`} onClick={() => onIndustries([])} className={cn(chip, 'gap-1')}>
+          {screen.ind.length === 1 ? screen.ind[0] : `${screen.ind.length} industries`} <X className="size-3.5 text-muted-foreground" />
+        </button>
+      )}
     </>
   )
 }

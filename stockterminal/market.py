@@ -7,7 +7,7 @@ import time
 
 from . import quote
 
-INDEXES = [("SPY", "S&P 500"), ("QQQ", "Nasdaq 100"), ("DIA", "Dow Jones")]   # ETFs: they also trade pre-market, after hours and overnight
+INDEXES = [("SPY", "S&P 500"), ("QQQ", "Nasdaq 100"), ("DIA", "Dow Jones"), ("IWM", "Russell 2000")]   # ETFs: they also trade pre-market, after hours and overnight
 # range -> (yfinance period, interval, cache seconds)
 RANGES = {"1D": ("1d", "5m", 120), "5D": ("5d", "30m", 300), "1M": ("1mo", "1d", 3600),
           "1Y": ("1y", "1d", 3600), "5Y": ("5y", "1wk", 3600)}

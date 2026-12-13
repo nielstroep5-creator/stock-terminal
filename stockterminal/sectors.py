@@ -185,3 +185,47 @@ def peers(rows, tickers, n=5):
     if len(out) < n:
         out += [r for r in big(r for r in rows if sector(r) in secs) if r not in out]
     return [dict(ticker=r["ticker"], name=r.get("name"), industry=industry(r)) for r in out[:n]]
+
+
+# ---------------------------------------------------------------- performance (Sectors page, Heatmap, Home)
+# (key, label): the price-change horizons, shortest first. "change" = today (live) or the last session.
+HORIZONS = [("change", "1D"), ("r_1w", "1W"), ("r_1m", "1M"), ("r_3m", "3M"), ("r_ytd", "YTD"), ("r_1y", "1Y"),
+            ("r_5y", "5Y")]
+
+
+def basket_return(rows, key):
+    """The return of the group as one basket held by market cap (like an index): today's total market cap over
+    the total at the start of the period, - 1. Each company's start value = its market cap / (1 + its return), so
+    a big company counts as much as it weighs, and a company without the number is left out. None below 1."""
+    end = start = 0.0
+    n = 0
+    for r in rows:
+        v, mc = r.get(key), r.get("market_cap")
+        if not isinstance(v, (int, float)) or v != v or v <= -1 or not mc or mc <= 0:
+            continue
+        end += mc
+        start += mc / (1 + v)
+        n += 1
+    return (end / start - 1, n) if n and start > 0 else (None, 0)
+
+
+def _perf(name, rs):
+    out = dict(name=name, count=len(rs), market_cap=sum(r.get("market_cap") or 0 for r in rs) or None)
+    for k, _ in HORIZONS:
+        out[k] = basket_return(rs, k)[0]
+    ch = [r.get("change") for r in rs if isinstance(r.get("change"), (int, float))]
+    out["up"] = sum(1 for x in ch if x > 0)
+    out["down"] = sum(1 for x in ch if x < 0)
+    return out
+
+
+def performance(rows, sector_name=None):
+    """Every sector (or the industries of one sector) with its basket return over each horizon, biggest first,
+    plus the same for all companies together (`all`)."""
+    rs = rows if sector_name is None else [r for r in rows if sector(r) == sector_name]
+    key = sector if sector_name is None else industry
+    groups = [_perf(n, x) for n, x in _groups(rs, key).items()]
+    groups.sort(key=lambda s: (s["name"] == OTHER, -(s["market_cap"] or 0)))
+    return dict(horizons=[dict(key=k, label=l) for k, l in HORIZONS], sector=sector_name, groups=groups,
+                all=_perf(sector_name or "All companies", rs), as_of=max((r.get("as_of") or "" for r in rs), default="") or None,
+                live=any(r.get("live") for r in rs))

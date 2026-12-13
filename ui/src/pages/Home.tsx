@@ -28,6 +28,8 @@ import { Switch } from '@/components/ui/switch'
 import { Hint } from '@/components/ui/tooltip'
 import { useToast } from '@/lib/toast'
 import { AddBlock } from './dashboard/AddBlock'
+import { EarningsWeek, MiniHeatmap, SectorsBlock } from './dashboard/markets'
+import { Ago } from '@/components/app/Ago'
 import { ChartBlock, EditHint, GoneBlock, HomeEditing, HomeQuotes, MoreLink, Section, TickerBlock } from './dashboard/blocks'
 import type { Quote } from './dashboard/blocks'
 import { SIZES, SIZE_CLS, TITLE, useHomeLayout } from './dashboard/layout'
@@ -64,7 +66,7 @@ export function Spark({ values }: { values?: number[] }) {
 }
 
 /** Today's session of one index: green when above yesterday's close (the dotted line), red when below. */
-function IndexCard({ x }: { x: MarketIndex }) {
+function IndexCard({ x, at }: { x: MarketIndex; at: number }) {
   const nav = useNavigate()
   const c = useChartColors()
   const { settings } = useSettings()
@@ -108,14 +110,14 @@ function IndexCard({ x }: { x: MarketIndex }) {
   }, [x, r, c])
   return (
     // the whole card opens the fund (the chart half did nothing although the pointer said it would)
-    <Card className="relative flex min-w-0 cursor-pointer items-stretch gap-3 p-3.5 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-panel xl:gap-4 xl:p-4">
+    <Card className="relative flex min-w-0 shrink-0 cursor-pointer snap-start items-stretch gap-3 p-3.5 max-md:w-[84%] transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-panel xl:gap-4 xl:p-4">
       <button type="button" className="min-w-[105px] text-left outline-none after:absolute after:inset-0 after:content-[''] xl:min-w-[120px]" onClick={() => nav(`/etf/${x.symbol}`)}>
         <div className="text-[13px] font-semibold">{x.symbol}</div>
         <div className="truncate text-xs text-muted-foreground">{x.name}</div>
         <div className="num mt-1.5 text-xl font-bold tracking-tight">{r ? num2(r.price) : '–'}</div>
         {/* change_pct is a fraction (0.0036), like everywhere in the app; it was shown as a percent: -0.00% */}
         {r && <ChangePill value={r.change_pct}>{pctSigned(r.change_pct)}</ChangePill>}
-        {x.quote?.stored && <div className="mt-1 text-xs text-muted-foreground">Close {day(r?.date ?? null, false)}{x.chart?.daily ? ' · last 5 days' : ''}</div>}
+        {x.quote?.stored ? <div className="mt-1 text-xs text-muted-foreground">Close {day(r?.date ?? null, false)}{x.chart?.daily ? ' · last 5 days' : ''}</div> : r ? <Ago at={at} live className="mt-1 block" /> : null}
         {ext && <ExtendedPrice ext={ext} compact plain />}
       </button>
       <div className="min-w-0 flex-1">{option ? <EChart option={option} className="h-[96px]" /> : <div className="flex h-[96px] items-center justify-center text-xs text-muted-foreground">No chart without a connection</div>}</div>
@@ -340,6 +342,17 @@ function RecentRow({ changes }: { changes?: CompanyRow[] }) {
   )
 }
 
+/** Guests: one line where the watchlist would be (no banner, no card). */
+function GuestWatchLine() {
+  const { oauthEnabled, signIn, openSignInPrompt } = useAuth()
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[13px] text-muted-foreground">
+      <Star className="size-4" /> Your watchlist movers show here.
+      <button type="button" onClick={() => (oauthEnabled ? signIn() : openSignInPrompt('Sign in with Google to keep watchlists and see their movers on Home.'))} className="font-semibold text-primary hover:underline">Sign in</button>
+    </p>
+  )
+}
+
 /** One watchlist as a short table: the list you picked for this block, else the one last open on the Watchlist page. */
 function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean }) {
   const { canUsePersonal } = useAuth()
@@ -354,7 +367,7 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
     refetchInterval: 60_000,
     retry: false,
   })
-  if (!canUsePersonal) return editing ? <EditHint title="Watchlist">Sign in to see your watchlists on Home.</EditHint> : null
+  if (!canUsePersonal) return editing ? <EditHint title="Watchlist">Sign in to see your watchlists on Home.</EditHint> : <GuestWatchLine />
   if (lists && listId !== undefined && !list) return editing ? <GoneBlock text="This watchlist no longer exists. Remove the block, or add another list." /> : null
   // rows on their way: grey rows of about the right height instead of "This list is empty"
   if (!lists || (list?.tickers.length && wl.isLoading))
@@ -523,7 +536,7 @@ function GuestHero({ companies, loading, onSearch }: { companies?: CompanyRow[];
               <button
                 type="button"
                 onClick={onSearch}
-                className="flex h-10 w-full items-center gap-2.5 rounded-lg border bg-panel px-3.5 text-left text-[13.5px] text-muted-foreground transition-colors outline-none hover:border-ring/60 focus-visible:ring-2 focus-visible:ring-ring sm:max-w-md"
+                className="flex h-10 w-full items-center gap-2.5 rounded-lg border bg-panel px-3.5 md:hidden text-left text-[13.5px] text-muted-foreground transition-colors outline-none hover:border-ring/60 focus-visible:ring-2 focus-visible:ring-ring sm:max-w-md"
               >
                 <Search className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">Search any company or ETF (NVDA, AAPL, SPY…)</span>
@@ -657,11 +670,13 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
   const companies = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), refetchInterval: 60_000, retry: false })
   const toast = useToast()
 
+  // movers: large and mid caps (>= $2B) unless you removed that chip; tiny companies otherwise fill the list
+  const moversAll = pref('ui2', 'home_movers_all', false)
   const movers = useMemo(() => {
-    const ch = (companies.data ?? []).filter((r) => r.change !== null && r.change !== undefined).sort((a, b) => (b.change as number) - (a.change as number))
+    const ch = (companies.data ?? []).filter((r) => r.change !== null && r.change !== undefined && (moversAll || (r.market_cap ?? 0) >= 2e9)).sort((a, b) => (b.change as number) - (a.change as number))
     const n = Math.min(6, Math.floor(ch.length / 2) || 1)
     return ch.length ? { up: ch.slice(0, n), down: ch.slice(-n).reverse() } : null
-  }, [companies.data])
+  }, [companies.data, moversAll])
   // which session the moves are from: "today, live" or the date of the last close in the database
   const moveDay = useMemo(() => {
     const rows = companies.data ?? []
@@ -702,16 +717,17 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
         return (
           <Section title="Markets">
             {market.data ? (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                {market.data.indexes.map((x) => <IndexCard key={x.symbol} x={x} />)}
+              // phones: one row you swipe sideways (each card most of the width, the next one peeking in)
+              <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-2 md:gap-4 xl:grid-cols-4 md:overflow-visible md:px-0 md:pb-0 [&::-webkit-scrollbar]:hidden">
+                {market.data.indexes.map((x) => <IndexCard key={x.symbol} x={x} at={market.dataUpdatedAt} />)}
               </div>
             ) : (
               market.isError ? (
                 <Card className="p-card text-muted-foreground">Market data is not available right now (no internet connection?).</Card>
               ) : (
                 // the size of the three index cards, so nothing below jumps when they arrive
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3" aria-busy>
-                  {[0, 1, 2].map((i) => <Bone key={i} className="h-[130px] w-full rounded-xl" />)}
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4" aria-busy>
+                  {[0, 1, 2, 3].map((i) => <Bone key={i} className="h-[130px] w-full rounded-xl" />)}
                 </div>
               )
             )}
@@ -719,6 +735,12 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
         )
       case 'watchlist':
         return <WatchlistBlock listId={b.list} editing={editing} />
+      case 'heatmap':
+        return <MiniHeatmap />
+      case 'sectors':
+        return <SectorsBlock />
+      case 'earnings':
+        return <EarningsWeek companies={companies.data} />
       case 'week':
         if (!canUsePersonal && !editing) return null
         return (
@@ -738,7 +760,23 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
         return <AlertsCard />
       case 'movers':
         return (
-          <Section title="Biggest moves" side={<span className="text-muted-foreground">All companies in the app, {moveDay}</span>}>
+          <Section
+            title="Biggest moves"
+            side={
+              <>
+                {moversAll ? (
+                  <button type="button" onClick={() => setPref('ui2', 'home_movers_all', false)} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-dashed px-2 text-xs text-muted-foreground hover:text-foreground"><Plus className="size-3" /> Large &amp; mid caps only</button>
+                ) : (
+                  <Hint label="Companies worth $2 billion or more. Remove to include every size.">
+                    <button type="button" aria-label="Remove the filter Large and mid caps (market cap $2B or more)" onClick={() => setPref('ui2', 'home_movers_all', true)} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border bg-card px-2 text-xs font-medium">Large &amp; mid caps <X className="size-3" /></button>
+                  </Hint>
+                )}
+                <span className="min-w-0 truncate text-muted-foreground max-sm:hidden">{moveDay}</span>
+                <span className="grow" />
+                <MoreLink to={`/screener?${moversAll ? '' : 'f=market_cap-gt-2000000000&'}v=performance&s=change-desc`}>View all</MoreLink>
+              </>
+            }
+          >
             {movers ? (
               <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
                 <MoverList title="Top gainers" rows={movers.up} />
@@ -836,7 +874,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
       <HomeQuotes.Provider value={tickerList ? sharedQuotes : null}>
       <div className={cn('grid grid-cols-1 items-start gap-x-4 gap-y-7 lg:grid-cols-12', dense && 'lg:grid-flow-row-dense')}>
         {layout.blocks.map((b, i) => (
-          <div key={b.id} data-block={b.id} className={cn('@container min-w-0', SIZE_CLS[b.size], !editing && 'empty:hidden')}>
+          <div key={b.id} data-block={b.id} className={cn('@container min-w-0', SIZE_CLS[!canUsePersonal && !layout.custom && b.id === 'movers' ? 'xl' : b.size], !editing && 'empty:hidden')}>
             {editing ? <EditFrame b={b} i={i} n={layout.blocks.length} layout={layout} drag={drag} onMove={onMove} onRemove={onRemove}>{render(b)}</EditFrame> : render(b)}
           </div>
         ))}

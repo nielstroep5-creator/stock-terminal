@@ -6,7 +6,7 @@ export type Field = { key: string; label: string; group: string; fmt: string; ti
 export type Row = { ticker: string; name: string; sector?: string | null; industry?: string | null; live?: boolean; hidden?: string | null; hidden_keys?: string[] | null } & Record<string, number | string | boolean | string[] | null | undefined>
 export type Op = '>' | '<' | 'between' | '='
 export type Cond = { k: string; op: Op; a: number | null; b: number | null }
-export type Screen = { f: Cond[]; sec: string[]; q: string }
+export type Screen = { f: Cond[]; sec: string[]; q: string; /** industries (a drill-down from Sectors) */ ind?: string[] }
 export type Saved = { name: string; s: Screen }
 export type View = 'general' | 'filtered' | 'valuation' | 'technical' | 'dividends' | 'performance' | 'charts'
 
@@ -36,11 +36,11 @@ export const VIEW_COLS: Record<Exclude<View, 'filtered' | 'charts'>, string[]> =
   valuation: ['market_cap', 'pe', 'fwd_pe', 'ps', 'pfcf', 'pb', 'ev_ebitda', 'peg', 'fcf_yield'],
   technical: ['price', 'change', 'from_high', 'from_low', 'r_1m', 'r_3m', 'r_6m', 'beta'],
   dividends: ['div_yield', 'div_yield_ttm', 'payout_ratio', 'div_cagr_5y', 'div_years_growth', 'div_years_paid', 'price'],
-  performance: ['change', 'r_1m', 'r_3m', 'r_6m', 'r_ytd', 'r_1y', 'r_3y', 'r_5y'],
+  performance: ['change', 'r_1w', 'r_1m', 'r_3m', 'r_6m', 'r_ytd', 'r_1y', 'r_3y', 'r_5y'],
 }
 export const VIEWS: [View, string][] = [['general', 'General'], ['filtered', 'Filtered on'], ['valuation', 'Valuation'], ['technical', 'Technical'], ['dividends', 'Dividends'], ['performance', 'Performance'], ['charts', 'Charts']]
 
-export const SIGNED = new Set(['change', 'r_1m', 'r_3m', 'r_6m', 'r_ytd', 'r_1y', 'r_3y', 'r_5y', 'from_high', 'from_low', 'target_upside'])
+export const SIGNED = new Set(['change', 'r_1w', 'r_1m', 'r_3m', 'r_6m', 'r_ytd', 'r_1y', 'r_3y', 'r_5y', 'from_high', 'from_low', 'target_upside'])
 /** Smaller is the "good" end: sorting by these starts with the lowest. */
 export const LOW_FIRST = (k: string, f?: Field) => f?.fmt === 'x' || ['debt_to_equity', 'net_debt_ebitda', 'payout_ratio', 'rating', 'earnings_in', 'beta'].includes(k)
 
@@ -58,7 +58,8 @@ export const pass = (c: Cond, v: unknown) => {
 export function filterRows(rows: Row[], s: Screen, skip = -1) {
   const words = (s.q || '').toLowerCase().split(/\s+/).filter(Boolean)
   const sec = new Set(s.sec)
-  return rows.filter((r) => (!sec.size || sec.has(r.sector || 'Other')) && words.every((w) => `${r.ticker} ${r.name} ${r.industry || ''}`.toLowerCase().includes(w)) && s.f.every((c, i) => i === skip || pass(c, r[c.k])))
+  const ind = new Set(s.ind ?? [])
+  return rows.filter((r) => (!sec.size || sec.has(r.sector || 'Other')) && (!ind.size || ind.has(r.industry || 'Other')) && words.every((w) => `${r.ticker} ${r.name} ${r.industry || ''}`.toLowerCase().includes(w)) && s.f.every((c, i) => i === skip || pass(c, r[c.k])))
 }
 
 /** Sorted with empty and flagged (implausible, hidden) values last, whatever the direction (blueprint §4.1). */

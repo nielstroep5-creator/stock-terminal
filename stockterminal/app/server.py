@@ -1545,7 +1545,7 @@ def live_quotes(request: Request, tickers: str = ""):
 
 @app.get("/api/market")
 def market_overview(request: Request, range: str = "1D"):
-    """SPY, QQQ and DIA (S&P 500, Nasdaq 100, Dow) with a live quote and a small chart."""
+    """SPY, QQQ, DIA and IWM (S&P 500, Nasdaq 100, Dow, Russell 2000) with a live quote and a small chart."""
     if config.is_cloud():
         _rate_limit("market", _client_ip(request), limit=30, window_sec=60)
     return market.overview(range)
@@ -2465,6 +2465,37 @@ def screener_sparks(t: str = ""):
 def sectors_overview():
     """The Sectors page: every sector with its medians (stockterminal/sectors.py, from the Screener table)."""
     return sectors.overview(screener.rows())
+
+
+@app.get("/api/sectors/performance")
+def sectors_performance(request: Request, sector: str | None = None, live: int = 0):
+    """Sectors (or the industries of one sector) with their market-cap-weighted return over 1D, 1W, 1M, 3M, YTD,
+    1Y and 5Y (stockterminal/sectors.py: performance). live=1: today's move from live prices."""
+    rows = screener.rows()
+    if live and rows:
+        if config.is_cloud():
+            _rate_limit("sector_perf", _client_ip(request), limit=30, window_sec=60)
+        rows = _live_rows(rows)
+    out = sectors.performance(rows, sector)
+    if sector and not out["groups"]:
+        raise HTTPException(404, "No such sector")
+    return out
+
+
+@app.get("/api/heatmap")
+def heatmap_rows(request: Request, universe: str = "sp500", live: int = 0):
+    """The Markets heatmap (stockterminal/heatmap.py): one row per company of S&P 500 / Nasdaq 100 / All US with
+    market cap, returns, P/E and dividend yield. live=1: today's move from live prices."""
+    from .. import heatmap
+    rows = screener.rows()
+    out = heatmap.build(rows, universe)
+    if live and out["rows"]:
+        if config.is_cloud():
+            _rate_limit("heatmap", _client_ip(request), limit=30, window_sec=60)
+        mine = {r["ticker"] for r in out["rows"]}
+        # re-price the full Screener rows (they carry the bases of the returns), then keep the heatmap's fields
+        out["rows"] = heatmap.build(_live_rows([r for r in rows if r["ticker"] in mine]), "all")["rows"]
+    return out
 
 
 @app.get("/api/sectors/names")
@@ -3508,9 +3539,13 @@ _PAGE_META = {
         "Earnings Calendar — Upcoming & Recent Results | Tenkra",
         "Track upcoming earnings dates, analyst estimates, EPS and revenue surprises, and post-earnings moves.",
     ),
+    "heatmap": (
+        "Stock Market Heatmap — S&P 500, Nasdaq 100 | Tenkra",
+        "US stocks sized by market cap and coloured by price change over a day, a week, a month or a year, by sector.",
+    ),
     "sectors": (
         "Sectors & Industries | Tenkra",
-        "Compare sector and industry medians for valuation, growth, profitability, and returns.",
+        "Sector and industry performance over 1 day to 5 years, plus medians for valuation, growth, profitability, and returns.",
     ),
     "etfs": (
         "ETFs — Fees, Returns & Holdings | Tenkra",
