@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartLine } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
@@ -50,6 +50,20 @@ export const TABLE_VIEWS: [string, string, Col[]][] = [
     c('from_high', 'From high', '52 weeks', 'pct', 1, true), c('from_low', 'From low', '52 weeks', 'pct', 1, true), c('beta', 'Beta', '5 years, monthly', 'num'),
   ]],
 ]
+/* The Compare number behind a column, so its chart button can plot it in the studio (price returns open the price
+ * view with that range). Bars for amounts, lines for ratios. */
+const PLOT: Record<string, [string, 'line' | 'bar']> = {
+  market_cap: ['val:market_cap', 'line'], enterprise_value: ['val:enterprise_value', 'line'], pe: ['val:pe_ttm', 'line'], fwd_pe: ['est:forward_pe', 'line'],
+  ps: ['val:ps_ttm', 'line'], pfcf: ['val:pfcf_ttm', 'line'], pb: ['val:pb', 'line'], ev_ebitda: ['val:ev_ebitda_ttm', 'line'], peg: ['est:peg', 'line'],
+  fcf_yield: ['val:fcf_yield', 'line'], div_yield: ['val:dividend_yield', 'line'], div_yield_ttm: ['val:dividend_yield', 'line'], revenue: ['item:revenue', 'bar'],
+  revenue_yoy: ['metric:revenue_yoy', 'bar'], eps_diluted_yoy: ['metric:eps_diluted_yoy', 'bar'], fcf_yoy: ['metric:fcf_yoy', 'bar'],
+  revenue_cagr_3y: ['metric:revenue_cagr_3y', 'line'], revenue_cagr_5y: ['metric:revenue_cagr_5y', 'line'], eps_diluted_cagr_5y: ['metric:eps_diluted_cagr_5y', 'line'],
+  rev_growth_next: ['est:rev_growth_next', 'line'], eps_growth_next: ['est:eps_growth_next', 'line'], shares_diluted_yoy: ['metric:shares_diluted_yoy', 'bar'],
+  gross_margin: ['metric:gross_margin', 'line'], operating_margin: ['metric:operating_margin', 'line'], ebitda_margin: ['metric:ebitda_margin', 'line'],
+  net_margin: ['metric:net_margin', 'line'], fcf_margin: ['metric:fcf_margin', 'line'], roe: ['metric:roe', 'line'], roic: ['metric:roic', 'line'],
+  payout_ratio: ['metric:payout_ratio', 'line'], div_cagr_5y: ['metric:dps_cagr_5y', 'line'],
+  price: ['price:1Y', 'line'], change: ['price:5D', 'line'], r_1m: ['price:1M', 'line'], r_3m: ['price:3M', 'line'], r_ytd: ['price:YTD', 'line'], r_1y: ['price:1Y', 'line'], r_3y: ['price:3Y', 'line'],
+}
 const has = (v: N): v is number => typeof v === 'number' && Number.isFinite(v)
 const num = (r: Row | undefined, k: string): N => (r ? (r[k] as N) : null)
 
@@ -65,7 +79,7 @@ const median = (a: number[]) => (a.length < 2 ? null : a.length % 2 ? a[(a.lengt
 
 /** The comparison table under the Compare chart. View tab and sort are remembered (prefs ui2 cmp_table_view and
  *  state cmpSort, the key the old screen used). */
-export function SideBySide({ tickers, colors }: { tickers: string[]; colors: string[] }) {
+export function SideBySide({ tickers, colors, onPlot }: { tickers: string[]; colors: string[]; /** plot a column's number in the studio */ onPlot?: (key: string, type: 'line' | 'bar') => void }) {
   const { pref, setPref, settings } = useSettings()
   const live = useQuery({ queryKey: ['screener', 'live'], queryFn: () => api.get<{ rows: Row[] }>('/api/screener?live=1'), enabled: tickers.length > 0, staleTime: 60_000, retry: false })
   const stored = useQuery({ queryKey: ['screener', 'stored'], queryFn: () => api.get<{ rows: Row[] }>('/api/screener'), enabled: tickers.length > 0 && live.isError })
@@ -99,6 +113,15 @@ export function SideBySide({ tickers, colors }: { tickers: string[]; colors: str
     return kind === 'Median' ? median(a) : a.length < 2 ? null : a.reduce((s, v) => s + v, 0) / a.length
   })
   const loading = !rows && !live.isError && !stored.isError
+  // inline comparison bars behind the numbers: each value against the largest in its column (signed: from the middle)
+  const scaleOf = (col: Col) => Math.max(0, ...vals(col).filter(has).map(Math.abs))
+  const barOf = (col: Col, v: N, top: number) => {
+    if (!has(v) || !top || col.f === 'int' || col.k === 'price') return null
+    const w = (Math.abs(v) / top) * (col.signed ? 50 : 100)
+    const tone = col.signed ? (v >= 0 ? 'var(--up)' : 'var(--down)') : 'var(--primary)'
+    const style: React.CSSProperties = col.signed ? { left: v >= 0 ? '50%' : `${50 - w}%`, width: `${w}%`, background: tone } : { right: 0, width: `${w}%`, background: tone }
+    return <span aria-hidden className="pointer-events-none absolute inset-y-[24%] right-2 left-3"><span className="absolute inset-y-0 rounded-sm opacity-[0.14]" style={style} /></span>
+  }
 
   return (
     <Card className="min-w-0">
@@ -117,7 +140,13 @@ export function SideBySide({ tickers, colors }: { tickers: string[]; colors: str
             <tr>
               <th className="align-bottom"><span className="sr-only">Company</span></th>
               {cols.map((col) => (
-                <th key={col.k} aria-sort={sc?.k === col.k ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined} className="align-bottom">
+                <th key={col.k} aria-sort={sc?.k === col.k ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined} className="group/th align-bottom">
+                  <span className="inline-flex items-end gap-0.5">
+                  {onPlot && PLOT[col.k] && (
+                    <Hint label={`Plot ${col.label} (${col.period}) in the chart above`}>
+                      <button type="button" aria-label={`Plot ${col.label} ${col.period} in the chart`} onClick={() => onPlot(PLOT[col.k][0], PLOT[col.k][1])} className="mb-0.5 rounded p-0.5 text-muted-foreground opacity-40 outline-none group-hover/th:opacity-100 hover:bg-secondary hover:text-primary focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"><ChartLine className="size-3.5" /></button>
+                    </Hint>
+                  )}
                   <button type="button" onClick={() => sortBy(col)} className="ml-auto inline-flex flex-col items-end rounded outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                     <span className={cn('inline-flex items-center gap-1 whitespace-nowrap', sc?.k === col.k && 'font-semibold text-foreground')}>
                       {sc?.k === col.k && (sortDir === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
@@ -125,6 +154,7 @@ export function SideBySide({ tickers, colors }: { tickers: string[]; colors: str
                     </span>
                     <span className="text-[11px] font-normal whitespace-nowrap text-muted-foreground">{col.period}</span>
                   </button>
+                  </span>
                 </th>
               ))}
             </tr>
@@ -140,7 +170,7 @@ export function SideBySide({ tickers, colors }: { tickers: string[]; colors: str
                 </td>
                 {cols.map((col) => {
                   const b = best(col)
-                  return <td key={col.k} className={cn(b >= 0 && list[b].t === x.t && 'font-semibold [&>span]:text-up')}>{loading ? '' : show(col, num(x.r, col.k))}</td>
+                  return <td key={col.k} className={cn('relative', b >= 0 && list[b].t === x.t && 'font-semibold [&>span]:text-up')}>{loading ? '' : <>{barOf(col, num(x.r, col.k), scaleOf(col))}<span className="relative">{show(col, num(x.r, col.k))}</span></>}</td>
                 })}
               </tr>
             ))}

@@ -20,7 +20,7 @@ import { PriceChart } from '@/pages/compare/PriceChart'
 import { ExtendedPrice } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
 import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
-import { EXTRA_COLORS, colorMap, readChart, sinceDate, tickerColor } from '@/pages/compare/state'
+import { EXTRA_COLORS, colorMap, readChart, resolveFields, sinceDate, tickerColor } from '@/pages/compare/state'
 import type { Field, FieldGroup } from '@/pages/compare/state'
 
 type Prices = { dates: string[]; close: number[] }
@@ -171,7 +171,7 @@ export function ChartBlock({ name, q }: { name: string; q: string }) {
   const { data: groups } = useQuery({ queryKey: ['compare-fields', tk], queryFn: () => api.get<FieldGroup[]>(`/api/fields?tickers=${tk}`), enabled: chart.t.length > 0 })
   const view = chart.v || (chart.t.length && groups && !groups.length ? 'price' : 'fin')
   const all = useMemo(() => (groups ?? []).flatMap((g) => g.fields), [groups])
-  const fields = useMemo<Field[]>(() => chart.f.map((k) => all.find((f) => f.key === k) ?? { key: k, label: (k.split(':').pop() || k).replace(/_/g, ' '), fmt: 'num' }), [chart.f, all])
+  const fields = useMemo<Field[]>(() => resolveFields(chart.f, all, false), [chart.f, all])
   const cmap = colorMap(pref<string>('state', 'cmpColors', ''))
   const palette = [...c.series, ...EXTRA_COLORS]
   const shown = useMemo(() => chart.t.filter((t) => !chart.h.includes(t)), [chart.t, chart.h])

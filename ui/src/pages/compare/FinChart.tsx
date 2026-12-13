@@ -1,12 +1,11 @@
-import { useQueries } from '@tanstack/react-query'
-import { ArrowLeftRight, Copy, Loader2, Rows3, Square } from 'lucide-react'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeftRight, Check, Copy, Loader2, Pencil } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { BAR_FIT, EChart, STRIPES, baseOption, hoveredSeries, useChartColors } from '@/components/chart/EChart'
 import type { echarts } from '@/components/chart/EChart'
 import { Bone } from '@/components/app/Skeleton'
 import { IconToggle } from '@/components/ui/toggle'
-import { Segmented } from '@/components/ui/segmented'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
@@ -16,8 +15,10 @@ import { useToast } from '@/lib/toast'
 import { copyRows, cn } from '@/lib/utils'
 import { scrollToNewest } from '@/pages/stock/Financials'
 import { HowToRead } from '@/components/app/bits'
-import { SHAPES, csvLine, numberColor } from './state'
-import type { Chart, Field } from './state'
+import { SHAPES, applyOp, csvLine, numberColor, readFormula, readOpt } from './state'
+import type { Chart, ChartType, Field } from './state'
+import { Input } from '@/components/ui/input'
+import { ScrollRow } from '@/components/app/ScrollRow'
 
 // [calendar-quarter date, value, fiscal label, warning, period end date]
 type Pt = [string, number | null, string, string | null | undefined, string | undefined]
@@ -51,6 +52,7 @@ const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite
 const signed = (v: number) => (v > 0 ? '+' : '') + fmt(v, 'pct')
 const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 /* change of a percentage (a margin) over the years shown: in percentage points, not as growth */
+const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); const n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2 }
 const signedPp = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(1)} pp`
 /* one chart with several numbers: number 1 solid, 2 dashed, 3 dotted, 4 dash-dot (with the shapes of the points) */
 const LINE_TYPES: (string | number[])[] = ['solid', 'dashed', 'dotted', [8, 3, 2, 3]]
@@ -225,6 +227,32 @@ async function withLegend(url: string, title: string, items: { name: string; col
   return cv.toDataURL('image/png')
 }
 
+/** In a legend pill, by kind of number (blueprint §4.8):
+    - dollars, per share, counts: latest · growth per year (CAGR)
+    - multiples (P/E, EV/EBITDA, P/FCF): latest · change over the years shown, neutral (a lower multiple is not "bad")
+    - percentages (margins, yields): latest · change in percentage points (never a CAGR of a margin)
+    - Growth mode: the average growth rate. */
+function PillStats({ l }: { l: { last: number | null; unit: string; span: Span | null } }) {
+  const sp = l.span
+  const tone = (v: number) => (v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-muted-foreground')
+  return (
+    <span className="num inline-flex items-center gap-1 text-muted-foreground">
+      {l.last !== null && <span className="text-foreground">{fmt(l.last, l.unit)}</span>}
+      {sp?.avg !== undefined ? (
+        <Hint label="Average of the growth rates over the periods shown"><span className={tone(sp.avg)}>· avg {signed(sp.avg)}</span></Hint>
+      ) : sp?.pp ? (
+        <Hint label="Change in percentage points over the years shown"><span className={tone(sp.total)}>· {signedPp(sp.total)}</span></Hint>
+      ) : sp && l.unit === 'x' ? (
+        <Hint label="Change over the years shown"><span>· {signed(sp.total)}</span></Hint>
+      ) : sp && sp.cagr !== null && l.unit !== 'idx' ? (
+        <Hint label="Growth per year (CAGR) over the years shown"><span className={cn('font-semibold', tone(sp.cagr))}>· {signed(sp.cagr)}/yr</span></Hint>
+      ) : sp ? (
+        <Hint label="Change over the years shown"><span>· {signed(sp.total)}</span></Hint>
+      ) : null}
+    </span>
+  )
+}
+
 /** Financial numbers: one series per company and number, side by side per year or per calendar quarter. Stacked
     (the default): a small chart per number, a company in its own colour in each. Combined: all numbers in one
     chart (numbers in different units get their own axis). Analyst estimates (annual only) are hatched bars and
@@ -247,14 +275,26 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
   const cal = period === 'FY' && (chart.y || settings.compare_years) === 'cal'
   const per = cal ? 'TTM' : period
   // one request per company and number: adding a company loads only that company, the others come from memory
-  const pairs = useMemo(() => fields.flatMap((fi) => tickers.map((t) => [fi.key, t] as const)), [fields, tickers])
+  // a cherry-picked series ("NVDA · Data Center") is loaded only for its own company
+  const pairs = useMemo(() => fields.flatMap((fi, mi) => tickers.map((t, ti) => [fi.key, t, mi, ti] as const).filter(([, t]) => !fi.only || fi.only === t)), [fields, tickers])
+  const at = useMemo(() => new Map(pairs.map(([, , mi, ti], i) => [`${mi}|${ti}`, i])), [pairs])
+  const qc = useQueryClient()
+  const one = (t: string, k: string) => qc.fetchQuery({ queryKey: ['compare-series-raw', t, k, per], queryFn: () => api.get<Record<string, Pt[]>>(`/api/series?tickers=${encodeURIComponent(t)}&field=${encodeURIComponent(k)}&period=${per}`).then((r) => r[t] ?? Object.values(r)[0] ?? []), staleTime: 300_000 })
   const data = useQueries({
     queries: pairs.map(([k, t]) => ({
       queryKey: ['compare-series', t, k, per],
-      queryFn: () => api.get<Record<string, Pt[]>>(`/api/series?tickers=${encodeURIComponent(t)}&field=${encodeURIComponent(k)}&period=${per}`).then((r) => r[t] ?? Object.values(r)[0] ?? []),
+      // a custom formula: both numbers of the same period combined (A ÷ B ...); a period one of them lacks stays empty
+      queryFn: async (): Promise<Pt[]> => {
+        const fx = readFormula(k)
+        if (!fx) return one(t, k)
+        const [a, b] = await Promise.all([one(t, fx.a), one(t, fx.b)])
+        const bBy = new Map(b.map((p) => [p[0], p]))
+        return a.map((p): Pt => { const q = bBy.get(p[0]); const v = q && ok(p[1]) && ok(q[1]) ? applyOp(fx.op, p[1], q[1]) : null; return [p[0], v, p[2], p[3] || q?.[3], p[4]] })
+      },
       staleTime: 300_000,
     })),
   })
+  const opts = useMemo(() => fields.map((_, i) => readOpt(chart.so[i])), [fields, chart.so])
   const estOn = chart.e && hasEstimates(fields.map((f) => f.key), period, cal)
   const est = useQueries({ queries: (estOn ? tickers : []).map((t) => ({ queryKey: ['compare-est', t], queryFn: () => api.get<Record<string, EstYear[]>>(`/api/estimates_annual?tickers=${encodeURIComponent(t)}`).then((r) => r[t] ?? []), staleTime: 300_000 })) })
   const loaded = data.every((d) => d.data !== undefined || d.isError) && est.every((e) => e.data !== undefined || e.isError)
@@ -274,16 +314,31 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
 
   const built = useMemo(() => {
     if (!loaded) return null
-    const stacked = layout === 'stack' && fields.length > 1
+    // a series moved to the left or right axis: everything in one chart
+    const anyAxis = opts.some((o) => o.axis !== 'auto')
+    const stacked = layout === 'stack' && fields.length > 1 && !anyAxis
     const unitOf = (fi: Field) => (mode === 'value' ? fi.fmt : mode === 'growth' ? 'pct' : 'idx')
-    const units = [...new Set(fields.map(unitOf))]
+    // the y axes: a series set to Left / Right takes that axis; the others join the axis of their unit, else the next free one
+    const axU: (string | undefined)[] = []
+    const axisFor: number[] = []
+    fields.forEach((fi, mi) => { const o = opts[mi]; if (o.axis !== 'auto') { const a = o.axis === 'L' ? 0 : 1; axisFor[mi] = a; axU[a] ??= unitOf(fi) } })
+    fields.forEach((fi, mi) => {
+      if (axisFor[mi] !== undefined) return
+      const u = unitOf(fi)
+      let a = axU.indexOf(u)
+      if (a < 0) { a = 0; while (axU[a] !== undefined) a++; axU[a] = u }
+      axisFor[mi] = a
+    })
+    const units = Array.from(axU, (u) => u ?? 'num')
     const estBy = Object.fromEntries(tickers.map((t, i) => [t, (estOn && est[i]?.data) || []]))
     const missing: { t: string; label: string }[] = []
     // per number and company: slot -> cell
     const maps = fields.map((fi, mi) => tickers.map((t, ti) => {
       const m = new Map<string, Cell>()
-      const pts = (data[mi * tickers.length + ti]?.data ?? []) as Pt[]
-      if (!pts.length) missing.push({ t, label: fi.label })
+      const qi = at.get(`${mi}|${ti}`)
+      if (qi === undefined) return m
+      const pts = (data[qi]?.data ?? []) as Pt[]
+      if (!pts.length && !opts[mi]?.hidden) missing.push({ t, label: fi.label })
       const quarterEnd = fi.key.startsWith('val:')
       const snapshot = fi.key.startsWith('est:')
       if (cal) {
@@ -330,7 +385,11 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     const label = (k: string) => (cal && any(k, (x) => x.partial) ? `${k} (partial)` : any(k, (x) => x.est) && !any(k, (x) => !x.est) ? `${k} (E)` : k)
     const multi = fields.length > 1
     let skipped = 0
+    // how many series a company already has before this one: its 2nd, 3rd series get a lighter shade and another dash
+    const seen: Record<string, number> = {}
     const lines = fields.flatMap((fi, mi) => tickers.map((t, ti) => {
+      if ((fi.only && fi.only !== t) || opts[mi]?.hidden) return null
+      const occ = (seen[t] = (seen[t] ?? -1) + 1)
       const m = maps[mi][ti]
       const base = slots.map((s) => m.get(s)).find((y) => y && ok(y.v) && y.v > 0)
       const vals = slots.map((k) => {
@@ -365,8 +424,16 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
       // a segment number already names its company ("AAPL: iPhone revenue")
       const own = fi.key.startsWith('seg:') && fi.label.startsWith(`${t}:`)
       const name = multi ? (own ? fi.label : `${t} · ${fi.label}`) : t
-      return { name, t, fi, mi, ti, type: chart.c[mi] ?? 'line', unit, axis: units.indexOf(unit), color: numberColor(colors, c.series, ti, mi, stacked), cells: slots.map((k) => m.get(k)), vals, span, last: lastI >= 0 ? (vals[lastI] as number) : null }
-    }))
+      const type: ChartType = chart.c[mi] ?? 'line'
+      const kind: 'bar' | 'line' = type === 'bar' || type === 'stack' ? 'bar' : 'line'
+      // an own colour (series popover) where the series is one company's
+      const own1 = opts[mi]?.color && (tickers.length === 1 || !!fi.only) ? opts[mi].color! : null
+      const color = own1 ?? numberColor(colors, c.series, ti, Math.min(occ, 3), stacked)
+      const ref = opts[mi]?.ref
+      const okVals = vals.filter(ok)
+      const refV = ref === undefined || !okVals.length ? null : typeof ref === 'number' ? (unit === 'pct' ? ref / 100 : ref) : ref === 'avg' ? okVals.reduce((a, b) => a + b, 0) / okVals.length : median(okVals)
+      return { name, t, fi, mi, ti, occ, type, kind, unit, axis: axisFor[mi], color, cells: slots.map((k) => m.get(k)), vals, span, last: lastI >= 0 ? (vals[lastI] as number) : null, ref: ref === undefined ? null : { kind: ref, v: refV } }
+    }).filter((l): l is NonNullable<typeof l> => l !== null))
     // sizes that differ a lot in one number: say so and offer Indexed / Log scale
     let sizeHint: { big: string; small: string; times: number; label: string } | null = null
     if (mode === 'value' && !chart.ls && tickers.length > 1) {
@@ -397,14 +464,18 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         capped += all.filter((v) => v > lim).length
       }
     }
-    const title = fields.map((f) => f.label).join(' · ') + { FY: cal ? ' · calendar years (Jan–Dec)' : ' · fiscal years', Q: ' · quarterly', TTM: ' · trailing 12 months' }[period] + (mode === 'growth' ? ' · growth vs. a year earlier' : mode === 'index' ? ' · indexed (first year = 100)' : '') + (chart.ls ? ' · log scale' : '')
+    const autoTitle = fields.filter((_, i) => !opts[i]?.hidden).map((f) => f.label).join(' · ') + { FY: cal ? ' · calendar years (Jan–Dec)' : ' · fiscal years', Q: ' · quarterly', TTM: ' · trailing 12 months' }[period] + (mode === 'growth' ? ' · growth vs. a year earlier' : mode === 'index' ? ' · indexed (first year = 100)' : '') + (chart.ls ? ' · log scale' : '')
+    const title = chart.ti || autoTitle
+    // periods that are analyst estimates only: a tinted "Estimates" zone
+    const estIdx = slots.map((_, i) => i).filter((i) => lines.some((l) => l.cells[i]?.est) && lines.every((l) => !l.cells[i] || l.cells[i]!.est))
     return {
+      autoTitle, estIdx,
       fields, stacked, mode, period, units, slots, yrs, estYears, yFrom, yTo, lastRep, label, lines, multi, title, missing, skipped, sizeHint, caps, capped,
       hasEst: lines.some((l) => l.cells.some((x) => x?.est)), flagged: lines.some((l) => l.cells.some((x, i) => x?.flag && l.vals[i] !== null)),
       quarterEnd: fields.some((f) => f.key.startsWith('val:') || f.key.startsWith('est:')),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, stamp, tickers, fields, colors, chart, cal, c, layout, estOn])
+  }, [loaded, stamp, tickers, fields, colors, chart, cal, c, layout, estOn, opts, at])
 
   // while new numbers load, the chart that was there stays (a little faded) instead of going blank
   const kept = useRef<typeof built>(null)
@@ -429,7 +500,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     // log scale only where every value is above zero (a loss or a negative growth rate has no place on it)
     const logOk = (ax: number) => model.mode !== 'growth' && lines.filter((l) => panelOf(l) === ax).every((l) => l.vals.every((v) => v === null || v > 0))
     for (let ax = 0; ax < (stacked ? n : units.length); ax++) {
-      const on = lines.filter((l) => panelOf(l) === ax && l.type === 'line')
+      const on = lines.filter((l) => panelOf(l) === ax && l.kind === 'line')
       const all = on.flatMap((l) => l.vals.filter((v): v is number => v !== null))
       if (on.length < 2 || !all.length) continue
       const lo = Math.min(0, ...all)
@@ -448,23 +519,23 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     const pillsOut = (stacked || units.length === 1) && chart.vl === 'auto'
     for (const l of lines) {
       const panel = lines.filter((x) => panelOf(x) === panelOf(l))
-      const barsHere = panel.filter((x) => x.type === 'bar').length
-      const linesHere = panel.filter((x) => x.type === 'line').length
+      const barsHere = panel.filter((x) => x.kind === 'bar').length
+      const linesHere = panel.filter((x) => x.kind === 'line').length
       // numbers on every bar / point only when they fit: few periods and few series, else only the latest
-      const room = l.type === 'bar' ? slots.length * Math.max(barsHere, 1) <= plotW / 42 && barsHere <= 4 : slots.length <= plotW / 55 && linesHere <= 2 && !(barsHere && linesHere)
+      const room = l.kind === 'bar' ? slots.length * Math.max(barsHere, 1) <= plotW / 42 && barsHere <= 4 : slots.length <= plotW / 55 && linesHere <= 2 && !(barsHere && linesHere)
       const all = model.mode === 'index' && model.fields.length > 1 ? false : room
       const showAll = chart.vl === 'on' || (chart.vl === 'auto' && all)
       // a growth rate or other signed change: diverging bars around zero, the number with its sign
       const signedNum = model.mode === 'growth' || (l.unit === 'pct' && /_yoy$|cagr|growth|change/.test(fs[l.mi]?.key ?? ''))
-      const diverge = signedNum && l.type === 'bar' && barsHere === 1 && tickers.length === 1
+      const diverge = signedNum && l.kind === 'bar' && barsHere === 1 && tickers.length === 1
       const pt = (i: number, onlyEst?: boolean) => {
         const x = l.cells[i]
         const v = l.vals[i]
         if (v === null || !x || (onlyEst !== undefined && x.est !== onlyEst)) return { value: null }
         const d: Record<string, unknown> = { value: chart.ls && v <= 0 ? null : v, cell: x, span: l.span }
         if (x.flag) Object.assign(d, { symbol: 'triangle', symbolSize: 9, itemStyle: { color: '#d97706', opacity: 1 } })
-        if (l.type === 'bar' && x.est) d.itemStyle = { color: l.color, opacity: 0.7, decal: STRIPES }
-        else if (l.type === 'bar' && x.partial) d.itemStyle = { color: l.color, opacity: 0.45 }
+        if (l.kind === 'bar' && x.est) d.itemStyle = { color: l.color, opacity: 0.7, decal: STRIPES }
+        else if (l.kind === 'bar' && x.partial) d.itemStyle = { color: l.color, opacity: 0.45 }
         // one bar series of growth rates: diverging bars around zero, up / down colour (colour-blind safe palette too)
         if (diverge && v !== null) d.itemStyle = { ...((d.itemStyle as object) ?? {}), color: v >= 0 ? c.up : c.down }
         return d
@@ -473,13 +544,13 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
       const top = Math.max(0, ...l.vals.map((v) => Math.abs(v ?? 0)))
       const scale: [number, string] | null = l.unit === 'usd' || l.unit === 'shares' ? (top >= 1e12 ? [1e12, 'T'] : top >= 1e9 ? [1e9, 'B'] : top >= 1e6 ? [1e6, 'M'] : null) : null
       const label = (v: number) => (signedNum ? signed(v) : scale ? (v / scale[0]).toFixed(Math.abs(v / scale[0]) >= 1000 ? 0 : 1) + scale[1] : fmt(v, l.unit))
-      const lineType = stacked ? 'solid' : LINE_TYPES[l.mi] ?? 'solid'
+      const lineType = stacked ? 'solid' : LINE_TYPES[l.occ] ?? 'solid'
       const base = {
-        name: l.name, type: l.type, yAxisIndex: stacked ? l.mi : l.axis, xAxisIndex: stacked ? l.mi : 0, ...BAR_FIT, connectNulls: model.mode !== 'growth', z: l.type === 'line' ? 5 : 2,
+        name: l.name, type: l.kind, ...(l.type === 'stack' ? { stack: `stk${l.axis}${stacked ? l.mi : ''}` } : {}), ...(l.type === 'area' ? { areaStyle: { color: l.color, opacity: 0.14 } } : {}), yAxisIndex: stacked ? l.mi : l.axis, xAxisIndex: stacked ? l.mi : 0, ...BAR_FIT, connectNulls: model.mode !== 'growth', z: l.kind === 'line' ? 5 : 2,
         // points only show where labels do, or on hover (a dot on every year made the lines busy)
-        symbol: SHAPES[l.mi], symbolSize: slots.length < 60 ? 7 : 4, showSymbol: l.type === 'line',
+        symbol: SHAPES[l.occ % SHAPES.length], symbolSize: slots.length < 60 ? 7 : 4, showSymbol: l.kind === 'line',
         emphasis: { focus: 'series', itemStyle: { opacity: 1 } }, blur: { itemStyle: { opacity: 0.18 }, lineStyle: { opacity: 0.18 }, label: { opacity: 0.25 } },
-        lineStyle: { width: 2.5, type: lineType }, itemStyle: l.type === 'line' ? { color: l.color, borderColor: c.card, borderWidth: 1.5, opacity: showAll ? 1 : 0 } : { color: l.color, borderRadius: [2, 2, 0, 0] },
+        lineStyle: { width: 2.5, type: lineType }, itemStyle: l.kind === 'line' ? { color: l.color, borderColor: c.card, borderWidth: 1.5, opacity: showAll ? 1 : 0 } : { color: l.color, borderRadius: l.type === 'stack' ? 0 : [2, 2, 0, 0] },
         label: { show: showAll, position: 'top', distance: 5, fontSize: 11, fontWeight: 600, color: c.text, textBorderColor: c.card, textBorderWidth: 2.5, opacity: 1, formatter: (p: { value: number | null; data: { hide?: boolean } }) => (p.value === null || p.value === undefined || p.data.hide ? '' : label(p.value)) },
         labelLayout: showAll ? { hideOverlap: true } : { moveOverlap: 'shiftY', hideOverlap: false },
       }
@@ -489,13 +560,18 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         // a bar's number sits centred on it; a line's ends at its last point so it never runs off the chart
         // a line ends in a pill in its own colour (blueprint §5 #8): right of the last point, or inside the plot when a
         // second y axis sits on the right (the pill would cover its ticks); pushed apart by endShift
-        if (i >= 0) rows[i] = { ...rows[i], label: l.type === 'bar' ? { show: barsHere <= 4 } : { show: true, ...(pillsOut ? { position: 'right', distance: 6, align: 'left' } : { align: 'right' }), offset: [pillsOut ? 0 : 4, endShift.get(l) ?? 0], backgroundColor: l.color, color: '#fff', textBorderWidth: 0, padding: [3, 6], borderRadius: 6, fontWeight: 700 }, itemStyle: { ...((rows[i].itemStyle as object) ?? {}), opacity: 1 } }
+        if (i >= 0) rows[i] = { ...rows[i], label: l.kind === 'bar' ? { show: barsHere <= 4 } : { show: true, ...(pillsOut ? { position: 'right', distance: 6, align: 'left' } : { align: 'right' }), offset: [pillsOut ? 0 : 4, endShift.get(l) ?? 0], backgroundColor: l.color, color: '#fff', textBorderWidth: 0, padding: [3, 6], borderRadius: 6, fontWeight: 700 }, itemStyle: { ...((rows[i].itemStyle as object) ?? {}), opacity: 1 } }
         return rows
       }
       const add = (s: Record<string, unknown>) => { (byT[l.t] ??= []).push(series.length); series.push(s) }
-      if (l.type === 'bar') { add({ ...base, data: latest(slots.map((_, i) => pt(i))) }); continue }
+      // a reference line (series popover): the average or median of the periods shown, or a value of your own
+      const refLine = l.ref && l.ref.v !== null ? { markLine: { silent: true, symbol: 'none', animation: false, lineStyle: { type: [5, 4], width: 1.5, color: l.color }, label: { position: 'insideStartTop', color: l.color, backgroundColor: c.card, borderColor: l.color, borderWidth: 1, borderRadius: 4, padding: [2, 5], fontSize: 11, fontWeight: 600, formatter: `${l.ref.kind === 'avg' ? 'Average' : l.ref.kind === 'med' ? 'Median' : 'Ref'} ${fmt(l.ref.v, l.unit)}` }, data: [{ yAxis: l.ref.v }] } } : {}
+      // the estimate years: a tinted zone behind the first series of each chart
+      const firstOfGrid = !series.some((x) => x.xAxisIndex === base.xAxisIndex)
+      const zone = firstOfGrid && model.estIdx.length && lines.some((x) => (stacked ? x.mi === l.mi : true) && x.cells.some((y) => y?.est)) ? { markArea: { silent: true, itemStyle: { color: c.muted, opacity: 0.08 }, label: { show: true, position: 'insideTop', color: c.muted, fontSize: 11, fontWeight: 600, formatter: 'Estimates' }, data: [[{ xAxis: model.estIdx[0] - 0.5 }, { xAxis: model.estIdx[model.estIdx.length - 1] + 0.5 }]] } } : {}
+      if (l.kind === 'bar') { add({ ...base, ...refLine, ...zone, data: latest(slots.map((_, i) => pt(i))) }); continue }
       // lines: the reported part solid, estimates as a dashed continuation from the last reported year
-      add({ ...base, data: latest(slots.map((_, i) => pt(i, false))) })
+      add({ ...base, ...refLine, ...zone, data: latest(slots.map((_, i) => pt(i, false))) })
       if (l.cells.some((x) => x?.est)) {
         const lastRep = slots.reduce((a, _, i) => (l.cells[i] && !l.cells[i]!.est && l.vals[i] !== null ? i : a), -1)
         add({ ...base, lineStyle: { width: 2.5, type: 'dashed' }, itemStyle: { ...base.itemStyle, opacity: 1 }, showSymbol: true, data: slots.map((_, i) => (i === lastRep ? { ...pt(i), hide: true } : pt(i, true))) })
@@ -504,7 +580,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     const xData = slots.map(model.label)
     // stacked: one grid per number, the same years under each other; only the bottom one has year labels
     const unitOfMi = (mi: number) => lines.find((l) => l.mi === mi)?.unit ?? 'num'
-    const hasBar = (ax: number) => lines.some((l) => panelOf(l) === ax && l.type === 'bar')
+    const hasBar = (ax: number) => lines.some((l) => panelOf(l) === ax && l.kind === 'bar')
     const band = 100 / n
     const grids = stacked
       ? fs.map((_, mi) => ({ left: 8, right: pillsOut ? 72 : 24, top: `${mi * band + 6}%`, height: `${band - 13}%`, containLabel: true }))
@@ -526,7 +602,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     }
     const yAxes = stacked
       ? fs.map((fi, mi) => yAxis(mi, unitOfMi(mi), { gridIndex: mi, name: fi.label, nameLocation: 'end', nameGap: 8, nameTextStyle: { align: 'left', color: c.text, fontWeight: 600, fontSize: 12 } }))
-      : units.map((u, i) => yAxis(i, u, { position: i ? 'right' : 'left', offset: i > 1 ? 72 : 0, splitLine: i ? { show: false } : o.yAxis.splitLine }))
+      : units.map((u, i) => yAxis(i, u, { position: i ? 'right' : 'left', offset: i > 1 ? 72 : 0, splitLine: i ? { show: false } : o.yAxis.splitLine, ...(units.length > 1 && model.lines.some((l) => l.axis === i) ? { name: model.lines.filter((l) => l.axis === i).map((l) => l.fi.label).filter((x, j, a) => a.indexOf(x) === j).join(', ').slice(0, 40), nameLocation: 'end', nameGap: 10, nameTextStyle: { color: c.muted, fontSize: 11, align: i ? 'right' : 'left' } } : {}) }))
     // pointing at a period: one box with every company (and number) of that period, highest first
     const tip = (i: number) => {
       const on = hoveredSeries()
@@ -556,7 +632,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         xAxis: xAxes,
         yAxis: yAxes,
         tooltip: {
-          ...o.tooltip, trigger: 'axis', confine: true, axisPointer: { type: lines.some((l) => l.type === 'bar') ? 'shadow' : 'line', ...o.tooltip.axisPointer },
+          ...o.tooltip, trigger: 'axis', confine: true, axisPointer: { type: lines.some((l) => l.kind === 'bar') ? 'shadow' : 'line', ...o.tooltip.axisPointer },
           formatter: (ps: { dataIndex: number }[] | { dataIndex: number }) => { const p = Array.isArray(ps) ? ps[0] : ps; return p ? tip(p.dataIndex) : '' },
         },
         series,
@@ -564,6 +640,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
       byT,
     }
   }, [model, c, width, chart.vl, chart.ls, full, compact])
+  const [editing, setEditing] = useState<string | null>(null)
 
   const pct = (l: { unit: string }) => l.unit === 'pct'
   const rows = (): (string | number | null)[][] => (model ? [['Period', ...model.lines.map((l) => `${l.name}${pct(l) ? ' (%)' : ''}`)], ...model.slots.map((k, i) => [model.label(k), ...model.lines.map((l) => (l.vals[i] === null ? null : pct(l) ? +((l.vals[i] as number) * 100).toFixed(4) : l.vals[i]))])] : [])
@@ -581,6 +658,12 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
   }
 
   // the legend above the chart: lift a company's lines while pointing at it
+  const liftName = (name: string | null) => {
+    const ch = inst.current && !inst.current.isDisposed() ? inst.current : null
+    if (!ch) return
+    ch.dispatchAction({ type: 'downplay' })
+    if (name) ch.dispatchAction({ type: 'highlight', seriesName: name })
+  }
   const lift = (t: string | null) => {
     const ch = inst.current && !inst.current.isDisposed() ? inst.current : null
     if (!ch || !option) return
@@ -590,11 +673,9 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
   const stacked = model?.stacked ?? (layout === 'stack' && fields.length > 1)
   const height = full ? 'h-[calc(100vh-330px)] min-h-[320px]' : compact ? (stacked ? (fields.length > 2 ? 'h-[480px]' : 'h-[380px]') : 'h-[260px]') : stacked ? (['', '', 'h-[500px]', 'h-[680px]', 'h-[860px]'][fields.length] ?? 'h-[860px]') : 'h-[clamp(300px,calc(100vh-420px),440px)]'
   if (!tickers.length) return <div className="flex h-[260px] items-center justify-center text-muted-foreground">{legend?.length ? 'Every company is hidden. Click a name above to show it again.' : 'Add a company to start the chart.'}</div>
-  const firstLines = model ? model.lines.filter((l) => l.mi === 0) : []
-  const latestOf = (t: string) => firstLines.find((l) => l.t === t)
-  const ranges = model && !compact && model.yrs.length >= 6 ? [5, 10, 20].filter((nY) => model.yrs[0] <= model.lastRep - nY + 1) : []
-  const rangeOn = (nY: number) => !chart.to && (chart.from === `${nY}y` || chart.from === String((model?.lastRep ?? 0) - nY + 1))
-  const toKey = (k: string) => (k === 'Max' ? { from: '', to: '' } : { from: `${k}y`, to: '' })
+  // the first series of a company (for its legend pill)
+  const latestOf = (t: string) => model?.lines.find((l) => l.t === t)
+  const visStats = model ? model.lines.filter((l) => l.vals.some((v) => v !== null)) : []
   const unknown = fields.filter((f) => f.unknown)
   const known = (m: { label: string }) => !unknown.some((f) => f.label === m.label)
   const missingText = model?.missing.some(known)
@@ -605,26 +686,39 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
       <div ref={box}>
         {(model || !compact) && (
           <div className={cn('mb-1 flex flex-wrap items-center gap-x-3 gap-y-1', compact && 'mb-0')}>
-            {!compact && model && <div className="mr-auto min-w-0 text-[13px] font-semibold">{model.title}</div>}
-            {fields.length > 1 && !compact && (
-              <Segmented
-                label="Layout"
-                value={layout}
-                onChange={(v) => setPref('ui2', 'cmp_layout', v)}
-                options={[{ value: 'stack', icon: <Rows3 />, hint: 'A chart per number, under each other' }, { value: 'one', icon: <Square />, hint: 'All numbers in one chart (solid, dashed, dotted lines)' }]}
-              />
-            )}
+            {!compact && model && (editing !== null ? (
+              <form className="mr-auto flex min-w-0 flex-1 items-center gap-1" onSubmit={(e) => { e.preventDefault(); onChange({ ti: editing.trim() === model.autoTitle ? '' : editing.trim().slice(0, 80) }); setEditing(null) }}>
+                <Input autoFocus value={editing} maxLength={80} aria-label="Chart title" className="h-7 max-w-md text-[13px] font-semibold" onChange={(e) => setEditing(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => e.key === 'Escape' && setEditing(null)} />
+                <Button size="icon" type="submit" className="size-7" aria-label="Keep this title"><Check /></Button>
+                {chart.ti && <Button size="sm" type="button" className="h-7" onClick={() => { onChange({ ti: '' }); setEditing(null) }}>Automatic title</Button>}
+              </form>
+            ) : (
+              <button type="button" className="group mr-auto inline-flex min-w-0 items-center gap-1.5 rounded text-left text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Click to rename the chart" onClick={() => setEditing(model.title)}>
+                <span className="min-w-0 truncate">{model.title}</span><Pencil className="size-3 shrink-0 text-muted-foreground opacity-60 group-hover:opacity-100" />
+              </button>
+            ))}
           </div>
         )}
-        {legend && legend.length > 0 && (
-          <div className="mb-1 flex flex-wrap gap-1.5" role="group" aria-label="Companies in the chart: click to hide or show">
+        {model?.multi && !compact && visStats.length > 0 && (
+          <ScrollRow className="mb-1 gap-1.5" role="group" aria-label="Series in the chart: latest value, change and growth per year over the years shown">
+            {visStats.map((l) => (
+              <span key={`${l.mi}|${l.t}`} className="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs" onMouseEnter={() => liftName(l.name)} onMouseLeave={() => liftName(null)}>
+                <span className="size-2.5 shrink-0 rounded-full" style={{ background: l.color }} />
+                <span className="font-semibold">{l.name}</span>
+                <PillStats l={l} />
+              </span>
+            ))}
+          </ScrollRow>
+        )}
+        {legend && legend.length > 0 && !(model?.multi && !compact) && (
+          <ScrollRow className="mb-1 gap-1.5" role="group" aria-label="Companies in the chart: click to hide or show. Each shows the latest value, the change and the growth per year over the years shown">
             {legend.map((it) => {
               const l = latestOf(it.t)
               const inner = (
                 <>
                   <span className="size-2.5 shrink-0 rounded-full" style={{ background: it.hidden ? 'transparent' : it.color, boxShadow: it.hidden ? `inset 0 0 0 1.5px ${it.color}` : undefined }} />
                   <span className="font-semibold">{it.t}</span>
-                  {!it.hidden && l?.last !== null && l?.last !== undefined && <span className="num text-muted-foreground">{fmt(l.last, l.unit)}</span>}
+                  {!it.hidden && l ? <PillStats l={l} /> : !it.hidden && l?.last !== null && l?.last !== undefined && <span className="num text-muted-foreground">{fmt(l.last, l.unit)}</span>}
                 </>
               )
               const cls = cn('inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs outline-none', it.hidden && 'text-muted-foreground line-through opacity-60')
@@ -632,7 +726,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
                 <button key={it.t} type="button" aria-pressed={!it.hidden} title={it.hidden ? `Show ${it.t}` : `Hide ${it.t}`} className={cn(cls, 'hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => onToggle(it.t)} onMouseEnter={() => lift(it.t)} onMouseLeave={() => lift(null)} onFocus={() => lift(it.t)} onBlur={() => lift(null)}>{inner}</button>
               ) : <span key={it.t} className={cls}>{inner}</span>
             })}
-          </div>
+          </ScrollRow>
         )}
         <div className="relative">
           {option ? (
@@ -647,15 +741,6 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
       </div>
       {model && !compact && (
         <div className="flex flex-wrap items-center gap-2">
-          {ranges.length > 0 && (
-            <Segmented
-              label="Years shown"
-              className="scale-90"
-              value={!chart.from && !chart.to ? 'Max' : ranges.find(rangeOn) ? String(ranges.find(rangeOn)) : ''}
-              onChange={(k: string) => onChange(toKey(k), true)}
-              options={[...ranges.map((nY) => ({ value: String(nY), label: `${nY}Y`, hint: `The last ${nY} reported years` })), { value: 'Max', label: 'Max', hint: 'Every year all companies have' }]}
-            />
-          )}
           <YearSlider years={model.yrs} estYears={model.estYears} from={model.yFrom} to={model.yTo} lockFrom={!!chart.from} onChange={(r) => onChange(r, true)} />
         </div>
       )}
@@ -685,11 +770,11 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         </div>
       )}
       {model && (
-        <div className={cn('mt-2 grid grid-cols-1 gap-x-8 gap-y-1 border-t pt-3 text-[13px] md:grid-cols-2', compact && model.lines.length > 4 && 'hidden')}>
+        <div className={cn('mt-2 grid grid-cols-1 gap-x-8 gap-y-1 border-t pt-3 text-[13px] md:grid-cols-2', (!compact || !model.multi || model.lines.length > 4) && 'hidden')}>
           {model.lines.filter((l) => l.vals.some((v) => v !== null)).map((l) => (
-            <div key={l.name} className="flex items-center gap-2">
-              <Shape i={l.mi} color={l.color} />
-              {!model.stacked && model.multi && <svg aria-hidden viewBox="0 0 22 4" className="h-1 w-5 shrink-0"><line x1="0" y1="2" x2="22" y2="2" stroke={l.color} strokeWidth="2.5" strokeDasharray={DASH_SVG[l.mi]} /></svg>}
+            <div key={`${l.mi}|${l.t}`} className="flex items-center gap-2">
+              <Shape i={l.occ % 4} color={l.color} />
+              {!model.stacked && model.multi && <svg aria-hidden viewBox="0 0 22 4" className="h-1 w-5 shrink-0"><line x1="0" y1="2" x2="22" y2="2" stroke={l.color} strokeWidth="2.5" strokeDasharray={DASH_SVG[l.occ]} /></svg>}
               <span className="min-w-0 truncate font-medium">{l.name}</span>
               <span className="grow" />
               {l.span?.avg !== undefined ? (
@@ -730,8 +815,8 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
               </thead>
               <tbody>
                 {model.lines.filter((l) => l.vals.some((v) => v !== null)).map((l) => (
-                  <tr key={l.name}>
-                    <td><span className="flex items-center gap-2"><Shape i={l.mi} color={l.color} /><span className="font-medium">{l.name}</span></span></td>
+                  <tr key={`${l.mi}|${l.t}`}>
+                    <td><span className="flex items-center gap-2"><Shape i={l.occ % 4} color={l.color} /><span className="font-medium">{l.name}</span></span></td>
                     {(newest ? model.slots.map((_, i) => i).reverse() : model.slots.map((_, i) => i)).map((i) => <td key={i} className={cn(l.cells[i]?.est && 'text-muted-foreground italic')}>{l.vals[i] === null ? '–' : fmt(l.vals[i], l.unit)}</td>)}
                   </tr>
                 ))}
