@@ -9,4 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels / Antigravity: Financials tab arrow polish & Overview price chart Technical analysis mode (ui/src/components/ui/tabs.tsx, ui/src/pages/stock/Overview.tsx) - since 2026-12-14
 
