@@ -9,4 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels / Antigravity: Clearer active indicator in Financials tab dropdown menu (ui/src/components/ui/tabs.tsx) - since 2026-12-14
 
