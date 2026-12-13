@@ -1599,11 +1599,12 @@ def etf_info(ticker: str, live: int = 0):
 
 
 @app.get("/api/held-by/{ticker}")
-def held_by(ticker: str):
-    """The ETFs in the database that hold this stock, biggest weight first (the "Held by" chips on the stock page)."""
+def held_by(ticker: str, limit: int = 8):
+    """The ETFs in the database that hold this stock, biggest weight first (the "Held by" chips on the stock page;
+    the Ownership tab asks for up to 50)."""
     t = _resolve_ticker(ticker)
     rows = q("SELECT h.etf, h.weight, e.name FROM etf_holdings h LEFT JOIN etfs e ON e.ticker = h.etf "
-             "WHERE h.ticker=? AND h.weight IS NOT NULL ORDER BY h.weight DESC LIMIT 8", (t,))
+             "WHERE h.ticker=? AND h.weight IS NOT NULL ORDER BY h.weight DESC LIMIT ?", (t, max(1, min(int(limit), 50))))
     return dict(etfs=[dict(ticker=r["etf"], name=r["name"], weight=r["weight"]) for r in rows])
 
 

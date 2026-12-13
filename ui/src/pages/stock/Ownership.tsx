@@ -1,9 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLink, Loader2, TriangleAlert } from 'lucide-react'
+import { Download, ExternalLink, Loader2, TriangleAlert } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Card } from '@/components/app/Page'
 import { Empty, H2 } from '@/components/app/bits'
+import { Logo } from '@/components/app/Logo'
+import { useSortPref } from '@/components/app/SortTh'
+import { TickerHover } from '@/components/app/TickerHover'
+import { useCsvExport } from '@/lib/csv'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
@@ -100,11 +105,12 @@ export function Ownership({ t }: { t: string }) {
           sub={d?.sells_12m ? (d.sells_12m.n ? `${d.sells_12m.people} ${d.sells_12m.people === 1 ? 'person' : 'people'}, ${d.sells_12m.n} sale${d.sells_12m.n === 1 ? '' : 's'}` : 'none') : ''}
           hint="Shares insiders sold on the open market in the last 12 months. Many sales are planned in advance (10b5-1 plans) or pay for taxes." />
       </div>
-      <InsiderCard t={t} d={d} loadingMore={loadingMore} loading={stored.isLoading} failed={stored.isError} />
-      <div className="grid grid-cols-1 items-start gap-4 2xl:grid-cols-2">
-        <FamousCard inv={inv.data} failed={inv.isError} />
-        <TopHolders y={y} loading={inv.isLoading} />
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+        <TopHolders t={t} y={y} loading={inv.isLoading} />
+        <HeldBy t={t} />
       </div>
+      <InsiderCard t={t} d={d} loadingMore={loadingMore} loading={stored.isLoading} failed={stored.isError} />
+      <FamousCard inv={inv.data} failed={inv.isError} />
     </>
   )
 }
@@ -134,7 +140,14 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
     }
   }, [d, c])
 
-  const rows = more ? trades : trades.slice(0, 40)
+  const sorter = useSortPref('own_ins_sort', 'date:desc', ['owner', 'kind'])
+  const csvExport = useCsvExport()
+  const sortedTrades = useMemo(() => sorter.sort(trades, (g, k) => (k === 'date' ? g.date ?? g.filed : k === 'owner' ? g.owner : k === 'kind' ? g.kind : k === 'shares' ? (g.ad === 'D' ? -1 : 1) * g.shares : k === 'value' ? g.value : k === 'price' ? g.price : k === 'owned' ? g.owned_after : g.change)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [trades, sorter.k, sorter.d])
+  const rows = more ? sortedTrades : sortedTrades.slice(0, 40)
+  const saveCsv = () => void csvExport(`${t} insider trades`, ['Date', 'Insider', 'Role', 'Type', 'Shares (signed)', 'Price', 'Value', 'Owns after', 'Change', 'Plan 10b5-1', 'Filing'],
+    sortedTrades.map((g) => [g.date ?? g.filed, g.owner, g.role, g.kind, (g.ad === 'D' ? -1 : 1) * g.shares, g.price, g.value, g.owned_after, g.change == null ? '' : (g.change * 100).toFixed(1) + '%', g.plan ? 'yes' : '', g.url]))
   return (
     <Card className="p-5">
       <H2 side={
@@ -142,6 +155,7 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
           {loadingMore && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Getting filings from the SEC…</span>}
           <Segmented label="Which trades" value={show} onChange={(v) => setPref('ui2', 'own_ins_show', v)}
             options={[{ value: 'market', label: 'Buys and sales' }, { value: 'all', label: 'All' }]} />
+          <Button size="sm" disabled={!trades.length} onClick={saveCsv}><Download /> CSV</Button>
         </div>
       }>
         Insider trades
@@ -173,18 +187,18 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
                     : `No insider trades filed in the last ${d.years} years.`}
             </Empty>
           ) : (
-            <div className="-mx-5 overflow-x-auto">
+            <div className="relative -mx-5 overflow-x-auto">
               <table className="tbl tight">
                 <thead>
                   <tr>
-                    <th>Date</th>
-                    <th className="text-left!">Insider</th>
-                    <th className="text-left!">Type</th>
-                    <th>Shares</th>
-                    <th>Price</th>
-                    <th>Value</th>
-                    <th><Hint label="Shares this person holds after the trade"><span className="cursor-help">Owns after</span></Hint></th>
-                    <th><Hint label="How much their holding grew or shrank with this trade"><span className="cursor-help">Change</span></Hint></th>
+                    {sorter.th('date', 'Date', { left: true })}
+                    {sorter.th('owner', 'Insider', { left: true })}
+                    {sorter.th('kind', 'Type', { left: true })}
+                    {sorter.th('shares', 'Shares')}
+                    {sorter.th('price', 'Price')}
+                    {sorter.th('value', 'Value')}
+                    {sorter.th('owned', 'Owns after', { tip: 'Shares this person holds after the trade' })}
+                    {sorter.th('change', 'Change', { tip: 'How much their holding grew or shrank with this trade' })}
                     <th aria-label="Filing" />
                   </tr>
                 </thead>
@@ -200,7 +214,7 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
                         </td>
                         <td className="text-left! whitespace-nowrap">
                           <Hint label={(KIND_TIP[g.code] ?? g.kind) + (g.plan ? '. Under a trading plan set up in advance (10b5-1).' : '')}>
-                            <span className={cn('cursor-help', g.code === 'P' && 'font-medium text-up', g.code === 'S' && 'text-down')}>{g.kind}{g.plan ? ' *' : ''}</span>
+                            <span tabIndex={0} className={cn('inline-flex cursor-help items-center rounded px-1.5 py-px text-[11px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring', g.code === 'P' ? 'bg-up-bg text-up' : g.code === 'S' ? 'bg-down-bg text-down' : 'bg-secondary text-muted-foreground')}>{g.code === 'P' ? 'Buy' : g.code === 'S' ? 'Sell' : g.kind}{g.plan ? ' *' : ''}</span>
                           </Hint>
                         </td>
                         <td className={tone(sign)}>{sign < 0 ? '−' : '+'}{shares(g.shares)}</td>
@@ -304,33 +318,35 @@ function FamousCard({ inv, failed }: { inv?: InvestorData; failed: boolean }) {
 }
 
 // ------------------------------------------------------------------------------------------------ largest holders (Yahoo)
-function TopHolders({ y, loading }: { y?: InvestorData['yahoo']; loading: boolean }) {
-  const top = y?.top ?? []
+function TopHolders({ t, y, loading }: { t: string; y?: InvestorData['yahoo']; loading: boolean }) {
+  const sorter = useSortPref('own_top_sort', 'shares:desc', ['holder', 'date'])
+  const csvExport = useCsvExport()
+  const top = sorter.sort(y?.top ?? [], (h, k) => h[k as keyof Top])
   return (
-    <Card className="p-5">
-      <H2>Largest institutional holders</H2>
+    <Card className="min-w-0 p-5">
+      <H2 side={top.length ? <Button size="sm" onClick={() => void csvExport(`${t} largest holders`, ['Holder', 'Shares', 'Of company', 'Value', 'Change', 'Reported'], top.map((h) => [h.holder, h.shares, h.pct == null ? '' : (h.pct * 100).toFixed(2) + '%', h.value, h.change == null ? '' : (h.change * 100).toFixed(1) + '%', h.date]))}><Download /> CSV</Button> : null}>Largest institutional holders</H2>
       {!top.length ? (
         <Empty>{loading ? 'Loading…' : y?.error ? 'Could not reach Yahoo for the largest holders.' : 'Yahoo has no holders for this stock.'}</Empty>
       ) : (
-        <div className="-mx-5 overflow-x-auto">
-          <table className="tbl tight">
+        <div className="relative -mx-5 overflow-x-auto">
+          <table className="tbl tight sticky-first">
             <thead>
               <tr>
-                <th>Holder</th>
-                <th>Shares</th>
-                <th><Hint label="Share of all the company's shares"><span className="cursor-help">Of company</span></Hint></th>
-                <th>Value</th>
-                <th><Hint label="Shares now against their report before"><span className="cursor-help">Change</span></Hint></th>
-                <th>Reported</th>
+                {sorter.th('holder', 'Holder', { left: true })}
+                {sorter.th('shares', 'Shares')}
+                {sorter.th('pct', 'Of company', { tip: "Share of all the company's shares" })}
+                {sorter.th('value', 'Value', { className: 'max-2xl:hidden' })}
+                {sorter.th('change', 'Change', { tip: 'Shares now against their report before' })}
+                {sorter.th('date', 'Reported')}
               </tr>
             </thead>
             <tbody>
               {top.map((h) => (
                 <tr key={h.holder}>
-                  <td className="max-w-[220px] truncate">{h.holder}</td>
+                  <td className="max-w-[150px] truncate text-left! sm:max-w-[220px]" title={h.holder}>{h.holder}</td>
                   <td>{shares(h.shares)}</td>
                   <td>{pct(h.pct, 2)}</td>
-                  <td>{usd(h.value)}</td>
+                  <td className="max-2xl:hidden">{usd(h.value)}</td>
                   <td className={tone(h.change)}>{h.change == null ? '–' : pctSigned(h.change, 1)}</td>
                   <td className="whitespace-nowrap text-muted-foreground">{day(h.date)}</td>
                 </tr>
@@ -340,6 +356,55 @@ function TopHolders({ y, loading }: { y?: InvestorData['yahoo']; loading: boolea
         </div>
       )}
       <p className="mt-3 text-xs text-muted-foreground">From Yahoo, based on the holders' 13F reports.{y?.stale ? ' Yahoo could not be reached: the last stored list.' : ''}</p>
+    </Card>
+  )
+}
+
+// ------------------------------------------------------------------------------------------------ ETFs that hold it
+type HeldByData = { etfs: { ticker: string; name: string | null; weight: number }[] }
+function HeldBy({ t }: { t: string }) {
+  const q = useQuery({ queryKey: ['company', t, 'held-by', 25], queryFn: () => api.get<HeldByData>(`/api/held-by/${t}?limit=25`), retry: false, staleTime: 30 * 60_000 })
+  const sorter = useSortPref('own_etf_sort', 'weight:desc', ['ticker'])
+  const csvExport = useCsvExport()
+  const etfs = sorter.sort(q.data?.etfs ?? [], (e, k) => (k === 'ticker' ? e.ticker : e.weight))
+  const max = Math.max(0.0001, ...etfs.map((e) => e.weight))
+  return (
+    <Card className="min-w-0 p-5">
+      <H2 side={etfs.length ? <Button size="sm" onClick={() => void csvExport(`${t} held by ETFs`, ['ETF', 'Name', 'Weight'], etfs.map((e) => [e.ticker, e.name, (e.weight * 100).toFixed(2) + '%']))}><Download /> CSV</Button> : null}>Held by ETFs</H2>
+      {!etfs.length ? (
+        <Empty>{q.isLoading ? 'Loading…' : q.isError ? 'Could not load the ETFs.' : `None of the ETFs in Tenkra holds ${t}.`}</Empty>
+      ) : (
+        <div className="relative -mx-5 overflow-x-auto">
+          <table className="tbl tight">
+            <thead>
+              <tr>
+                {sorter.th('ticker', 'ETF', { left: true })}
+                {sorter.th('weight', 'Weight', { tip: `${t} as a share of the fund` })}
+              </tr>
+            </thead>
+            <tbody>
+              {etfs.map((e) => (
+                <tr key={e.ticker}>
+                  <td className="text-left!">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Logo t={e.ticker} size={18} keep />
+                      <TickerHover t={e.ticker}><Link to={`/etf/${e.ticker}`} className="w-11 shrink-0 font-semibold hover:underline">{e.ticker}</Link></TickerHover>
+                      <span className="max-w-[140px] truncate text-muted-foreground sm:max-w-[260px]" title={e.name ?? ''}>{e.name}</span>
+                    </span>
+                  </td>
+                  <td className="w-[45%]">
+                    <span className="flex items-center justify-end gap-2">
+                      <span className="h-1.5 max-w-[160px] flex-1 overflow-hidden rounded-full bg-secondary" aria-hidden><span className="block h-full rounded-full bg-primary/70" style={{ width: `${(e.weight / max) * 100}%` }} /></span>
+                      <span className="num w-14 text-right">{(e.weight * 100).toFixed(2)}%</span>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-muted-foreground">From the ETFs' own holdings files (SEC N-PORT and fund sites) that Tenkra loads; biggest weight first.</p>
     </Card>
   )
 }
