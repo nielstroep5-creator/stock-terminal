@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
@@ -24,9 +24,13 @@ function TabMenu({ tab, active }: { tab: Tab; active: boolean }) {
             <DropdownMenu.Item
               key={m.label}
               onSelect={m.onSelect}
-              className={cn('flex cursor-pointer items-center rounded-md px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground', m.current && 'font-semibold')}
+              className={cn(
+                'flex cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-[13px] outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground',
+                m.current ? 'bg-primary/10 font-semibold text-primary' : 'text-muted-foreground',
+              )}
             >
-              {m.label}
+              <span>{m.label}</span>
+              {m.current && <Check className="size-3.5 shrink-0 text-primary" />}
             </DropdownMenu.Item>
           ))}
         </DropdownMenu.Content>
