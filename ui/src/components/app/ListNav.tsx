@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Hint } from '@/components/ui/tooltip'
@@ -40,12 +40,20 @@ export function ListNav({ t }: { t: string }) {
       ) : (
         <span className="w-7" />
       )}
-      <span className="num px-1">
-        {pos.i + 1} of {pos.n} in{' '}
-        <Link to={pos.from} className="font-medium text-foreground hover:underline">
-          {pos.label}
+      {pos.back ? (
+        // "← Back to screen (12 of 90)": the screen's address, so its filters, sort and scroll come back
+        <Link to={pos.from} className={btn + ' text-foreground'}>
+          <ArrowLeft className="size-3.5" />
+          {pos.back} <span className="num font-normal text-muted-foreground">({pos.i + 1} of {pos.n})</span>
         </Link>
-      </span>
+      ) : (
+        <span className="num px-1">
+          {pos.i + 1} of {pos.n} in{' '}
+          <Link to={pos.from} className="font-medium text-foreground hover:underline">
+            {pos.label}
+          </Link>
+        </span>
+      )}
       {pos.next && (
         <Hint label={single ? 'Next ( ] )' : 'Next'}>
           <Link to={itemPath(pos.next)} className={btn} aria-label={`Next: ${pos.next.t}`}>
