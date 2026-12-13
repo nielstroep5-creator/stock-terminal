@@ -10,5 +10,4 @@ Example:
 
 ## Now
 - Claude (part 22): Tenkra blueprint Wave 2: ETFs and Earnings calendar (PR next), then personal and utility pages: Watchlist, Portfolio, Tax, Alerts, Settings, Data health (ui/src/pages/Etf.tsx, etf/, Earnings.tsx, Watchlist, Portfolio, Tax, Alerts, Settings, DataHealth) - since 2026-12-12
-- Niels / Antigravity: Tenkra UI polish pass — bundle code-splitting, Vitest math tests, remaining chart exports, live browser audit (ui/, stockterminal/app/static/new/) - since 2026-12-13
 
