@@ -9,5 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Claude (part 22): Tenkra blueprint Wave 2: ETFs and Earnings calendar (PR next), then personal and utility pages: Watchlist, Portfolio, Tax, Alerts, Settings, Data health (ui/src/pages/Etf.tsx, etf/, Earnings.tsx, Watchlist, Portfolio, Tax, Alerts, Settings, DataHealth) - since 2026-12-12
 
