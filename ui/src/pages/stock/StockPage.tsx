@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { LiveHealth } from '@/components/app/LiveHealth'
 import { CalendarDays, ChartLine, House, Loader2, Plus, RefreshCw, Search, SearchX } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TrackRecent } from '@/lib/recent'
@@ -292,7 +293,10 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
             <div className="mt-2.5 flex flex-wrap items-stretch gap-x-5 gap-y-3">
               <div ref={priceRef} className="flex flex-col gap-0.5">
                 {priceLine(true)}
-                <span className="text-xs text-muted-foreground">{when}{when ? ' · ' : ''}USD</span>
+                <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                  <span>{when}{when ? ' · ' : ''}USD</span>
+                  <LiveHealth regTime={reg?.time} extTime={info.quote?.extended?.time} failing={live.isError} />
+                </span>
               </div>
               {ext ? (
                 <div className="sm:border-l sm:pl-5">
@@ -307,7 +311,7 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
         <div className="flex flex-col items-end gap-1.5 max-lg:col-span-2 max-lg:items-start">
           <div className="flex flex-wrap items-center gap-2">
             {/* always there (invisible until the live price came), so the buttons don't move */}
-            <span className={cn('text-xs text-muted-foreground', mins === null && 'invisible max-lg:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
+            <span className={cn('text-xs text-muted-foreground max-sm:hidden', mins === null && 'invisible max-lg:hidden')}>{mins === null || mins < 1 ? 'Updated just now' : mins < 60 ? `Updated ${mins}m ago` : `Updated ${Math.floor(mins / 60)}h ago`}</span>
             {(!isCloud || isAdmin) && (
               <Hint label="Refresh: live price, prices, valuation and analyst data">
                 <Button size="icon" aria-label="Refresh" className="size-10 md:size-8" disabled={busy} onClick={() => void refresh(t, true)}>
@@ -322,7 +326,7 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
             <Button asChild className="h-10 px-3.5 md:h-8 md:px-3">
               <Link to={`/compare?t=${t}`}>
                 <ChartLine />
-                Compare
+                <span className="max-sm:sr-only">Compare</span>
               </Link>
             </Button>
           </div>

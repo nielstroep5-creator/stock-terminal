@@ -1,4 +1,4 @@
-import { Moon, Sunrise, Sunset } from 'lucide-react'
+import { Moon, MoonStar, Sunrise } from 'lucide-react'
 import { Hint } from '@/components/ui/tooltip'
 import { ChangePill } from '@/components/ui/pill'
 import { money, pctSigned, tone } from '@/lib/format'
@@ -7,13 +7,14 @@ import { cn } from '@/lib/utils'
 export type Ext = { session: 'pre' | 'post' | 'overnight'; price: number; change?: number | null; change_pct: number | null; time?: number | null; live?: boolean }
 
 export const EXT_LABEL = { pre: 'Pre-market', post: 'After hours', overnight: 'Overnight' } as const
-export const EXT_ICON = { pre: Sunrise, post: Sunset, overnight: Moon } as const
-export const EXT_TINT = { pre: 'text-amber-500 dark:text-amber-400', post: 'text-orange-500 dark:text-orange-400', overnight: 'text-indigo-500 dark:text-indigo-300' } as const
+// sunrise only before the open; after the close it is a moon (a sunset glyph read as a sunrise), overnight a moon with a star
+export const EXT_ICON = { pre: Sunrise, post: Moon, overnight: MoonStar } as const
+export const EXT_TINT = { pre: 'text-amber-500 dark:text-amber-400', post: 'text-indigo-500 dark:text-indigo-300', overnight: 'text-indigo-500 dark:text-indigo-300' } as const
 export const etTime = (s: number) => new Date(s * 1000).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET'
 export const etDay = (s: number) => new Date(s * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' })
 
 /**
- * Pre-market, after-hours or overnight price with a sunrise / sunset / moon icon. Used under the big price on the
+ * Pre-market, after-hours or overnight price with a sunrise / moon / moon-and-star icon. Used under the big price on the
  * stock and ETF pages, and (compact: no dollar change, no time) on the Home market cards.
  */
 export function ExtendedPrice({ ext, compact = false, plain = false, block = false }: { ext: Ext; compact?: boolean; plain?: boolean; block?: boolean }) {

@@ -278,6 +278,26 @@
   text-align: left;
 }
 
+/* Financial statements (blueprint §4.2): a two-row sticky header (fiscal label over the period-end date), bold
+   totals with a rule above, indented lighter growth / margin lines, a full-row hover band and keyboard row focus. */
+.tbl.sticky-head thead tr.ends th {
+  top: var(--row-h);
+  height: calc(var(--row-h) - 6px);
+  font-size: 11px;
+}
+.tbl.sticky-head thead tr:first-child th {
+  box-shadow: none;
+}
+.tbl.fin thead tr:first-child th {
+  border-bottom: 0;
+}
+.tbl.fin tbody tr.subtotal > td {
+  border-top: 1px solid color-mix(in srgb, var(--foreground) 22%, transparent);
+}
+.tbl.fin tbody tr.derived > td {
+  height: calc(var(--row-h) - 6px);
+}
+
 /* Number cells for any table (also outside .tbl): right-aligned, same digit width, no wrapping.
    fin-cell-sticky keeps the first column (metric or ticker) in view while the table scrolls sideways. */
 .fin-cell {

@@ -1,29 +1,34 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, CalendarDays, ChartLine, CircleAlert, Flag, Info, Target, TrendingUp } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ArrowRight, CalendarDays, ChartLine, CircleAlert, Ellipsis, Flag, Info, Target, TrendingUp } from 'lucide-react'
+import { Suspense, lazy, useMemo, useState } from 'react'
 import type React from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
-import { EChart, baseOption, echarts, useChartColors } from '@/components/chart/EChart'
+import { useChartColors } from '@/components/chart/EChart'
+import type { ChartColors } from '@/components/chart/EChart'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
 import { ChangePill } from '@/components/ui/pill'
 import { Segmented } from '@/components/ui/segmented'
 import { IconToggle } from '@/components/ui/toggle'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
-import { big, dateAxis, day, fmt, money, niceName, pctSigned, signed, tone } from '@/lib/format'
+import { big, day, fmt, money, niceName, pctSigned, signed, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import type { AccuracyItem, ChartEvents, CompanyInfo, McapCheck, Peer, Peers, Prices, Range52, Row, Statements } from '@/pages/stock/types'
 import { Logo } from '@/components/app/Logo'
 import { ChartSkeleton } from '@/components/app/Skeleton'
+import { Term } from '@/components/app/Term'
 import { AiOverview } from '@/components/app/AiOverview'
 import { NewsCard } from '@/components/app/News'
 import { IndustryRankCard, sectorPath } from '@/components/app/IndustryRank'
-import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
-import { crosshair, lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
+import type { HistoryData } from '@/pages/stock/EarningsHistory'
+import { intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
+import type { IntradayData } from '@/components/app/Intraday'
+import { latestPrice } from '@/lib/latest'
 import type { Latest } from '@/lib/latest'
 
 type Range = Settings['price_range']
@@ -65,6 +70,121 @@ function H2({ children }: { children: ReactNode }) {
 }
 
 /* ------------------------------------------------------------------ price chart */
+const LwPriceChart = lazy(() => import('@/components/chart/LwPriceChart'))
+type LwProps = import('@/components/chart/LwPriceChart').LwProps
+
+/** Daily data for the Lightweight chart: the range cut, the newest price on the end, volume, E / D / S markers. */
+function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: { candles: boolean; latest?: Latest | null; other?: Prices; vs: string; ev?: ChartEvents; showEv: boolean }): LwProps | null {
+  if (!all.dates.length) return null
+  const since = sinceDate(range, all.dates[all.dates.length - 1])
+  const i0 = Math.max(0, all.dates.findIndex((d) => d >= since))
+  const dates = all.dates.slice(i0)
+  const close = all.close.slice(i0)
+  const other = opts.other
+  if (other?.dates.length) {
+    // both lines from 0% on the first day of the range, so you see which did better
+    const at = new Map(other.dates.map((d, i) => [d, other.close[i]]))
+    let base: number | undefined
+    const theirs = dates.flatMap((d) => {
+      const v = at.get(d)
+      if (v === undefined) return []
+      base ??= v
+      return [{ time: d, value: v / base - 1 }]
+    })
+    return {
+      percent: true,
+      lines: [
+        { name: t, color: c.primary, main: true, data: dates.map((d, i) => ({ time: d, value: close[i] / close[0] - 1 })) },
+        { name: opts.vs, color: c.muted, data: theirs },
+      ],
+    }
+  }
+  // the newest price (live, after hours, pre-market) on the end of the line: today's close replaced, or a day added
+  let last: { time: string; value: number } | null = null
+  let lastLabel: string | undefined
+  if (opts.latest && !opts.candles) {
+    const d = opts.latest.date.slice(0, 10)
+    if (d >= dates[dates.length - 1]) {
+      last = { time: d, value: opts.latest.price }
+      lastLabel = opts.latest.label
+    }
+  }
+  const pts = dates.map((d, i) => ({ time: d, value: close[i] }))
+  if (last) {
+    if (pts[pts.length - 1].time === last.time) pts[pts.length - 1] = last
+    else pts.push(last)
+  }
+  const col = pts[pts.length - 1].value >= pts[0].value ? c.up : c.down
+  const vol = all.volume?.slice(i0)
+  const volume = vol?.some((v) => v) ? dates.flatMap((d, i) => (vol![i] ? [{ time: d, value: vol![i] as number, up: i === 0 || close[i] >= close[i - 1] }] : [])) : undefined
+  const ohlc = opts.candles && all.open && all.high && all.low
+  const candles = ohlc
+    ? dates.map((d, k) => {
+        const j = i0 + k
+        const cl = close[k]
+        const op = all.open![j] ?? cl
+        return { time: d, open: op, close: cl, low: all.low![j] ?? Math.min(op, cl), high: all.high![j] ?? Math.max(op, cl) }
+      })
+    : undefined
+  // E on the day results were filed, D on each ex-dividend date, S on a split; one marker a day (the chart needs a bar)
+  const markers: LwProps['markers'] = []
+  if (opts.showEv && opts.ev && dates.length <= 1300) {
+    const have = new Set(dates)
+    const onBar = (d: string) => dates.find((x) => x >= d)
+    const add = (d: string, m: Omit<NonNullable<LwProps['markers']>[number], 'time'>) => {
+      const bar = have.has(d) ? d : onBar(d)
+      if (bar && d >= dates[0]) markers.push({ time: bar, ...m })
+    }
+    for (const e of opts.ev.earnings) add(e.date, { letter: 'E', title: `Results filed (${e.form})`, text: `${day(e.date)} · period ending ${e.period ? day(e.period) : '–'}${e.eps != null ? ` · EPS ${fmt(e.eps, 'usdps')}` : ''}` })
+    for (const x of opts.ev.dividends) add(x.date, { letter: 'D', title: 'Dividend', text: `Ex-date ${day(x.date)} · ${money(x.amount)} per share` })
+    for (const s of opts.ev.splits ?? []) add(s.date, { letter: 'S', title: 'Stock split', text: `${day(s.date)} · ${s.ratio && s.ratio >= 1 ? `${+s.ratio.toFixed(2)}-for-1` : s.ratio ? `1-for-${+(1 / s.ratio).toFixed(2)} (reverse)` : 'ratio unknown'}` })
+    markers.sort((a, b) => String(a.time).localeCompare(String(b.time)))
+    // two events on one bar: keep one marker, both texts in the legend
+    for (let i = markers.length - 1; i > 0; i--) {
+      if (markers[i].time === markers[i - 1].time) {
+        markers[i - 1] = { ...markers[i - 1], text: `${markers[i - 1].text}; ${markers[i].title}: ${markers[i].text}` }
+        markers.splice(i, 1)
+      }
+    }
+  }
+  return { lines: candles ? [] : [{ name: t, color: col, main: true, data: pts }], candles, volume, markers, lastLabel }
+}
+
+/** 1D / 5D for the Lightweight chart: exchange-clock times, the hours outside the session shaded, previous close. */
+function intradayChart(c: ChartColors, t: string, d: IntradayData, vs?: { name: string; data?: IntradayData }): LwProps | null {
+  if (!d.close.length) return null
+  const time = (s: number) => s + d.utc_offset
+  const sessions = d.extended ? d.t.map((s, i) => ({ time: time(s), s: d.session[i] })) : undefined
+  if (vs?.data?.close.length) {
+    const o = vs.data
+    const b0 = d.prev_close ?? d.close[0]
+    const b1 = o.prev_close ?? o.close[0]
+    return {
+      intraday: true, percent: true, sessions,
+      lines: [
+        { name: t, color: c.primary, main: true, data: d.t.map((s, i) => ({ time: time(s), value: d.close[i] / b0 - 1 })) },
+        { name: vs.name, color: c.muted, data: o.t.map((s, i) => ({ time: s + o.utc_offset, value: o.close[i] / b1 - 1 })) },
+      ],
+    }
+  }
+  const base = d.prev_close ?? d.close[0]
+  const col = d.close[d.close.length - 1] >= base ? c.up : c.down
+  return {
+    intraday: true, sessions,
+    lines: [{ name: t, color: col, main: true, data: d.t.map((s, i) => ({ time: time(s), value: d.close[i] })) }],
+    priceLines: d.range === '1D' && d.prev_close ? [{ price: d.prev_close, title: 'Prev close' }] : undefined,
+  }
+}
+
+/** The small attribution the Lightweight Charts licence asks for (Apache-2.0 NOTICE), under the chart. */
+function TradingViewCredit() {
+  return (
+    <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="hover:text-foreground hover:underline">
+      Price chart by TradingView Lightweight Charts™
+    </a>
+  )
+}
+
 function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const { settings, pref, setPref } = useSettings()
   const c = useChartColors()
@@ -75,164 +195,90 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const showEv = pref('ui2', 'price_events', true)
   // "Compare with": the S&P 500 or the Nasdaq 100 on the same chart, both as % change from the start
   const vs = pref('ui2', 'price_vs', 'none') as 'none' | 'SPY' | 'QQQ'
-  const vsPx = useQuery({ queryKey: ['company', vs, 'prices'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vs !== 'none' && vs !== t, retry: false })
+  const vsOn = vs !== 'none' && vs !== t
+  const vsPx = useQuery({ queryKey: ['company', vs, 'prices'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vsOn, retry: false })
   const [hover, setHover] = useState(false)
 
-  // 1D / 5D: minute prices live from Yahoo (the same request as the chart, so asked once)
+  // 1D / 5D: minute prices live from Yahoo (the same request as the header, so asked once)
   const intra = isIntraday(range)
   const iq = useIntraday(t, range)
+  const vq = useIntraday(vs, range, { enabled: intra && vsOn })
   const change = intra ? intradayChange(iq.data) : px.data ? rangeChange(px.data, range, latest?.price) : null
-  const hasEvents = !!ev.data && (ev.data.earnings.length > 0 || ev.data.dividends.length > 0)
+  const hasEvents = !!ev.data && (ev.data.earnings.length > 0 || ev.data.dividends.length > 0 || (ev.data.splits?.length ?? 0) > 0)
 
-  const option = useMemo(() => {
-    if (!px.data?.dates.length) return null
-    const all = px.data
-    const since = sinceDate(range, all.dates[all.dates.length - 1])
-    const i0 = Math.max(0, all.dates.findIndex((d) => d >= since))
-    const other = vs !== 'none' && vs !== t ? vsPx.data : undefined
-    // the line ends on the newest price (after hours, pre-market or live), not on the last stored close
-    const end = !candles && !other?.dates.length ? withLatest(all.dates.slice(i0), all.close.slice(i0), latest) : { dates: all.dates.slice(i0), vals: all.close.slice(i0), added: false }
-    const dates = end.dates
-    const close = end.vals
-    const col = close[close.length - 1] >= close[0] ? c.up : c.down
-    const o = baseOption(c)
-    if (other?.dates.length) {
-      // both lines from 0% on the first day of the range, so you see which did better
-      const at = new Map(other.dates.map((d, i) => [d, other.close[i]]))
-      let base: number | undefined
-      const theirs = dates.map((d) => {
-        const v = at.get(d)
-        if (v === undefined) return null
-        base ??= v
-        return v / base - 1
-      })
-      const mine = close.map((v) => v / close[0] - 1)
-      const fmtP = (x: number) => pctSigned(x)
-      const end = (data: (number | null)[], color: string, name: string) => ({
-        type: 'line', name, data, showSymbol: false, connectNulls: true, lineStyle: { width: name === t ? 1.9 : 1.5, color }, itemStyle: { color },
-        endLabel: { show: true, formatter: () => `${name} ${fmtP(data.filter((x): x is number => x !== null).pop() ?? 0)}`, color: '#fff', backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 },
-      })
-      return {
-        ...o,
-        grid: { left: 4, right: 96, top: 14, bottom: 0, containLabel: true },
-        xAxis: { ...o.xAxis, type: 'category', data: dates, boundaryGap: false, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(dates) } },
-        yAxis: { ...o.yAxis, position: 'right', axisLabel: { ...o.yAxis.axisLabel, formatter: (x: number) => pctSigned(x, 0) } },
-        tooltip: { ...o.tooltip, valueFormatter: (x: number) => fmtP(x) },
-        series: [end(mine, c.primary, t), end(theirs, c.muted, vs)],
-      }
-    }
+  const props = useMemo(() => {
+    if (intra) return iq.data ? intradayChart(c, t, iq.data, vsOn ? { name: vs, data: vq.data } : undefined) : null
+    return px.data ? dailyChart(c, t, px.data, range, { candles, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv }) : null
+  }, [intra, iq.data, vq.data, px.data, vsPx.data, ev.data, c, t, vs, vsOn, range, candles, latest, showEv])
 
-    // E on the day results were filed, D on each ex-dividend date; too many to read beyond about 5 years
-    const marks: object[] = []
-    if (showEv && ev.data && dates.length <= 1300) {
-      const at = (d: string) => {
-        let lo = 0
-        let hi = dates.length
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1
-          if (dates[mid] < d) lo = mid + 1
-          else hi = mid
-        }
-        return lo < dates.length ? lo : -1
-      }
-      for (const e of ev.data.earnings) {
-        const i = e.date < dates[0] ? -1 : at(e.date)
-        if (i < 0) continue
-        marks.push({
-          coord: [i, close[i]], letter: 'E', symbol: 'pin', symbolSize: 22, itemStyle: { color: c.primary },
-          tip: `<b>Results filed (${e.form})</b><br>${day(e.date)} · period ending ${e.period ?? '–'}${e.eps !== null && e.eps !== undefined ? `<br>EPS ${fmt(e.eps, 'usdps')}` : ''}`,
-        })
-      }
-      for (const d of ev.data.dividends) {
-        const i = d.date < dates[0] ? -1 : at(d.date)
-        if (i < 0) continue
-        marks.push({
-          coord: [i, close[i]], letter: 'D', symbol: 'circle', symbolSize: 13, symbolOffset: [0, 14], itemStyle: { color: c.up },
-          tip: `<b>Dividend</b><br>ex-date ${day(d.date)} · ${money(d.amount)} per share`,
-        })
-      }
-    }
-    // candlesticks (a setting): open, close, low, high per day; a day without them falls back to its close
-    const ohlc = candles && all.open && all.high && all.low
-    const candleData = ohlc
-      ? close.map((cl, k) => {
-          const j = i0 + k
-          const op = all.open![j] ?? cl
-          return [op, cl, all.low![j] ?? Math.min(op, cl), all.high![j] ?? Math.max(op, cl)]
-        })
-      : null
-    return {
-      ...o,
-      grid: { left: 4, right: candleData ? 4 : 36, top: 14, bottom: 0, containLabel: true },
-      xAxis: { ...o.xAxis, type: 'category', data: dates, boundaryGap: !!candleData, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(dates) } },
-      yAxis: { ...o.yAxis, position: 'right', scale: true },
-      tooltip: candleData
-        ? { ...o.tooltip, formatter: (p: { dataIndex: number }[]) => { const d = candleData[p[0].dataIndex]; return `${day(dates[p[0].dataIndex])}<br>Open <b>${money(d[0])}</b> · Close <b>${money(d[1])}</b><br>Low <b>${money(d[2])}</b> · High <b>${money(d[3])}</b>` } }
-        : {
-            ...o.tooltip,
-            axisPointer: crosshair(c, (v) => (end.added && v === dates[dates.length - 1] ? latest!.label.split(',')[0] : day(String(v))), (v) => v.toFixed(2)),
-            formatter: (p: { dataIndex: number; value: number }[]) => {
-              const i = p[0].dataIndex
-              return `${end.added && i === dates.length - 1 ? latest!.label : day(dates[i])}<br><b>${money(p[0].value)}</b>`
-            },
-          },
-      series: [
-        candleData ? {
-          type: 'candlestick', data: candleData, barMaxWidth: 10,
-          itemStyle: { color: c.up, color0: c.down, borderColor: c.up, borderColor0: c.down },
-          markPoint: {
-            data: marks.map((mk) => ({ ...mk, coord: [(mk as { coord: number[] }).coord[0], candleData[(mk as { coord: number[] }).coord[0]][3]] })), animation: false,
-            label: { show: true, fontSize: 9, fontWeight: 600, color: '#fff', formatter: (p: { data: { letter: string } }) => p.data.letter },
-            tooltip: { show: true, trigger: 'item', formatter: (p: { data: { tip: string } }) => p.data.tip },
-          },
-        } : {
-          type: 'line', data: close, showSymbol: false, lineStyle: { width: 1.7, color: col }, itemStyle: { color: col },
-          areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: col + '30' }, { offset: 1, color: col + '00' }]) },
-          markLine: lastPriceLine(c, close[close.length - 1], close[close.length - 1].toFixed(2)),
-          markPoint: {
-            data: marks, animation: false,
-            label: { show: true, fontSize: 9, fontWeight: 600, color: '#fff', formatter: (p: { data: { letter: string } }) => p.data.letter },
-            tooltip: { show: true, trigger: 'item', formatter: (p: { data: { tip: string } }) => p.data.tip },
-          },
-        },
-      ],
-    }
-  }, [px.data, ev.data, range, showEv, c, vs, vsPx.data, t, candles, latest])
+  const options = (
+    <>
+      <Segmented
+        label="Compare with"
+        value={vs}
+        onChange={(v) => setPref('ui2', 'price_vs', v)}
+        options={[
+          { value: 'none', label: 'Price', hint: 'The share price' },
+          { value: 'SPY', label: 'vs S&P 500', hint: 'Both as % change from the start of the range: this company and the S&P 500 (SPY)' },
+          { value: 'QQQ', label: 'vs Nasdaq', hint: 'Both as % change from the start of the range: this company and the Nasdaq 100 (QQQ)' },
+        ]}
+      />
+      {hasEvents && vs === 'none' && !intra && (
+        <IconToggle on={showEv} onChange={(v) => setPref('ui2', 'price_events', v)} label="Earnings (E), dividends (D) and splits (S) on the chart" text="Events">
+          <Flag />
+        </IconToggle>
+      )}
+      <Hint label="Compare the price with another company">
+        <Button asChild size="icon" aria-label="Compare the price with another company">
+          <Link to={`/compare?t=${t}&v=price&r=${range}`}>
+            <ChartLine />
+          </Link>
+        </Button>
+      </Hint>
+    </>
+  )
 
+  const loading = intra ? iq.isLoading : px.isLoading
   return (
-    <Card className="flex min-w-0 flex-col gap-3 p-card" >
-      <div className="flex flex-wrap items-center gap-2" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-        <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-10 min-w-[38px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" />
+    <Card className="flex min-w-0 flex-col gap-3 p-card">
+      <div className="flex flex-wrap items-center gap-2 max-sm:flex-nowrap" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+        <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-11 min-w-[40px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" className="max-sm:min-w-0 max-sm:flex-1 max-sm:overflow-x-auto" />
         {(settings.range_change === 'always' || hover) && (
-          <ChangePill value={change} arrow={false}>
+          <ChangePill value={change} arrow={false} className="max-sm:hidden">
             {pctSigned(change)} {RANGES.find(([k]) => k === range)?.[2]}
           </ChangePill>
         )}
-        <div className="grow" />
-        <Segmented
-          label="Compare with"
-          value={vs}
-          onChange={(v) => setPref('ui2', 'price_vs', v)}
-          options={[
-            { value: 'none', label: 'Price', hint: 'The share price' },
-            { value: 'SPY', label: 'vs S&P 500', hint: 'Both as % change from the start of the range: this company and the S&P 500 (SPY)' },
-            { value: 'QQQ', label: 'vs Nasdaq', hint: 'Both as % change from the start of the range: this company and the Nasdaq 100 (QQQ)' },
-          ]}
-        />
-        {hasEvents && vs === 'none' && !intra && (
-          <IconToggle on={showEv} onChange={(v) => setPref('ui2', 'price_events', v)} label="Earnings (E) and dividends (D) on the chart" text="Events">
-            <Flag />
-          </IconToggle>
-        )}
-        <Hint label="Compare the price with another company">
-          <Button asChild size="icon" aria-label="Compare the price with another company">
-            <Link to={`/compare?t=${t}&v=price&r=${range}`}>
-              <ChartLine />
-            </Link>
-          </Button>
-        </Hint>
+        <div className="grow max-sm:hidden" />
+        <div className="hidden items-center gap-2 sm:flex">{options}</div>
+        {/* phones: the chart's settings behind one button, so the key numbers come right after the chart */}
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="icon" className="size-11 shrink-0 sm:hidden" aria-label="Chart options">
+              <Ellipsis />
+            </Button>
+          </PopoverTrigger>
+          {/* focus stays on the menu itself, not its first control: that focus popped the first control's tooltip
+              ("The share price") over the menu on phones. Tab still walks into the controls. */}
+          <PopoverContent tabIndex={-1} className="flex w-auto flex-col items-start gap-2 p-3 outline-none" onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus() }}>{options}</PopoverContent>
+        </Popover>
       </div>
-      {intra ? <IntradayChart symbol={t} range={range} vs={vs !== 'none' ? vs : undefined} className="h-auto min-h-[320px] flex-1" /> : option ? <EChart option={option} className="h-auto min-h-[320px] flex-1" /> : px.isLoading ? <ChartSkeleton label="Loading prices…" className="h-[320px] flex-1" /> : <div className="flex h-[320px] items-center justify-center text-muted-foreground">No prices for this company.</div>}
+      {props ? (
+        <Suspense fallback={<ChartSkeleton label="Loading the chart…" className="h-[320px] flex-1" />}>
+          <LwPriceChart {...props} className="h-[230px] min-h-0 sm:h-auto sm:min-h-[320px] sm:flex-1" />
+        </Suspense>
+      ) : loading ? (
+        <ChartSkeleton label="Loading prices…" className="h-[320px] flex-1" />
+      ) : (
+        <div className="flex h-[320px] items-center justify-center px-4 text-center text-muted-foreground">
+          {intra ? 'Live prices are not available right now. The longer ranges show the stored history.' : 'No prices for this company.'}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        <span className="max-sm:hidden">
+          {intra && iq.data ? `Times in ${iq.data.tz}.${iq.data.extended ? ' Shaded: pre-market, after hours and overnight.' : ''}${range === '1D' ? ' Dotted line: previous close. Updates every minute.' : ''}` : !intra && hasEvents && showEv && vs === 'none' ? 'E results filed · D ex-dividend · S stock split' : ''}
+        </span>
+        <TradingViewCredit />
+      </div>
     </Card>
   )
 }
@@ -260,15 +306,14 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   const m = info.metrics ?? {}
   const b = info.balance ?? {}
   const a = info.analyst
+  const T = (k: string, label?: string) => <Term k={k}>{label}</Term>
   const col = (x: number | null | undefined, text: string) => <span className={tone(x)}>{text}</span>
   // more cash than debt: "Net cash" in green; more debt: "Net debt" with the amount (no minus sign to puzzle over)
   const netCash = (x: number | null | undefined): Stat =>
-    x === undefined || x === null
-      ? ['Net cash', '–']
-      : [<Hint key="n" label="Cash and short-term investments minus all debt. The Screener and Compare call it Net cash (debt), with net debt as a negative number."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">{x >= 0 ? 'Net cash' : 'Net debt'}</span></Hint>, <span className={x >= 0 ? 'text-up' : ''}>{big(Math.abs(x))}</span>]
+    x === undefined || x === null ? [T('net_cash', 'Net cash'), '–'] : [T('net_cash', x >= 0 ? 'Net cash' : 'Net debt'), <span className={x >= 0 ? 'text-up' : ''}>{big(Math.abs(x))}</span>]
   const warn = mcapWarnText(info.mcap_check ?? null)
   const mcap: Stat = [
-    'Market cap',
+    T('market_cap'),
     <span className="inline-flex items-center gap-1" key="m">
       {v.market_cap ? big(v.market_cap) : '–'}
       {info.valuation_stale && (
@@ -284,17 +329,20 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
     </span>,
   ]
   const divYield: Stat = [
-    <Hint key="dy" label={`Forward: the latest regular dividend x payments a year / price.${v.dividend_yield_ttm ? ` Last 12 months: ${fmt(v.dividend_yield_ttm, 'pct2')}.` : ''}`}>
-      <span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Dividend yield (fwd)</span>
-    </Hint>,
-    v.dividend_yield === 0 || v.dividend_yield == null ? <span className="text-muted-foreground">No dividend</span> : fmt(v.dividend_yield, 'pct2'),
+    T('div_yield'),
+    v.dividend_yield === 0 || v.dividend_yield == null ? <span className="text-muted-foreground">No dividend</span> : (
+      <span title={v.dividend_yield_ttm ? `Last 12 months: ${fmt(v.dividend_yield_ttm, 'pct2')}` : undefined}>{fmt(v.dividend_yield, 'pct2')}</span>
+    ),
   ]
-  const beta: Stat = ['Beta', c.beta ? c.beta.toFixed(2) : '–']
-  const fwd: Stat[] = a ? [['Forward P/E', fmt(a.forward_pe, 'x')], ['PEG ratio', fmt(a.peg, 'x', { noX: true })]] : []
+  const beta: Stat = [T('beta'), c.beta ? c.beta.toFixed(2) : '–']
+  const fwd: Stat[] = a ? [[T('fwd_pe'), fmt(a.forward_pe, 'x')], [T('peg'), fmt(a.peg, 'x', { noX: true })]] : []
   const signedUsd = (x: number | null | undefined) => (typeof x === 'number' && !Number.isNaN(x) ? (x < 0 ? '−' + money(-x) : money(x)) : '–')
-  const estGrowth: Stat[] = a ? [[`EPS growth ${a.next_fy ?? 'next year'} (est.)`, col(a.eps_growth_next, pctSigned(a.eps_growth_next, 1))]] : []
-  const revGrowth: Stat = ['Revenue growth (TTM)', col(m.revenue_yoy, pctSigned(m.revenue_yoy, 1))]
-  const common: Stat[] = [['Net income (TTM)', ttm.net_income ? big(ttm.net_income) : '–'], ['EPS (TTM)', signedUsd(ttm.eps_diluted)]]
+  const estGrowth: Stat[] = a ? [[T('eps_growth_est', `EPS growth ${a.next_fy ?? 'next year'} (est.)`), col(a.eps_growth_next, pctSigned(a.eps_growth_next, 1))]] : []
+  const revGrowth: Stat = [T('rev_growth'), col(m.revenue_yoy, pctSigned(m.revenue_yoy, 1))]
+  const common: Stat[] = [[T('net_income'), ttm.net_income ? big(ttm.net_income) : '–'], [T('eps'), signedUsd(ttm.eps_diluted)]]
+  const revenue: Stat = [T('revenue'), ttm.revenue ? big(ttm.revenue) : '–']
+  const fcf: Stat = [T('fcf'), ttm.fcf ? big(ttm.fcf) : '–']
+  const margins: Stat[] = [[T('gross_margin'), fmt(m.gross_margin, 'pct')], [T('operating_margin'), fmt(m.operating_margin, 'pct')], [T('roic'), fmt(m.roic, 'pct')]]
 
   const pFfo = v.p_ffo_ttm ?? v.p_ffo ?? m.p_ffo ?? null
   const ffoPerShare = ttm.ffo_per_share ?? m.ffo_per_share ?? (v.close && pFfo && pFfo > 0 ? v.close / pFfo : null)
@@ -309,50 +357,50 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
   if (info.is_bank) {
     const ptbv = v.close && (m.tangible_book_value_per_share ?? 0) > 0 ? v.close / (m.tangible_book_value_per_share as number) : null
     groups = [
-      ['Valuation', [mcap, ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/B', fmt(v.pb, 'x')], ['P/TBV', fmt(ptbv, 'x')], ['P/S (TTM)', fmt(v.ps_ttm, 'x')]]],
-      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ['Net interest income (TTM)', ttm.net_interest_income ? big(ttm.net_interest_income) : '–'], ...common, ['ROE / ROTCE', `${fmt(m.roe, 'pct')} / ${fmt(m.rotce, 'pct')}`], ['Efficiency ratio', fmt(m.efficiency_ratio, 'pct')]]],
+      ['Valuation', [mcap, [T('pe'), fmt(v.pe_ttm, 'x')], ...fwd, [T('pb'), fmt(v.pb, 'x')], [T('ptbv'), fmt(ptbv, 'x')], [T('ps'), fmt(v.ps_ttm, 'x')]]],
+      ['Profitability', [revenue, [T('nii'), ttm.net_interest_income ? big(ttm.net_interest_income) : '–'], ...common, [T('roe_rotce'), `${fmt(m.roe, 'pct')} / ${fmt(m.rotce, 'pct')}`], [T('efficiency'), fmt(m.efficiency_ratio, 'pct')]]],
       ['Growth', [revGrowth, ...estGrowth]],
-      ['Balance and dividend', [['Deposits', b.deposits ? big(b.deposits) : '–'], ['Loans / deposits', fmt(m.loans_to_deposits, 'pct')], divYield, beta]],
+      ['Balance and dividend', [[T('deposits'), b.deposits ? big(b.deposits) : '–'], [T('loans_deposits'), fmt(m.loans_to_deposits, 'pct')], divYield, beta]],
     ]
   } else if (info.is_insurer) {
     groups = [
-      ['Valuation', [mcap, ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/B', fmt(v.pb, 'x')], ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['Book value per share', fmt(m.book_value_per_share, 'usdps')]]],
-      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ['Premiums earned (TTM)', ttm.premiums_earned ? big(ttm.premiums_earned) : '–'], ['Investment income (TTM)', ttm.net_investment_income ? big(ttm.net_investment_income) : '–'], ...common, ['ROE', fmt(m.roe, 'pct')],
+      ['Valuation', [mcap, [T('pe'), fmt(v.pe_ttm, 'x')], ...fwd, [T('pb'), fmt(v.pb, 'x')], [T('ps'), fmt(v.ps_ttm, 'x')], [T('bvps'), fmt(m.book_value_per_share, 'usdps')]]],
+      ['Profitability', [revenue, [T('premiums'), ttm.premiums_earned ? big(ttm.premiums_earned) : '–'], [T('invest_income'), ttm.net_investment_income ? big(ttm.net_investment_income) : '–'], ...common, [T('roe'), fmt(m.roe, 'pct')],
         // the loss ratio only means something for property & casualty insurers (SEC industry 633x / 635x)
-        ...(/^63[35]/.test(String(c.sic ?? '')) ? [[<Hint key="l" label="Claims and losses divided by premiums earned. Lower is better."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Loss ratio</span></Hint>, fmt(m.loss_ratio, 'pct')] as Stat] : [])]],
-      ['Growth', [revGrowth, ['Premium growth (TTM)', col(m.premiums_earned_yoy, pctSigned(m.premiums_earned_yoy, 1))], ...estGrowth]],
+        ...(/^63[35]/.test(String(c.sic ?? '')) ? [[T('loss_ratio'), fmt(m.loss_ratio, 'pct')] as Stat] : [])]],
+      ['Growth', [revGrowth, [T('premium_growth'), col(m.premiums_earned_yoy, pctSigned(m.premiums_earned_yoy, 1))], ...estGrowth]],
       ['Balance and dividend', [divYield, beta]],
     ]
   } else if (isReit) {
-    const pFfoStat: Stat = [
-      <Hint key="pffo" label="Price divided by funds from operations (FFO) per share, last 12 months. For REITs, P/FFO is more meaningful than GAAP P/E because real-estate depreciation depresses net income.">
-        <span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">P/FFO (TTM)</span>
-      </Hint>,
-      fmt(pFfo, 'x'),
-    ]
     groups = [
       ['Valuation', [
         mcap,
-        ['Enterprise value', v.enterprise_value ? big(v.enterprise_value) : '–'],
-        pFfoStat,
-        ...(ffoPerShare != null ? [['FFO / share (TTM)', signedUsd(ffoPerShare)] as Stat] : []),
-        ['P/S (TTM)', fmt(v.ps_ttm, 'x')],
-        ['P/OCF (TTM)', fmt(v.pocf_ttm, 'x')],
-        ['EV/EBITDA', fmt(v.ev_ebitda_ttm, 'x')],
-        ['P/B', fmt(v.pb, 'x')],
-        ...(pFfo == null ? [['P/E (TTM)', fmt(v.pe_ttm, 'x')] as Stat] : []),
+        [T('enterprise_value'), v.enterprise_value ? big(v.enterprise_value) : '–'],
+        [T('p_ffo'), fmt(pFfo, 'x')],
+        ...(ffoPerShare != null ? [[T('ffo_ps'), signedUsd(ffoPerShare)] as Stat] : []),
+        [T('ps'), fmt(v.ps_ttm, 'x')],
+        [T('pocf'), fmt(v.pocf_ttm, 'x')],
+        [T('ev_ebitda'), fmt(v.ev_ebitda_ttm, 'x')],
+        [T('pb'), fmt(v.pb, 'x')],
+        ...(pFfo == null ? [[T('pe'), fmt(v.pe_ttm, 'x')] as Stat] : []),
       ]],
-      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, [<Hint key="fcf" label="Cash from operations minus what was spent on property and equipment, last 12 months. Money from selling equipment is not counted back, so it can be lower than the company's own free cash flow."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Free cash flow (TTM)</span></Hint>, ttm.fcf ? big(ttm.fcf) : '–'] as Stat, ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
-      ['Growth', [revGrowth, ['EPS growth (TTM)', col(m.eps_diluted_yoy, pctSigned(m.eps_diluted_yoy, 1))], ...estGrowth]],
+      ['Profitability', [revenue, ...common, fcf, ...margins]],
+      ['Growth', [revGrowth, [T('eps_growth'), col(m.eps_diluted_yoy, pctSigned(m.eps_diluted_yoy, 1))], ...estGrowth]],
       ['Balance and dividend', [netCash(m.net_cash), divYield, beta]],
     ]
   } else {
     groups = [
-      ['Valuation', [mcap, ['Enterprise value', v.enterprise_value ? big(v.enterprise_value) : '–'], ['P/E (TTM)', fmt(v.pe_ttm, 'x')], ...fwd, ['P/S (TTM)', fmt(v.ps_ttm, 'x')], ['P/FCF (TTM)', fmt(v.pfcf_ttm, 'x')], ['P/OCF (TTM)', fmt(v.pocf_ttm, 'x')], ['EV/EBITDA', fmt(v.ev_ebitda_ttm, 'x')], ['P/B', fmt(v.pb, 'x')]]],
-      ['Profitability', [['Revenue (TTM)', ttm.revenue ? big(ttm.revenue) : '–'], ...common, [<Hint key="fcf" label="Cash from operations minus what was spent on property and equipment, last 12 months. Money from selling equipment is not counted back, so it can be lower than the company's own free cash flow."><span tabIndex={0} className="cursor-help rounded-sm underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">Free cash flow (TTM)</span></Hint>, ttm.fcf ? big(ttm.fcf) : '–'] as Stat, ['Gross margin', fmt(m.gross_margin, 'pct')], ['Operating margin', fmt(m.operating_margin, 'pct')], ['ROIC', fmt(m.roic, 'pct')]]],
-      ['Growth', [revGrowth, ['EPS growth (TTM)', col(m.eps_diluted_yoy, pctSigned(m.eps_diluted_yoy, 1))], ...estGrowth]],
+      ['Valuation', [mcap, [T('enterprise_value'), v.enterprise_value ? big(v.enterprise_value) : '–'], [T('pe'), fmt(v.pe_ttm, 'x')], ...fwd, [T('ps'), fmt(v.ps_ttm, 'x')], [T('pfcf'), fmt(v.pfcf_ttm, 'x')], [T('pocf'), fmt(v.pocf_ttm, 'x')], [T('ev_ebitda'), fmt(v.ev_ebitda_ttm, 'x')], [T('pb'), fmt(v.pb, 'x')]]],
+      ['Profitability', [revenue, ...common, fcf, ...margins]],
+      ['Growth', [revGrowth, [T('eps_growth'), col(m.eps_diluted_yoy, pctSigned(m.eps_diluted_yoy, 1))], ...estGrowth]],
       ['Balance and dividend', [netCash(m.net_cash), divYield, beta]],
     ]
+  }
+  // P/E right after market cap on phones too, so both sit above the fold (blueprint §6.2)
+  if (groups[0][1][1] && groups[0][1].findIndex((s) => isPe(s[0])) > 1) {
+    const i = groups[0][1].findIndex((s) => isPe(s[0]))
+    const [pe] = groups[0][1].splice(i, 1)
+    groups[0][1].splice(1, 0, pe)
   }
 
   return (
@@ -360,18 +408,22 @@ function KeyNumbers({ info }: { info: CompanyInfo }) {
       {groups.map(([title, items]) => (
         <div key={title}>
           <div className="mb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</div>
-          {items.map(([k, val], i) => (
-            <div key={i} className="flex items-baseline justify-between gap-3 border-b border-dashed py-[5px] last:border-0">
-              <span className="text-muted-foreground">{k}</span>
-              <span className="num font-medium whitespace-nowrap">{val}</span>
-            </div>
-          ))}
+          {/* phones: two columns, label over value; wider: one label-value line per number */}
+          <div className="grid grid-cols-2 gap-x-4 sm:block">
+            {items.map(([k, val], i) => (
+              <div key={i} className="flex flex-col border-b border-dashed py-[5px] sm:flex-row sm:items-baseline sm:justify-between sm:gap-3 sm:last:border-0">
+                <span className="text-[12px] text-muted-foreground sm:text-[length:inherit]">{k}</span>
+                <span className="num font-medium whitespace-nowrap">{val}</span>
+              </div>
+            ))}
+          </div>
         </div>
       ))}
       {info.range_52w && info.price ? <Range52Bar r={info.range_52w} price={info.price} /> : null}
     </Card>
   )
 }
+const isPe = (label: ReactNode) => typeof label === 'object' && label !== null && 'props' in label && ['pe', 'p_ffo'].includes((label as { props: { k?: string } }).props.k ?? '')
 
 /* ------------------------------------------------------------------ 52-week range */
 function Range52Bar({ r, price }: { r: Range52; price: number }) {
@@ -381,11 +433,9 @@ function Range52Bar({ r, price }: { r: Range52; price: number }) {
   return (
     <div className="sm:col-span-2">
       <div className="mb-1">
-        <Hint label={`The lowest and highest close of the last 52 weeks${r.since ? ` (prices only since ${day(r.since)})` : ''}, today's price included. The same rule as "From 52W high / low" in the Screener.`}>
-          <span tabIndex={0} className="cursor-help rounded-sm text-[11px] font-semibold tracking-wider text-muted-foreground uppercase underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            52-week range{r.since ? ' (since ' + day(r.since) + ')' : ''}
-          </span>
-        </Hint>
+        <Term k="range52" className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+          52-week range{r.since ? ' (since ' + day(r.since) + ')' : ''}
+        </Term>
       </div>
       <div className="relative my-2.5 h-2 rounded-full bg-muted">
         <div className="absolute inset-y-0 left-0 rounded-full bg-primary/25" style={{ width: `${pos}%` }} />
@@ -446,20 +496,23 @@ function Tiles({ st }: { st: Statements }) {
         const prev = values[values.length - 2]
         const g = last !== null && prev !== null && prev !== undefined && prev > 0 ? last / prev - 1 : null
         return (
-          <Card key={r.key} className="flex items-end justify-between gap-3 p-4">
-            <div className="min-w-0">
-              <div className="flex min-w-0 gap-1 text-xs text-muted-foreground" title={`${r.label} · ${periods[periods.length - 1].label}`}>
-                <span className="truncate">{r.label}</span>
-                <span className="shrink-0">· {periods[periods.length - 1].label}</span>
-              </div>
-              <div className="num mt-0.5 text-xl font-bold tracking-tight">{r.fmt === 'usdps' ? money(last) : '$' + big(last)}</div>
-              <div className={cn('num text-xs font-medium', tone(g))}>{g === null ? ' ' : `${pctSigned(g, 1)} vs. ${periods[periods.length - 2]?.label ?? 'a year earlier'}`}</div>
+          <Card key={r.key} className="flex flex-col gap-0.5 p-4">
+            {/* the label gets the full width (phones had only room for the year, so the label vanished) */}
+            <div className="flex min-w-0 items-baseline justify-between gap-2 text-xs text-muted-foreground" title={`${r.label} · ${periods[periods.length - 1].label}`}>
+              <span className="truncate font-medium">{r.label}</span>
+              <span className="shrink-0 text-[11px]">{periods[periods.length - 1].label}</span>
             </div>
-            <Hint label={`${r.label}, last ${values.length} fiscal years`}>
-              <span>
-                <MiniBars values={values} className="h-10" />
-              </span>
-            </Hint>
+            <div className="flex items-end justify-between gap-3 max-sm:flex-col max-sm:items-stretch max-sm:gap-1.5">
+              <div className="min-w-0">
+                <div className="num text-xl font-bold tracking-tight">{r.fmt === 'usdps' ? money(last) : '$' + big(last)}</div>
+                <div className={cn('num truncate text-xs font-medium', tone(g))}>{g === null ? ' ' : `${pctSigned(g, 1)} vs. ${periods[periods.length - 2]?.label ?? 'a year earlier'}`}</div>
+              </div>
+              <Hint label={`${r.label}, last ${values.length} fiscal years`}>
+                <span className="shrink-0">
+                  <MiniBars values={values} className="h-10 max-sm:h-8" />
+                </span>
+              </Hint>
+            </div>
           </Card>
         )
       })}
@@ -684,9 +737,8 @@ function PeersCard({ t }: { t: string }) {
 }
 
 type ValuationData = { dates: string[]; series: Record<string, (number | null)[]> }
-const BAND_FIELDS: [string, string][] = [['pe_ttm', 'P/E'], ['p_ffo_ttm', 'P/FFO'], ['ps_ttm', 'P/S'], ['pfcf_ttm', 'P/FCF'], ['pocf_ttm', 'P/OCF'], ['ev_ebitda_ttm', 'EV/EBITDA'], ['pb', 'P/B']]
 
-/** Where today's multiples sit in their own 5-year range: "P/E 24x, range 18x to 35x, higher than 62% of days". */
+/** Where today's multiple sits in its own 5-year range (the odd spike left out); null under two years of data. */
 function band(d: ValuationData, key: string) {
   const s = d.series[key]
   const n = d.dates.length
@@ -697,11 +749,14 @@ function band(d: ValuationData, key: string) {
   const xs = s.filter((v, i): v is number => v != null && v > 0 && d.dates[i] >= since).sort((a, b) => a - b)
   // under two years of usable days (e.g. recent losses) is too little to call a range
   if (xs.length < 500) return null
-  const lo = xs[Math.floor(xs.length * 0.02)], hi = xs[Math.ceil(xs.length * 0.98) - 1]   // the odd spike left out
+  const lo = xs[Math.floor(xs.length * 0.02)], hi = xs[Math.ceil(xs.length * 0.98) - 1]
   const med = xs[Math.floor(xs.length / 2)]
   const below = xs.filter((v) => v < now).length / xs.length
   return { now, lo, hi, med, below }
 }
+
+const BAND_TERM: Record<string, string> = { pe_ttm: 'pe', p_ffo_ttm: 'p_ffo', ps_ttm: 'ps', pfcf_ttm: 'pfcf', pocf_ttm: 'pocf', ev_ebitda_ttm: 'ev_ebitda', pb: 'pb' }
+const BAND_FIELDS: [string, string][] = [['pe_ttm', 'P/E'], ['p_ffo_ttm', 'P/FFO'], ['ps_ttm', 'P/S'], ['pfcf_ttm', 'P/FCF'], ['pocf_ttm', 'P/OCF'], ['ev_ebitda_ttm', 'EV/EBITDA'], ['pb', 'P/B']]
 
 function ValuationBand({ t, info }: { t: string; info: CompanyInfo }) {
   const q = useQuery({ queryKey: ['company', t, 'valuation'], queryFn: () => api.get<ValuationData>(`/api/valuation/${t}?live=1`), enabled: info.has_prices, retry: false })
@@ -730,7 +785,7 @@ function ValuationBand({ t, info }: { t: string; info: CompanyInfo }) {
           return (
             <div key={k}>
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-muted-foreground">{label}</span>
+                <span className="text-muted-foreground">{BAND_TERM[k] ? <Term k={BAND_TERM[k]}>{label}</Term> : label}</span>
                 <span className="num font-semibold">{x(now)}</span>
               </div>
               <div className="relative my-2 h-2 rounded-full bg-gradient-to-r from-up/30 via-muted to-down/30">
@@ -824,6 +879,106 @@ function QualityCard({ info }: { info: CompanyInfo }) {
   )
 }
 
+/* ------------------------------------------------------------------ next results */
+function EarningsCard({ t, info }: { t: string; info: CompanyInfo }) {
+  const q = useQuery({ queryKey: ['company', t, 'earnings-history'], queryFn: () => api.get<HistoryData>(`/api/earnings-history/${t}`), retry: false, enabled: info.has_financials })
+  const nxt = q.data?.next ?? (info.analyst?.earnings_upcoming && info.analyst.earnings_date ? { date: info.analyst.earnings_date, time: null, label: null, eps_est: null, revenue_est: null } : null)
+  const last = q.data?.results.find((r) => r.eps_act != null)
+  if (!nxt && !last) return null
+  const days = nxt ? Math.round((+new Date(nxt.date + 'T00:00:00') - +new Date(new Date().toDateString())) / 864e5) : null
+  const when = nxt?.time === 'before' ? 'before the open' : nxt?.time === 'after' ? 'after the close' : nxt?.time === 'during' ? 'during the session' : null
+  return (
+    <Card className="p-card">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <H2>Earnings</H2>
+        <Link to={`/stock/${t}/earnings`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
+          History <ArrowRight className="size-3.5" />
+        </Link>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <div className="text-[12px] text-muted-foreground">Next results{nxt?.label ? ` (${nxt.label})` : ''}</div>
+          {nxt ? (
+            <>
+              <div className="num text-xl font-semibold">{days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days !== null && days > 1 ? `In ${days} days` : day(nxt.date)}</div>
+              <div className="text-[13px] text-muted-foreground">
+                {day(nxt.date)}
+                {when ? `, ${when}` : ''}
+              </div>
+              {nxt.eps_est != null && <div className="mt-1 text-[13px] num">EPS estimate {money(nxt.eps_est)}</div>}
+            </>
+          ) : (
+            <div className="text-muted-foreground">Not announced yet</div>
+          )}
+        </div>
+        {last && (
+          <div>
+            <div className="text-[12px] text-muted-foreground">Last results ({last.label})</div>
+            <div className="num text-xl font-semibold">EPS {money(last.eps_act as number)}</div>
+            {last.eps_pct != null && (
+              <div className="text-[13px] num">
+                <span className={tone(last.eps_pct)}>{pctSigned(last.eps_pct, 1)}</span> <span className="text-muted-foreground">vs estimate ({last.eps_word === 'beat' ? 'beat' : last.eps_word === 'miss' ? 'miss' : 'in line'})</span>
+              </div>
+            )}
+            {last.move != null && (
+              <div className="text-[13px] num text-muted-foreground">
+                Price next day <span className={tone(last.move)}>{pctSigned(last.move, 1)}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+/* ------------------------------------------------------------------ peers and held-by chips */
+type HeldBy = { etfs: { ticker: string; name: string | null; weight: number }[] }
+function ChipsCard({ t }: { t: string }) {
+  const peers = useQuery({ queryKey: ['company', t, 'peers'], queryFn: () => api.get<Peers>(`/api/peers/${t}?live=1`), retry: false })
+  const held = useQuery({ queryKey: ['company', t, 'held-by'], queryFn: () => api.get<HeldBy>(`/api/held-by/${t}`), retry: false, staleTime: 30 * 60_000 })
+  const ps = peers.data?.peers ?? []
+  const es = held.data?.etfs ?? []
+  if (!ps.length && !es.length) return null
+  const chip = 'inline-flex h-8 items-center gap-1.5 rounded-full border bg-background px-2.5 text-[13px] font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11 max-sm:px-3'
+  return (
+    <Card className="space-y-3 p-card">
+      {ps.length > 0 && (
+        <div>
+          <div className="mb-1.5 flex items-baseline justify-between gap-3">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Peers</span>
+            <Link to={`/compare?t=${[t, ...ps.map((p) => p.ticker)].join(',')}`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
+              Compare all <ArrowRight className="size-3.5" />
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {ps.map((p) => (
+              <Link key={p.ticker} to={`/stock/${p.ticker}/overview`} className={chip} title={niceName(p.name)}>
+                <Logo t={p.ticker} size={16} keep />
+                {p.ticker}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+      {es.length > 0 && (
+        <div>
+          <div className="mb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Held by</div>
+          <div className="flex flex-wrap gap-1.5">
+            {es.map((e) => (
+              <Link key={e.ticker} to={`/etf/${e.ticker}`} className={chip} title={e.name ?? e.ticker}>
+                {e.ticker}
+                <span className="num font-normal text-muted-foreground">{(e.weight * 100).toFixed(e.weight >= 0.1 ? 1 : 2)}%</span>
+              </Link>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] text-muted-foreground">Weight of this stock in each fund, from the funds’ latest holdings lists.</p>
+        </div>
+      )}
+    </Card>
+  )
+}
+
 /* ------------------------------------------------------------------ the tab */
 export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
   const st = useQuery({
@@ -836,12 +991,14 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
   const latest = useMemo(() => latestPrice(info.price, info.price_live, ext), [info.price, info.price_live, ext])
   return (
     <>
+      {/* Layer 1: the chart and the key numbers (phones: price, chart, then the numbers) */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         {info.has_prices ? <PriceCard t={t} latest={latest} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
         <KeyNumbers info={info} />
       </div>
-      <AiOverview ticker={t} />
       {st.data && <Tiles st={st.data} />}
+      <AiOverview ticker={t} />
+      {/* Layer 2: valuation snapshot, financial performance, earnings, analysts, peers */}
       {info.has_financials && <ValuationBand t={t} info={info} />}
       {(st.data || info.analyst) && (
         <div className={cn('grid grid-cols-1 gap-4', st.data && info.analyst && 'xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]')}>
@@ -849,7 +1006,12 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
           <AnalystCard t={t} info={info} />
         </div>
       )}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <EarningsCard t={t} info={info} />
+        <ChipsCard t={t} />
+      </div>
       <NewsCard ticker={t} />
+      {/* Layer 3: everything else */}
       <About info={info} />
       <PeersCard t={t} />
       <IndustryRankCard t={t} />

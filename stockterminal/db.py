@@ -302,6 +302,7 @@ CREATE TABLE IF NOT EXISTS etf_holdings (
     country  TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_etf_holdings ON etf_holdings(etf);
+CREATE INDEX IF NOT EXISTS ix_etf_holdings_ticker ON etf_holdings(ticker);
 
 -- CUSIP -> ticker answers from OpenFIGI (ticker NULL = no US listing found).
 CREATE TABLE IF NOT EXISTS cusip_map (

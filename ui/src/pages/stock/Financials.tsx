@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChartColumn, ChartLine, Copy, Download, FolderOpen, Hash, Percent } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, ChartColumn, ChartLine, Copy, Download, FolderOpen, Hash, SlidersHorizontal, X } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
@@ -7,13 +7,15 @@ import { BAR_FIT, BAR_TIP, EChart, FOCUS, axisTip, baseOption, useChartColors } 
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
 import { IconToggle } from '@/components/ui/toggle'
+import { Popover, PopoverContent, PopoverTrigger, focusPanel } from '@/components/ui/popover'
+import { Switch } from '@/components/ui/switch'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
-import { big, fmt, pctSigned, tone } from '@/lib/format'
+import { big, day, fmt, pctSigned } from '@/lib/format'
 import type { Unit } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
-import { cn, copyRows } from '@/lib/utils'
+import { cn, copyRows, rowFocus, rowKeys } from '@/lib/utils'
 import { useToast } from '@/lib/toast'
 import { yearBefore } from '@/pages/stock/types'
 import type { Cell, Period, Row, Statements } from '@/pages/stock/types'
@@ -29,8 +31,6 @@ const DEFAULT_CHART: Record<string, string[]> = {
 }
 const MAX_CHARTED = 6
 const MARGIN_OF: Record<string, string> = { gross_profit: 'Gross margin', operating_income: 'Operating margin', ebitda: 'EBITDA margin', net_income: 'Net margin', fcf: 'Free cash flow margin' }
-// costs, spending and debt: more is not "good", so their change is shown without green / red
-const GROWTH_NEUTRAL = new Set(['cost_of_revenue', 'rnd', 'sga', 'sales_marketing', 'general_admin', 'operating_expenses', 'interest_expense', 'income_tax', 'capex', 'acquisitions', 'buybacks', 'dividends_paid', 'sbc', 'debt_issued', 'debt_repaid', 'd_and_a', 'accounts_payable', 'total_liabilities', 'total_debt', 'borrowings', 'long_term_debt', 'short_term_debt', 'commercial_paper', 'current_portion_ltd', 'finance_lease_liabilities', 'total_current_liabilities', 'stock_issued', 'shares_basic', 'shares_diluted', 'shares_outstanding', 'investing_cf', 'financing_cf'])
 const METHOD_TEXT: Record<string, string> = {
   reported: 'Reported in the filing',
   ytd_diff: 'Calculated: year-to-date minus previous year-to-date',
@@ -222,43 +222,86 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
   const unitWord = unit === 'B' ? 'billions' : 'millions'
   const cur = data.currency && data.currency !== 'USD' ? data.currency : '$'
 
-  const subRow = (key: string, label: string, cells: (number | null)[], coloured: boolean) => (
-    <tr key={key} className="text-muted-foreground italic">
-      <td className="max-w-[150px] pl-5! text-xs sm:max-w-none sm:pl-7!"><div className="max-w-[122px] truncate sm:max-w-none" title={label}>{label}</div></td>
+  // growth and margin lines: signs only, never green / red (blueprint §4.2: statements are colour-neutral)
+  const subRow = (key: string, label: string, cells: (number | null)[], signedPct: boolean) => (
+    <tr key={key} className="derived text-muted-foreground">
+      <td className="max-w-[40vw] pl-6! text-xs sm:max-w-none sm:pl-8!"><div className="truncate" title={label}>{label}</div></td>
       <td />
       {cells.map((g, i) => (
-        <td key={i} className={cn('text-xs', coloured && tone(g))}>
-          {g === null ? '–' : coloured ? pctSigned(g, 1) : fmt(g, 'pct')}
+        <td key={i} className="text-xs">
+          {g === null ? '–' : signedPct ? pctSigned(g, 1) : fmt(g, 'pct')}
         </td>
       ))}
     </tr>
   )
+  const fyEnd = fiscalYearEnd(data.periods)
+  const caption = [cur === '$' ? 'USD' : cur, fin ? `${unitWord[0].toUpperCase()}${unitWord.slice(1)} (except per share)` : `Ratios; amounts in ${unitWord}`, period === 'TTM' ? 'Trailing 12 months' : period === 'Q' ? 'Quarters' : 'Fiscal years', fyEnd && `Fiscal year ends ${fyEnd}`].filter(Boolean).join(' · ')
+  const shownCharted = charted.filter((r) => !hidden.has(r.key))
 
   return (
     <>
+      {/* one line: what to show, the period, the order, everything else in View options, copy and CSV */}
       <div className="flex flex-wrap items-center gap-2">
-        {fin && <Segmented label="Statement" value={statement} onChange={(v) => { setPref('ui2', 'fin_statement', v); setHidden(new Set()) }} options={Object.entries(data.statements).map(([k, l]) => ({ value: k, label: l }))} />}
+        {fin && <Segmented label="Statement" value={statement} onChange={(v) => { setPref('ui2', 'fin_statement', v); setHidden(new Set()) }} options={Object.entries(data.statements).map(([k, l]) => ({ value: k, label: l }))} className="max-sm:w-full max-sm:overflow-x-auto" />}
         <div className="grow" />
         <Segmented label="Period" value={period} onChange={(v) => setPref('ui2', `${mode}_period`, v)} options={[{ value: 'FY', label: 'Annual' }, { value: 'Q', label: 'Quarterly' }, { value: 'TTM', label: 'TTM' }]} />
-        <Segmented label="Years shown" value={span} onChange={(v) => setPref('ui2', `${mode}_span`, v)} options={[{ value: '5', label: '5Y' }, { value: '10', label: '10Y' }, { value: 'all', label: 'All' }]} />
-        <Segmented label="Numbers in" value={unit} onChange={(v) => setPref('ui2', `${mode}_unit`, v)} options={[{ value: 'M', label: 'Millions' }, { value: 'B', label: 'Billions' }]} />
-        {fin && (
-          <IconToggle on={extra} onChange={(v) => setPref('ui2', 'fin_growth_rows', v)} label="Growth and margin rows under the main lines" text="Growth rows">
-            <Percent />
-          </IconToggle>
-        )}
-        <Hint label={newest ? 'Newest period first. Click for oldest first.' : 'Oldest period first. Click for newest first.'}>
-          <Button size="icon" aria-label="Order of the periods" onClick={() => setPref('ui2', `${mode}_newest_first`, !newest)}>
-            {newest ? <ArrowDownWideNarrow /> : <ArrowUpNarrowWide />}
+        <Hint label={newest ? 'Newest period on the left. Click for oldest on the left.' : 'Oldest period on the left. Click for newest on the left.'}>
+          <Button size="icon" aria-label="Swap the order of the columns" aria-pressed={newest} onClick={() => setPref('ui2', `${mode}_newest_first`, !newest)}>
+            <ArrowLeftRight />
           </Button>
         </Hint>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button aria-label="View options">
+              <SlidersHorizontal />
+              <span className="max-sm:hidden">View options</span>
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-72 space-y-3 p-3" onOpenAutoFocus={focusPanel}>
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-muted-foreground">Years shown</div>
+              <Segmented label="Years shown" value={span} onChange={(v) => setPref('ui2', `${mode}_span`, v)} options={[{ value: '5', label: '5Y' }, { value: '10', label: '10Y' }, { value: 'all', label: 'All' }]} />
+            </div>
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-muted-foreground">Numbers in</div>
+              <Segmented label="Numbers in" value={unit} onChange={(v) => setPref('ui2', `${mode}_unit`, v)} options={[{ value: 'M', label: 'Millions' }, { value: 'B', label: 'Billions' }]} />
+            </div>
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-muted-foreground">Chart</div>
+              <div className="flex items-center gap-2">
+                <Segmented label="Draw as" value={kind} onChange={(v) => setPref('ui2', `${mode}_chart`, v)} options={[{ value: 'bar', icon: <ChartColumn />, hint: 'Bars' }, { value: 'line', icon: <ChartLine />, hint: 'Lines' }]} />
+                <IconToggle on={labels} onChange={(v) => setPref('ui2', `${mode}_labels`, v)} label="Numbers on the chart" text="Labels">
+                  <Hash />
+                </IconToggle>
+              </div>
+            </div>
+            {fin && (
+              <label className="flex items-center justify-between gap-3 text-[13px]">
+                Growth and margin rows
+                <Switch checked={extra} onCheckedChange={(v) => setPref('ui2', 'fin_growth_rows', v)} aria-label="Growth and margin rows under the main lines" />
+              </label>
+            )}
+            {/* phones: copy and CSV live here, so the toolbar stays on one line */}
+            <div className="flex gap-2 sm:hidden">
+              <Button onClick={() => void copyTable()}>
+                <Copy /> Copy
+              </Button>
+              <Button onClick={() => void saveCsv()}>
+                <Download /> CSV
+              </Button>
+            </div>
+            <Link to={`/compare?t=${t}`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
+              Open in Compare <ArrowRight className="size-3.5" />
+            </Link>
+          </PopoverContent>
+        </Popover>
         <Hint label="Copy this table to paste into Excel or another spreadsheet">
-          <Button size="icon" aria-label="Copy this table" onClick={() => void copyTable()}>
+          <Button size="icon" className="max-sm:hidden" aria-label="Copy this table" onClick={() => void copyTable()}>
             <Copy />
           </Button>
         </Hint>
         <Hint label="Save this table as a spreadsheet (CSV)">
-          <Button size="icon" aria-label="Save this table as a spreadsheet" onClick={() => void saveCsv()}>
+          <Button size="icon" className="max-sm:hidden" aria-label="Save this table as a spreadsheet" onClick={() => void saveCsv()}>
             <Download />
           </Button>
         </Hint>
@@ -286,64 +329,63 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
       )}
 
       <Card className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {charted.length === 0 && <span className="text-muted-foreground">Click the chart icon of a row to draw it here.</span>}
-            {charted.map((r) => {
-              const off = hidden.has(r.key)
-              return (
-                <button
-                  key={r.key}
-                  type="button"
-                  aria-pressed={!off}
-                  onClick={() => setHidden((h) => { const n = new Set(h); if (off) n.delete(r.key); else n.add(r.key); return n })}
-                  className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', off && 'text-muted-foreground line-through opacity-60')}
-                >
-                  <span className="size-2.5 rounded-[3px]" style={{ background: colorOf(r.key) }} />
-                  {r.label}
-                </button>
-              )
-            })}
+        {/* the rows picked with their chart button, drawn in a fixed-height panel above the table (it never replaces it) */}
+        {charted.length > 0 && (
+          <div className="border-b px-4 pt-3 pb-2">
+            <div className="flex items-center gap-1.5 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 sm:flex-wrap">
+              {charted.map((r) => {
+                const off = hidden.has(r.key)
+                const g = cagr(r, periods, period)
+                return (
+                  <button
+                    key={r.key}
+                    type="button"
+                    aria-pressed={!off}
+                    onClick={() => setHidden((h) => { const n = new Set(h); if (off) n.delete(r.key); else n.add(r.key); return n })}
+                    className={cn('inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs font-medium whitespace-nowrap outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', off && 'text-muted-foreground line-through opacity-60')}
+                  >
+                    <span className="size-2.5 rounded-[3px]" style={{ background: colorOf(r.key) }} />
+                    {r.label}
+                    {g && <span className="num font-normal text-muted-foreground">{g.text}</span>}
+                  </button>
+                )
+              })}
+              <div className="grow" />
+              <Hint label="Remove all rows from the chart">
+                <Button size="icon" variant="ghost" aria-label="Clear the chart" onClick={() => setPref('ui2', `${mode}_rows_${statement}`, '-')}>
+                  <X />
+                </Button>
+              </Hint>
+            </div>
+            <div className="pt-2">{option && shownCharted.length ? <EChart option={option} hoverTip className="h-[160px] sm:h-[240px]" /> : <div className="flex h-[160px] sm:h-[240px] items-center justify-center text-muted-foreground">All lines hidden: click a name above to show it.</div>}</div>
           </div>
-          <div className="grow" />
-          <Segmented
-            label="Draw as"
-            value={kind}
-            onChange={(v) => setPref('ui2', `${mode}_chart`, v)}
-            options={[{ value: 'bar', icon: <ChartColumn />, hint: 'Bars' }, { value: 'line', icon: <ChartLine />, hint: 'Lines' }]}
-          />
-          <IconToggle on={labels} onChange={(v) => setPref('ui2', `${mode}_labels`, v)} label="Numbers on the chart" text="Labels">
-            <Hash />
-          </IconToggle>
-          <Hint label="Open this company in Compare">
-            <Button asChild size="icon" aria-label="Open this company in Compare">
-              <Link to={`/compare?t=${t}`}>
-                <ChartLine />
-              </Link>
-            </Button>
-          </Hint>
-        </div>
-        <div className="px-4 pt-2 pb-3">{option ? <EChart option={option} hoverTip className="h-[280px]" /> : <div className="h-10" />}</div>
+        )}
 
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-2 text-xs text-muted-foreground">
+          <span>{caption}</span>
+          <span className="sm:hidden">← Swipe for older periods</span>
+          {charted.length === 0 && <span className="max-sm:hidden">Click the chart button of a row to draw it.</span>}
+        </div>
         <div ref={newest ? undefined : scrollToNewest} className="max-h-[calc(100vh-9rem)] overflow-auto border-t outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Table (scrolls sideways and down)" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
           <h2 className="sr-only">{fin ? (data.statements[statement] ?? 'Financial statements') : 'Ratios'}, {period === 'FY' ? 'per year' : 'per quarter'}</h2>
-          <table className="tbl sticky-first sticky-head edge">
+          <table className="tbl fin sticky-first sticky-head edge">
             <thead>
               <tr>
-                <th className="max-w-[150px] sm:max-w-none sm:min-w-56">
-                  <div className="max-w-[130px] truncate sm:max-w-none" title={fin ? `In ${cur} ${unitWord}, except per share` : `Ratio (amounts in ${cur} ${unitWord})`}>
-                    {fin ? `In ${cur} ${unitWord}, except per share` : `Ratio (amounts in ${cur} ${unitWord})`}
-                  </div>
-                </th>
-                <th className="w-7 px-0! sm:w-9" />
+                <th className="max-w-[40vw] sm:max-w-none sm:min-w-56">{period === 'FY' ? 'Fiscal year' : period === 'TTM' ? '12 months to' : 'Fiscal quarter'}</th>
+                <th className="w-8 px-0! sm:w-9" />
                 {cols.map((p) => (
-                  <th key={p.key} title={`Period ends ${p.end}`}>
-                    {p.label}
-                  </th>
+                  <th key={p.key} className="font-semibold text-foreground">{p.label}</th>
+                ))}
+              </tr>
+              <tr className="ends">
+                <th className="max-w-[40vw] font-normal sm:max-w-none">Period ending</th>
+                <th className="px-0!" />
+                {cols.map((p) => (
+                  <th key={p.key} className="font-normal">{shortDay(p.end)}</th>
                 ))}
               </tr>
             </thead>
-            <tbody>
+            <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e, (row) => row.dataset.row && toggleRow(row.dataset.row))}>
               {rows.length === 0 && (
                 <tr>
                   <td colSpan={cols.length + 2} className="text-muted-foreground">
@@ -363,16 +405,17 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                         </td>
                       </tr>
                     )}
-                    <tr className={cn(r.bold && 'font-semibold')}>
-                      <td className="max-w-[150px] sm:max-w-none"><div className="max-w-[130px] truncate sm:max-w-none" title={r.label}>{r.label}</div></td>
+                    <tr data-row={r.key} tabIndex={ri === 0 ? 0 : -1} aria-label={`${r.label}: Enter to ${on ? 'remove it from' : 'draw it in'} the chart`} className={cn(r.bold && 'subtotal font-semibold', on && 'charted')}>
+                      <td className="max-w-[40vw] sm:max-w-none"><div className="truncate" title={r.label}>{r.label}</div></td>
                       <td className="px-0!">
                         <button
                           type="button"
+                          tabIndex={-1}
                           aria-label={on ? `Remove ${r.label} from the chart` : `Show ${r.label} in the chart`}
                           aria-pressed={on}
                           title={on ? 'Remove from the chart' : 'Show in the chart'}
                           onClick={() => toggleRow(r.key)}
-                          className={cn('inline-flex size-6 items-center justify-center rounded-md align-middle outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', !on && 'text-muted-foreground/80 hover:text-foreground')}
+                          className={cn('inline-flex size-7 items-center justify-center rounded-md align-middle outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring', !on && 'text-muted-foreground/70 hover:text-foreground')}
                           style={on ? { color: colorOf(r.key) } : undefined}
                         >
                           <ChartColumn className="size-3.5" />
@@ -390,7 +433,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                         )
                       })}
                     </tr>
-                    {extra && r.bold && r.fmt !== 'pct' && subRow(r.key + '_g', 'Growth', cols.map((p) => growth(data.periods, r, p)), !GROWTH_NEUTRAL.has(r.key))}
+                    {extra && r.bold && r.fmt !== 'pct' && subRow(r.key + '_g', 'Growth', cols.map((p) => growth(data.periods, r, p)), true)}
                     {extra && margin && subRow(r.key + '_m', MARGIN_OF[r.key], cols.map((p) => { const n = val(r.values[p.key]); const d = val(revenue.values[p.key]); return n !== null && d !== null && d > 0 ? n / d : null }), false)}
                   </Fragment>
                 )
@@ -403,11 +446,11 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
       <p className="text-xs text-muted-foreground">
         {fin ? (
           <>
-            Click the chart icon of a row to draw it. Hover a number to see where it comes from. Grey numbers are calculated (for example Q4 = full year minus 9 months).{' '}
+            Bold lines are totals. ↑ / ↓ move between rows, Enter draws a row in the chart. Hover a number to see where it comes from. Grey numbers are calculated (for example Q4 = full year minus 9 months).{' '}
             <span className="inline-block size-1.5 rounded-full bg-flag align-middle" /> marks a value that did not pass a consistency check.
           </>
         ) : (
-          'Click the chart icon of a row to draw it. Growth compares with the same period one year earlier. Returns use average equity, assets and invested capital.'
+          'Enter or the chart button draws a row. Growth compares with the same period one year earlier. Returns use average equity, assets and invested capital.'
         )}
       </p>
 
@@ -415,14 +458,10 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         {tip && (
           <>
             <div className="font-semibold">
-              {tip.row.label} · {tip.p.label}
+              {tip.row.label} · {tip.p.label} <span className="font-normal text-muted-foreground">(ends {day(tip.p.end)})</span>
             </div>
             {tip.cell?.flag && <div className="text-flag">{tip.cell.flag}</div>}
-            {tip.g !== null && (
-              <div>
-                <span className={GROWTH_NEUTRAL.has(tip.row.key) ? '' : tone(tip.g)}>{pctSigned(tip.g, 1)}</span> vs. a year earlier
-              </div>
-            )}
+            {tip.g !== null && <div>{pctSigned(tip.g, 1)} vs. a year earlier</div>}
             {tip.cell?.src && <div className="break-all">Source: {tip.cell.src}</div>}
             {tip.cell?.m && <div className="text-muted-foreground">{METHOD_TEXT[tip.cell.m.split('+')[0]] ?? tip.cell.m}</div>}
             {tip.cell?.orig !== undefined && <div className="text-muted-foreground">Originally reported: {fmt(tip.cell.orig, tip.row.fmt)} (restated later)</div>}
@@ -432,4 +471,39 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
       </div>
     </>
   )
+}
+
+const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+/** "Sep 27, '25": the period-end row under the fiscal labels (narrow enough for quarterly columns). */
+export function shortDay(d: string | null | undefined) {
+  if (!d || !/^\d{4}-\d{2}-\d{2}/.test(d)) return '–'
+  return `${MONTH[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}, ’${d.slice(2, 4)}`
+}
+/** "late September": when the fiscal year ends, from the year-end periods (blueprint §4.1 units line). */
+export function fiscalYearEnd(periods: Period[]) {
+  const ends = periods.filter((p) => p.fq === 4 || p.fq === null || p.fq === undefined || /^FY/.test(p.label)).map((p) => p.end).filter(Boolean)
+  const e = ends[ends.length - 1]
+  if (!e) return null
+  const dd = +e.slice(8, 10)
+  const m = +e.slice(5, 7) - 1
+  // a 52/53-week year ending in the first days of a month really ends "late" in the month before
+  if (dd <= 7) return `late ${MONTH_LONG[(m + 11) % 12]}`
+  return `${dd >= 21 ? 'late' : dd >= 11 ? 'mid' : 'early'} ${MONTH_LONG[m]}`
+}
+/** The legend's growth figure for a charted row: CAGR over the shown span (a margin or ratio: the change in points). */
+function cagr(r: Row, periods: Period[], period: string): { text: string } | null {
+  const vs = periods.map((p) => val(r.values[p.key]))
+  const i = vs.findIndex((v) => v !== null)
+  const j = vs.length - 1 - [...vs].reverse().findIndex((v) => v !== null)
+  if (i < 0 || j <= i) return null
+  const a = vs[i] as number
+  const b = vs[j] as number
+  const years = period === 'FY' ? j - i : (j - i) / 4
+  if (years < 1) return null
+  const span = `${Math.round(years)}Y`
+  if (r.fmt === 'pct') return { text: `${b - a >= 0 ? '+' : '−'}${Math.abs((b - a) * 100).toFixed(1)} pp ${span}` }
+  if (a <= 0 || b <= 0) return null
+  const g = (b / a) ** (1 / years) - 1
+  return { text: `CAGR ${pctSigned(g, 1)} ${span}` }
 }
