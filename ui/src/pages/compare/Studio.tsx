@@ -1,9 +1,11 @@
 // Compare Studio (blueprint Wave 2 Step 2b): the Metric Browser drawer, the Custom Formula builder, the per-series
 // popover and the Multi-Chart Board. The default view stays calm: everything advanced sits in the drawer, in a
 // series pill's popover or on the board.
-import { ArrowDown, ArrowUp, ChartArea, ChartColumn, ChartColumnStacked, ChartLine, Check, ChevronDown, Copy, Eye, EyeOff, GripVertical, Maximize2, Plus, Search, Settings2, Sigma, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartArea, ChartColumn, ChartColumnStacked, ChartLine, Check, ChevronDown, Copy, Eye, EyeOff, GripVertical, ImageDown, Maximize2, Plus, Search, Settings2, Sigma, Trash2, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card } from '@/components/app/Page'
 import { useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
@@ -16,7 +18,7 @@ import { useCombo } from '@/lib/combo'
 import { useSettings } from '@/lib/settings'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
-import { FinChart, Shape } from './FinChart'
+import { FinChart, Shape, exportSpec } from './FinChart'
 import type { Exporter } from './FinChart'
 import { ABOUT, matchNumbers } from './numbers'
 import { BOARD_TEMPLATES, FORMULA_PRESETS, FX_FORMATS, MAX_NUMBERS, OP_SIGN, keyLabel, readBoard, readFormula, readOpt, resolveFields, seriesName, splitEntry, writeBoard, writeFormula, writeOpt } from './state'
@@ -434,8 +436,10 @@ function BoardCard({ bc, i, n, chart, tickers, colors, all, groups, legend, onCh
   const sub: Chart = { ...chart, f: bc.f, c: bc.c, m: bc.m, so: bc.so, ti: bc.ti, bm: false, b: [] }
   const title = bc.ti || fields.filter((_, j) => !readOpt(bc.so[j]).hidden).map(seriesName).join(' · ')
   const [custom, setCustom] = useState(false)
+  const [exp, setExp] = useState<ExportSpec | null>(null)
   return (
     <Card className="min-w-0 p-3">
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       <div className="mb-1.5 flex items-center gap-1">
         <span draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; onDragStart() }} className="cursor-grab text-muted-foreground" aria-hidden title="Drag to move"><GripVertical className="size-4" /></span>
         <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold">{title}<span className="font-normal text-muted-foreground">{bc.m === 'growth' ? ' · YoY growth' : bc.m === 'index' ? ' · indexed' : ''}</span></h3>
@@ -459,6 +463,7 @@ function BoardCard({ bc, i, n, chart, tickers, colors, all, groups, legend, onCh
         </Popover>
         <Hint label="Move up"><button type="button" aria-label="Move up" disabled={i === 0} className={iconBtn} onClick={() => onMove(-1)}><ArrowUp className="size-4" /></button></Hint>
         <Hint label="Move down"><button type="button" aria-label="Move down" disabled={i === n - 1} className={iconBtn} onClick={() => onMove(1)}><ArrowDown className="size-4" /></button></Hint>
+        <Hint label="Export this chart as a picture"><button type="button" aria-label={`Export ${title}`} className={iconBtn} disabled={!tickers.length} onClick={() => { const ex = exporter.current; if (ex) setExp(exportSpec({ ...ex, title: title || ex.title }, tickers)) }}><ImageDown className="size-4" /></button></Hint>
         <Hint label="Duplicate"><button type="button" aria-label="Duplicate" className={iconBtn} onClick={onDuplicate}><Copy className="size-4" /></button></Hint>
         <Hint label="Open as the single chart"><button type="button" aria-label="Expand" className={iconBtn} onClick={onExpand}><Maximize2 className="size-4" /></button></Hint>
         <Hint label="Remove from the board"><button type="button" aria-label="Remove from the board" className={cn(iconBtn, 'hover:text-down')} onClick={onRemove}><Trash2 className="size-4" /></button></Hint>

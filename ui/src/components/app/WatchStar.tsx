@@ -24,12 +24,14 @@ export function useWatchlists() {
 }
 
 /** The star: no list yet makes "My watchlist" with this ticker; one list adds or removes; more lists lets you pick. */
-export function WatchStar({ t, withLabel }: { t: string; withLabel?: boolean }) {
+export function WatchStar({ t, withLabel, onMenu }: { t: string; withLabel?: boolean; onMenu?: (open: boolean) => void }) {
   const { canUsePersonal, openSignInPrompt } = useAuth()
   const qc = useQueryClient()
   const toast = useToast()
   const { data: lists } = useWatchlists()
-  const [open, setOpen] = useState(false)
+  const [open, setOpenRaw] = useState(false)
+  // onMenu: a hover card around the star stays open while the list picker is open
+  const setOpen = (o: boolean) => { setOpenRaw(o); onMenu?.(o) }
   const [name, setName] = useState('')
   const on = (lists ?? []).filter((l) => l.tickers.includes(t))
 

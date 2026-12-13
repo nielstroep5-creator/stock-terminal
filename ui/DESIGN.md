@@ -39,6 +39,9 @@ the Portfolio page (`src/pages/portfolio/`) and the stock page (`src/pages/stock
 | On / off | `Switch`, or `IconToggle` for an icon button (`disabled` + a `title` that says why when it can't apply) | `components/ui/` |
 | Tooltip | `Hint` | `components/ui/tooltip.tsx` |
 | Green / red change badge | `ChangePill` | `components/ui/pill.tsx` |
+| A preview card on a ticker (hover / keyboard focus, never on touch; data from `/api/quote-card/{t}`, cached an hour) | `<TickerHover t>` around the ticker text or link (not the whole row) | `components/app/TickerHover.tsx` |
+| Sortable header of a plain `.tbl` table (button + `aria-sort`, fixed arrow slot) | `SortTh` | `components/app/SortTh.tsx` |
+| Save a chart as a picture (title, theme, size, 1x/2x, footer, copy / PNG / CSV with a live preview) | `ChartExportDialog` with an `ExportSpec` (`echarts: () => option` or `lw: (colors) => props`) | `components/app/ChartExport.tsx` |
 | Pop-up window | `Dialog` | `components/ui/dialog.tsx` |
 | Short confirmation ("Saved") | `useToast()` | `lib/toast.tsx` |
 | Charts | `EChart` with `baseOption(useChartColors())`; bars use `BAR_FIT`; hover rules below | `components/chart/EChart.tsx` |

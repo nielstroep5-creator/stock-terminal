@@ -1,8 +1,10 @@
 import { compareHref } from '@/pages/compare/state'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, ArrowRight, ChartColumn, ChartLine, Copy, Download, FolderOpen, Hash, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, ChartColumn, ChartLine, Copy, Download, FolderOpen, Hash, ImageDown, SlidersHorizontal, X } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card } from '@/components/app/Page'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS, axisTip, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
@@ -109,6 +111,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const toast = useToast()
   const [saved, setSaved] = useState<string | null>(null)
+  const [exp, setExp] = useState<ExportSpec | null>(null)
 
   const q = useQuery({ queryKey: ['company', t, fin ? 'statements' : 'metrics', period], queryFn: () => api.get<Statements>(`/api/${fin ? 'statements' : 'metrics'}/${t}?period=${period}`), placeholderData: (prev) => prev })
   const data = q.data
@@ -241,6 +244,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
 
   return (
     <>
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       {/* one line: what to show, the period, the order, everything else in View options, copy and CSV */}
       <div className="flex flex-wrap items-center gap-2">
         {fin && <Segmented label="Statement" value={statement} onChange={(v) => { setPref('ui2', 'fin_statement', v); setHidden(new Set()) }} options={Object.entries(data.statements).map(([k, l]) => ({ value: k, label: l }))} className="max-sm:w-full max-sm:overflow-x-auto" />}
@@ -352,6 +356,16 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                 )
               })}
               <div className="grow" />
+              <Hint label="Export the chart as a picture (preview, title, theme, size)">
+                <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!option || !shownCharted.length} onClick={() => setExp({
+                  title: `${t} · ${shownCharted.map((r) => r.label).join(' · ')}`, subtitle: caption, name: `${t} ${shownCharted.map((r) => r.label).join(' ')}`,
+                  legend: shownCharted.map((r) => ({ name: r.label, color: colorOf(r.key) })), echarts: () => option,
+                  csv: () => [['Period', ...shownCharted.map((r) => r.label)], ...periods.map((p) => [p.label ?? p.key, ...shownCharted.map((r) => val(r.values[p.key]) ?? '')])].map((row) => row.map((x) => /[",\n]/.test(String(x)) ? `"${String(x).replace(/"/g, '""')}"` : String(x)).join(',')).join('\r\n'),
+                  source: 'Data: SEC filings',
+                })}>
+                  <ImageDown />
+                </Button>
+              </Hint>
               <Hint label="Remove all rows from the chart">
                 <Button size="icon" variant="ghost" aria-label="Clear the chart" onClick={() => setPref('ui2', `${mode}_rows_${statement}`, '-')}>
                   <X />

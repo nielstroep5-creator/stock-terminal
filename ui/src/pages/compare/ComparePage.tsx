@@ -28,6 +28,9 @@ import { SideBySide } from './SideBySide'
 import { BOARD_TEMPLATES, EXTRA_COLORS, MAX_NUMBERS, PRICE_RANGES, chartColors, colorMap, fromUrl, keyLabel, readChart, resolveFields, seriesName, splitEntry, toUrl, writeChart } from './state'
 import type { Chart, ChartType, Field, FieldGroup, Mode, Period, SeriesOpt } from './state'
 import { Logo } from '@/components/app/Logo'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
+import { exportSpec } from './FinChart'
 import { useCombo } from '@/lib/combo'
 import { newId, useHomeLayout } from '@/pages/dashboard/layout'
 
@@ -242,6 +245,11 @@ export function ComparePage() {
     const onHome = home.hasChart(n)
     toast(<>Saved as "{n}"{onHome ? ' (also on Home)' : <> · <button type="button" className="font-semibold underline" onClick={() => home.add({ id: newId(), kind: 'chart', size: 'm', name: n, q: query })}>Show on Home</button></>}</>)
   }
+  const [exp, setExp] = useState<ExportSpec | null>(null)
+  const openExport = () => {
+    const ex = exporter.current
+    if (ex) setExp(exportSpec(ex, shownTickers, view === 'price' ? 'Prices: Yahoo Finance' : undefined))
+  }
   const doExport = async (kind: 'png' | 'csv') => {
     const ex = exporter.current
     const data = kind === 'png' ? await ex?.png() : ex?.csv()
@@ -399,7 +407,7 @@ export function ComparePage() {
                     window.setTimeout(() => { const el = document.getElementById('cmp-numbers'); el?.scrollIntoView({ block: 'center', behavior: 'smooth' }); el?.focus({ preventScroll: true }) }, 50)
                   }}><TableIcon /></Button>
                 </Hint>
-                <Hint label="Save the chart as a picture"><Button size="icon" aria-label="Save the chart as a picture" disabled={view === 'fin' && chart.bm} onClick={() => void doExport('png')}><ImageDown /></Button></Hint>
+                <Hint label="Export the chart as a picture (preview, title, theme, size)"><Button size="icon" aria-label="Export chart" disabled={view === 'fin' && chart.bm} onClick={openExport}><ImageDown /></Button></Hint>
                 <Hint label="Save the numbers as a spreadsheet"><Button size="icon" aria-label="Save the numbers as a spreadsheet" disabled={view === 'fin' && chart.bm} onClick={() => void doExport('csv')}><FileSpreadsheet /></Button></Hint>
                 <Hint label={full ? 'Leave full screen (Esc)' : 'Full screen (F)'}><Button size="icon" aria-label="Full screen" aria-pressed={full} onClick={() => setFull(!full)}>{full ? <Minimize2 /> : <Maximize2 />}</Button></Hint>
               </div>
@@ -443,6 +451,7 @@ export function ComparePage() {
       )}
 
       <SideBySide tickers={chart.t} colors={chart.t.map(colorOf)} onPlot={plot} />
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
     </Page>
   )
 }

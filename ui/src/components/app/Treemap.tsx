@@ -7,6 +7,7 @@ import { arrow, big, fmt, niceName, pctSigned, shownZero, tone } from '@/lib/for
 import { basket } from '@/lib/heat'
 import type { Scale } from '@/lib/heat'
 import { cn } from '@/lib/utils'
+import { TickerHover, useCanHover } from '@/components/app/TickerHover'
 
 export type HeatRow = {
   ticker: string; name: string; sector?: string | null; industry?: string | null; market_cap?: number | null; price?: number | null
@@ -177,6 +178,7 @@ export function Treemap({ rows, zoom = {}, scale, changeKey, height, compact = f
   }, [tiles])
 
   const t = tip !== null ? tiles[tip] : null
+  const hover = useCanHover()
   return (
     <div ref={ref} role="group" aria-label={label} className="relative w-full overflow-hidden rounded-lg bg-background select-none" style={{ height }} onMouseLeave={() => setTip(null)}>
       {heads.map((h) => (
@@ -202,8 +204,8 @@ export function Treemap({ rows, zoom = {}, scale, changeKey, height, compact = f
         const show = b.w >= 40 && b.h >= 28
         const bigTile = b.w >= 110 && b.h >= 70
         return (
+          <TickerHover key={b.row.ticker} t={b.row.ticker} side="bottom" align="center">
           <button
-            key={b.row.ticker}
             ref={(el) => { btns.current[i] = el }}
             type="button"
             tabIndex={i === cur ? 0 : -1}
@@ -223,9 +225,11 @@ export function Treemap({ rows, zoom = {}, scale, changeKey, height, compact = f
               </>
             )}
           </button>
+          </TickerHover>
         )
       })}
-      {t && (
+      {/* with a mouse the ticker hover card takes over; touch screens and the keyboard without one keep this */}
+      {t && !hover && (
         <div
           role="tooltip"
           className="pointer-events-none absolute z-20 w-60 rounded-lg border bg-popover p-2.5 text-[12px] text-popover-foreground shadow-lg"

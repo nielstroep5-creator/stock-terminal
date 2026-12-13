@@ -3,7 +3,8 @@ import { ArrowLeftRight, Check, Copy, Loader2, Pencil } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { BAR_FIT, EChart, STRIPES, baseOption, hoveredSeries, useChartColors } from '@/components/chart/EChart'
-import type { echarts } from '@/components/chart/EChart'
+import type { ChartOption, echarts } from '@/components/chart/EChart'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Bone } from '@/components/app/Skeleton'
 import { IconToggle } from '@/components/ui/toggle'
 import { Button } from '@/components/ui/button'
@@ -24,7 +25,15 @@ import { ScrollRow } from '@/components/app/ScrollRow'
 type Pt = [string, number | null, string, string | null | undefined, string | undefined]
 type EstYear = { fy: number; est: boolean; revenue?: number | null; eps?: number | null; revenue_growth?: number | null; eps_growth?: number | null }
 type Cell = { v: number | null; fiscal: string; end?: string; flag?: string | null; est: boolean; partial?: boolean; g?: number | null }
-export type Exporter = { title: string; png: () => Promise<string | null>; csv: () => string; rows?: () => (string | number | null)[][] }
+export type Exporter = {
+  title: string; png: () => Promise<string | null>; csv: () => string; rows?: () => (string | number | null)[][]
+  /** the Export chart dialog: the option on screen and the legend drawn above it */
+  option?: () => ChartOption | null; legend?: () => { name: string; color: string }[]
+}
+/** The Export chart dialog's input for a Compare chart: its title, the companies as the subtitle, the legend. */
+export function exportSpec(ex: Exporter, tickers: string[], source?: string): ExportSpec {
+  return { title: ex.title, subtitle: tickers.join(' · '), name: `Compare ${ex.title}`, legend: ex.legend?.(), echarts: ex.option, csv: ex.csv, source }
+}
 /** A company in the legend above the chart: shown or hidden (the eye), with its colour. */
 export type LegendItem = { t: string; color: string; hidden: boolean }
 
@@ -648,6 +657,8 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     title: model?.title ?? '',
     csv: () => rows().map((r) => csvLine(r.map((v) => v ?? ''))).join('\r\n'),
     rows,
+    option: () => option?.option ?? null,
+    legend: () => (!model ? [] : model.stacked || !model.multi ? tickers.map((t, i) => ({ name: t, color: colors[i] })) : model.lines.map((l) => ({ name: l.name, color: l.color }))),
     png: async () => {
       const ch = inst.current && !inst.current.isDisposed() ? inst.current : null
       if (!ch || !model) return null

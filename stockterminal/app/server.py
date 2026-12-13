@@ -2462,6 +2462,97 @@ def screener_sparks(t: str = ""):
     return out
 
 
+_qc_lock = threading.Lock()
+_qc_spark: dict[str, tuple[float, list, list]] = {}   # ticker -> (time, dates, closes) of about 3 months of daily closes
+_qc_index: dict = {"id": None, "rows": {}}
+_QC_TTL = 3600.0
+
+
+def _qc_closes(t):
+    """About three months of daily closes (at most 64 points), cached an hour per ticker (one small query)."""
+    now = time.monotonic()
+    with _qc_lock:
+        hit = _qc_spark.get(t)
+        if hit and now - hit[0] < _QC_TTL:
+            return hit[1], hit[2]
+    since = (dt.date.today() - dt.timedelta(days=92)).isoformat()
+    xs = [(r["date"], r["close"]) for r in q("SELECT date, close FROM prices WHERE ticker=? AND date>=? AND close IS NOT NULL ORDER BY date", (t, since))]
+    stepn = max(1, -(-len(xs) // 64))
+    pts = xs[::stepn] + ([xs[-1]] if xs and (len(xs) - 1) % stepn else [])
+    dates, closes = [d for d, _ in pts], [c for _, c in pts]
+    with _qc_lock:
+        if len(_qc_spark) > 3000:                     # keep the 2 GB server small: drop the oldest half
+            for k in sorted(_qc_spark, key=lambda k: _qc_spark[k][0])[:1500]:
+                _qc_spark.pop(k, None)
+        _qc_spark[t] = (now, dates, closes)
+    return dates, closes
+
+
+def _qc_row(t):
+    """The Screener row of a company (the in-memory table, indexed once per table version)."""
+    rows = screener.rows()
+    with _qc_lock:
+        if _qc_index["id"] is not id(rows):
+            _qc_index.update(id=id(rows), rows={r["ticker"]: r for r in rows})
+        return _qc_index["rows"].get(t)
+
+
+@app.get("/api/quote-card/{ticker}")
+def quote_card(ticker: str, request: Request):
+    """The ticker hover card (blueprint §4.5): name, exchange, sector > industry, price + change (regular session,
+    from the shared quote cache), about three months of daily closes for the mini chart, and four key numbers
+    (stocks: market cap, P/E, revenue growth, gross margin; ETFs: assets, expense ratio, yield, 1-year return).
+    Shared data only, nothing personal; the closes are cached an hour per ticker."""
+    if not re.fullmatch(r"[A-Za-z0-9.\-^=]{1,12}", ticker or ""):
+        raise HTTPException(400, "Unknown ticker")
+    if config.is_cloud():
+        _rate_limit("quote_card", _client_ip(request), limit=240, window_sec=60)
+    t = _norm_ticker(ticker)
+    row = _qc_row(t)
+    etf_row = None if row else next((r for r in _etf_list_base() if r["ticker"] == t), None)
+    if not row and not etf_row:
+        c = q("SELECT name FROM tickers WHERE ticker=? LIMIT 1", (t,)) if t else []
+        if not c:
+            raise HTTPException(404, "Unknown ticker")
+    co = q("SELECT exchange FROM companies WHERE ticker=? LIMIT 1", (t,)) if row else []
+    dates, closes = _qc_closes(t)
+    price = change = None
+    live = False
+    qt = quote.cached(t) or quote.get_quote(t)
+    rp = regular_price(qt)
+    if rp:
+        price, live = rp[0], rp[2]
+        change = ((qt or {}).get("regular") or {}).get("change_pct")
+    if price is None:
+        src = row or etf_row or {}
+        price = src.get("price") if row else src.get("close")
+        change = src.get("change")
+    if closes and price and live:
+        closes = closes + [price]
+        dates = dates + [dt.date.today().isoformat()]
+    if etf_row:
+        stats = [dict(key="assets", label="Assets", value=etf_row.get("total_assets"), fmt="big"),
+                 dict(key="expense_ratio", label="Expense", value=etf_row.get("expense_ratio"), fmt="pct2"),
+                 dict(key="yield", label="Yield", value=etf_row.get("yield"), fmt="pct2"),
+                 dict(key="r_1y", label="1Y", value=etf_row.get("r_1y"), fmt="signed")]
+    elif row:
+        stats = [dict(key="market_cap", label="Market cap", value=row.get("market_cap"), fmt="big"),
+                 dict(key="pe", label="P/E", value=row.get("pe"), fmt="x"),
+                 dict(key="revenue_yoy", label="Rev YoY", value=row.get("revenue_yoy"), fmt="signed"),
+                 dict(key="gross_margin", label="Gross margin", value=row.get("gross_margin"), fmt="pct")]
+    else:
+        stats = []
+    return dict(
+        ticker=t, etf=bool(etf_row), loaded=bool(row or etf_row),
+        name=(row or etf_row or {}).get("name") or (db.readable_name(c[0]["name"]) if not (row or etf_row) else "") or t,
+        exchange=(co[0]["exchange"] if co else None) or None,
+        sector=(row or {}).get("sector"), industry=(row or {}).get("industry"), category=(etf_row or {}).get("category"),
+        price=price, change=change, live=live, extended=(qt or {}).get("extended"),
+        spark=closes, spark_from=dates[0] if dates else None, spark_to=dates[-1] if dates else None,
+        stats=[x for x in stats if x["value"] is not None],
+    )
+
+
 @app.get("/api/sectors")
 def sectors_overview():
     """The Sectors page: every sector with its medians (stockterminal/sectors.py, from the Screener table)."""

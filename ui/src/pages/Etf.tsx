@@ -34,6 +34,7 @@ import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
+import { TickerHover } from '@/components/app/TickerHover'
 import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
 import { ChartSkeleton, StockSkeleton, TableBones } from '@/components/app/Skeleton'
@@ -452,7 +453,7 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
                 <div className="flex flex-col">
                   {hs.map((h) => (
                     <button key={h.symbol + h.name} type="button" disabled={!h.loaded} onClick={() => nav(`/stock/${h.symbol}`)} className="grid grid-cols-[4.75rem_minmax(0,1fr)_4rem_3.5rem] items-center gap-3 rounded-md px-1 py-1.5 text-left text-[13px] enabled:hover:bg-panel sm:grid-cols-[4.75rem_minmax(0,1fr)_6rem_3.5rem]">
-                      <span className="flex items-center gap-2 font-semibold"><Logo t={h.symbol} size={16} keep />{h.symbol}</span>
+                      <TickerHover t={h.loaded ? h.symbol : null}><span className="flex items-center gap-2 font-semibold"><Logo t={h.symbol} size={16} keep />{h.symbol}</span></TickerHover>
                       <span className="truncate text-muted-foreground">{niceName(h.name)}</span>
                       <span className="h-1.5 rounded-full bg-secondary"><span className="block h-1.5 rounded-full bg-primary" style={{ width: `${(h.weight / Math.max(...hs.map((x) => x.weight || 0))) * 100}%` }} /></span>
                       <span className="num text-right">{fmt(h.weight, 'pct')}</span>
@@ -665,10 +666,12 @@ function EtfHoldings({ t }: { t: string }) {
       <span className="flex min-w-0 flex-1 items-center gap-2">
         {!phone && <span className="num w-8 shrink-0 text-right text-xs text-muted-foreground">{h.rank}</span>}
         <Logo t={h.ticker} size={phone ? 16 : 18} keep />
+        <TickerHover t={h.loaded ? h.ticker : null}>
         <span className={cn('min-w-0 flex-1', !phone && 'flex items-center gap-2')}>
           <span className={cn('block shrink-0 font-semibold', !phone && 'w-14', h.ticker && !h.loaded && 'text-muted-foreground')}>{h.ticker || '–'}</span>
           <span className={cn('block truncate text-muted-foreground', phone ? 'text-[11px] leading-tight' : 'text-[13px]')} title={niceName(h.name)}>{niceName(h.name)}</span>
         </span>
+        </TickerHover>
       </span>
     ),
   }
