@@ -32,7 +32,7 @@ const UNITS: [string, number][] = [['day', 1], ['week', 1], ['week', 2], ['month
 /** Share price or total return, every line at 0% on the same day. The x-axis has only trading days (or trading
     minutes for 1D / 5D). Drag the bar under the chart to zoom: every line then starts again at 0% on the first
     day in view. Log scale plots the growth multiple (0% = 1x, +100% = 2x), the labels still show the %. */
-export function PriceChart({ chart, tickers, colors, full, exporter, compact }: { chart: Chart; tickers: string[]; colors: string[]; full: boolean; exporter: MutableRefObject<Exporter | null>; compact?: boolean }) {
+export function PriceChart({ chart, tickers, colors, full, exporter, compact, table }: { chart: Chart; tickers: string[]; colors: string[]; full: boolean; exporter: MutableRefObject<Exporter | null>; compact?: boolean; /** "View as table": the chart's numbers under it (blueprint §4.3 accessibility) */ table?: boolean }) {
   const c = useChartColors()
   const range = chart.r
   const intra = range === '1D' || range === '5D'
@@ -285,7 +285,29 @@ export function PriceChart({ chart, tickers, colors, full, exporter, compact }: 
       <div className="mb-1 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[13px]">
         {tickers.map((t, i) => <span key={t} className="inline-flex items-center gap-1.5 font-medium"><span className="size-2.5 rounded-sm" style={{ background: colors[i] }} /><Logo t={t} size={14} />{t}</span>)}
       </div>
-      <EChart option={option} onReady={ready2} className={height} />
+      <EChart option={option} onReady={ready2} className={height} label={`${view || fullTitle}. Use the left and right arrow keys to read the values, or View as table.`} />
+      {table && m && <PriceTable keys={m.keys} cols={tickers} colors={colors} vals={m.build(0).map((d) => d.map((x) => (x?.value === null || x?.value === undefined ? null : log ? 10 ** (x.value as number) - 1 : (x.value as number))))} label={label} />}
     </>
+  )
+}
+
+/** The price chart as a table, newest first (a long range: the latest 260 rows; the CSV has all). */
+function PriceTable({ keys, cols, colors, vals, label }: { keys: Key[]; cols: string[]; colors: string[]; vals: (number | null)[][]; label: (k: Key) => string }) {
+  const idx = keys.map((_, i) => i).reverse().slice(0, 260)
+  const sg = (v: number | null) => (v === null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v * 100).toFixed(1) + '%')
+  return (
+    <div className="mt-3 border-t pt-3">
+      <h3 id="cmp-price-table" className="mb-1 text-[13px] font-semibold">The chart as a table{keys.length > idx.length ? ` · latest ${idx.length} of ${keys.length} points (the spreadsheet has all)` : ''}</h3>
+      <div className="max-h-[420px] overflow-auto rounded-md border outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} role="region" aria-labelledby="cmp-price-table">
+        <table className="tbl tight sticky-first">
+          <thead className="sticky top-0 z-[1] bg-card"><tr><th>Date</th>{cols.map((t, i) => <th key={t}><span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm" style={{ background: colors[i] }} />{t}</span></th>)}</tr></thead>
+          <tbody>
+            {idx.map((i) => (
+              <tr key={keys[i]}><td>{label(keys[i])}</td>{vals.map((v, j) => <td key={cols[j]} className={cn(v[i] !== null && (v[i]! >= 0 ? 'text-up' : 'text-down'))}>{sg(v[i])}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }

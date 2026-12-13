@@ -5,6 +5,8 @@
 //          vl=auto|on|off (numbers on the chart), e=0 (no analyst estimates), h=AAPL (hidden companies), ls=1 (log scale)
 //   Every letter has a default that matches what older versions did, so an old link or saved chart opens unchanged.
 //   price: r=1D..All, pm=price|total, sc=lin|log
+import { ABOUT } from './numbers'
+
 export type Period = 'FY' | 'Q' | 'TTM'
 export type Mode = 'value' | 'growth' | 'index'
 export type ChartType = 'line' | 'bar'
@@ -104,3 +106,54 @@ export function chartColors(all: string[], cmap: Record<string, string>, palette
   }
   return out
 }
+
+/* ------------------------------------------------------------------ the readable address (blueprint §6.4)
+ * /compare/nvda,amd,avgo?metric=gross_margin&range=10y
+ *   path: the companies (lower case, BRK-B style); metric: the numbers, comma separated, written without "item:" /
+ *   "metric:" (val:, est:, seg: keep theirs); range: 10y (financials: the last 10 reported years) or 1y / ytd / max
+ *   (price); the other letters of the stored form (v, c, p, m, from, to, pm, sc, vl, e, h, y, ls) only when they
+ *   differ from the default. Saved charts, Home and the "compare" view choice keep the stored form (writeChart). */
+/** Statement lines (item:...) the app knows by name, so a bare "revenue" in a link reads back as item:revenue
+ *  (a fixed list: a link must read the same before and after the number list has loaded). */
+const ITEM_KEYS = new Set(Object.keys(ABOUT).filter((k) => k.startsWith('item:')).map((k) => k.slice(5)))
+const encMetric = (k: string) => (k.startsWith('item:') && ITEM_KEYS.has(k.slice(5)) ? k.slice(5) : k.startsWith('metric:') && !ITEM_KEYS.has(k.slice(7)) ? k.slice(7) : k)
+const decMetric = (k: string) => (k.includes(':') ? k : ITEM_KEYS.has(k) ? `item:${k}` : `metric:${k}`)
+const PRICE_RANGE_SET = new Set(PRICE_RANGES.map((r) => r.toLowerCase()))
+
+export function toUrl(c: Chart): string {
+  const path = `/compare${c.t.length ? '/' + c.t.map((t) => t.toLowerCase()).join(',') : ''}`
+  const stored = new URLSearchParams(writeChart(c))
+  const def = new URLSearchParams(writeChart({ ...readChart(new URLSearchParams()), t: c.t }))
+  const out = new URLSearchParams()
+  if (c.v) out.set('v', c.v)
+  if (stored.get('f') !== def.get('f')) out.set('metric', c.f.map(encMetric).join(','))
+  const rel = /^\d+y$/.test(c.from) && !c.to
+  if (c.v === 'price') { if (c.r !== '1Y') out.set('range', c.r.toLowerCase()) }
+  else if (rel) out.set('range', c.from)
+  for (const [k, v] of stored) {
+    if (k === 't' || k === 'f' || k === 'v' || k === 'r' || (k === 'from' && rel)) continue
+    if (v !== (def.get(k) ?? '') && v !== '') out.set(k, v)
+  }
+  // the price range is kept for when you switch views, the financial range likewise
+  if (c.v !== 'price' && c.r !== '1Y') out.set('r', c.r)
+  const qs = out.toString().replace(/%2C/g, ',').replace(/%3A/g, ':').replace(/%7E/g, '~')
+  return qs ? `${path}?${qs}` : path
+}
+
+/** The chart in a readable address (list = the part after /compare/). */
+export function fromUrl(list: string, p: URLSearchParams): Chart {
+  const s = new URLSearchParams()
+  s.set('t', list.split(',').map((x) => x.trim().toUpperCase().replace(/\./g, '-')).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(','))
+  const metric = p.get('metric')
+  if (metric) s.set('f', metric.split(',').filter(Boolean).map(decMetric).join('~'))
+  const range = (p.get('range') || '').toLowerCase()
+  for (const [k, v] of p) if (k !== 'metric' && k !== 'range') s.set(k, v)
+  if (range) {
+    if (p.get('v') === 'price' || (!/^\d+y$/.test(range) && PRICE_RANGE_SET.has(range))) s.set('r', PRICE_RANGES.find((r) => r.toLowerCase() === range) ?? '1Y')
+    else if (/^\d+y$/.test(range)) { s.set('from', range); s.delete('to') }
+  }
+  return readChart(s)
+}
+
+/** A readable Compare link for other pages: compareHref(['NVDA', 'AMD']) = /compare/nvda,amd */
+export const compareHref = (t: string[], extra: Partial<Chart> = {}) => toUrl({ ...readChart(new URLSearchParams()), t, ...extra })

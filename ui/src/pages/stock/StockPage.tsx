@@ -34,6 +34,7 @@ import { StockSkeleton } from '@/components/app/Skeleton'
 import { ListNav } from '@/components/app/ListNav'
 import { useScrolledPast } from '@/lib/stuck'
 import { sectorPath } from '@/components/app/IndustryRank'
+import { readChart, toUrl } from '@/pages/compare/state'
 
 /** Price-only SEC companies sent to the load page this session (see needs_sec). */
 const secTried = new Set<string>()
@@ -323,12 +324,7 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
             <AlertBell sid={t} />
             <HomePin t={t} name={name} />
             <StockNote t={t} />
-            <Button asChild className="h-10 px-3.5 md:h-8 md:px-3">
-              <Link to={`/compare?t=${t}`}>
-                <ChartLine />
-                <span className="max-sm:sr-only">Compare</span>
-              </Link>
-            </Button>
+            <ComparePeers t={t} />
           </div>
           {note && (
             <span className="flex max-w-xs items-center gap-1.5 text-right text-xs text-muted-foreground">
@@ -374,5 +370,27 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
       {tab === 'dividends' && <Dividends t={t} />}
       {tab === 'ownership' && <Ownership t={t} />}
     </main>
+  )
+}
+
+/** "Compare with peers" (blueprint §6.4): opens Compare with this company and its closest peers (same industry,
+ *  nearest in size; the list the Overview shows), on the readable /compare/aapl,msft,... address. */
+function ComparePeers({ t }: { t: string }) {
+  const nav = useNavigate()
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    setBusy(true)
+    const got = await qc.fetchQuery({ queryKey: ['company', t, 'peers'], queryFn: () => api.get<{ peers: { ticker: string }[] }>(`/api/peers/${t}?live=1`), staleTime: 600_000 }).catch(() => null)
+    setBusy(false)
+    nav(toUrl({ ...readChart(new URLSearchParams()), t: [t, ...(got?.peers ?? []).slice(0, 4).map((p) => p.ticker).filter((x) => x !== t)] }))
+  }
+  return (
+    <Hint label="Open Compare with this company and its closest peers">
+      <Button className="h-10 px-3.5 md:h-8 md:px-3" disabled={busy} onClick={() => void go()}>
+        {busy ? <Loader2 className="animate-spin" /> : <ChartLine />}
+        <span className="max-sm:sr-only">Compare with peers</span>
+      </Button>
+    </Hint>
   )
 }

@@ -65,6 +65,8 @@ export function baseOption(c: ChartColors) {
       borderColor: c.border,
       padding: [8, 10],
       textStyle: { color: c.text, fontSize: 12 },
+      // the tooltip is HTML: numbers in it line up like the tables (tabular figures); the axes are canvas text
+      extraCssText: 'font-variant-numeric: tabular-nums; box-shadow: 0 4px 16px rgba(0,0,0,.12);',
       axisPointer: { lineStyle: { color: c.border }, shadowStyle: { color: c.border, opacity: 0.35 } },
     },
     xAxis: { axisLine: { lineStyle: { color: c.border } }, axisTick: { show: false }, axisLabel: { color: c.muted, fontSize: 11 }, splitLine: { show: false } },
@@ -120,7 +122,7 @@ export function axisTip(c: ChartColors, show: (i: number, v: number) => string) 
 }
 
 /** One ECharts chart that follows the size of its box. Give the box a height with className. */
-export function EChart({ option, className, onReady, hoverTip, focusPeriod }: { option: ChartOption; className?: string; /** Called once with the chart itself, for the few pages that need more (export a picture, follow the zoom). */ onReady?: (chart: echarts.ECharts) => void; /** The tooltip (axisTip) follows which series is hovered. */ hoverTip?: boolean; /** Lift the bars of the period under the mouse (FOCUS_SELF series). */ focusPeriod?: boolean }) {
+export function EChart({ option, className, onReady, hoverTip, focusPeriod, label }: { option: ChartOption; className?: string; /** what the chart shows, for screen readers and keyboard users */ label?: string; /** Called once with the chart itself, for the few pages that need more (export a picture, follow the zoom). */ onReady?: (chart: echarts.ECharts) => void; /** The tooltip (axisTip) follows which series is hovered. */ hoverTip?: boolean; /** Lift the bars of the period under the mouse (FOCUS_SELF series). */ focusPeriod?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
 
@@ -164,9 +166,51 @@ export function EChart({ option, className, onReady, hoverTip, focusPeriod }: { 
   useEffect(() => {
     // focusPeriod: nothing in the chart reacts to the mouse by itself (hovering the growth line used to undo the
     // lifted year); the period under the mouse is lifted by the handler above
-    const o = option as { series?: Record<string, unknown>[] }
-    chart.current?.setOption(focusPeriod && Array.isArray(o.series) ? { ...option, series: o.series.map((x) => ({ ...x, silent: true })) } : option, true)
+    const o = barsFromZero(option) as { series?: Record<string, unknown>[] }
+    chart.current?.setOption(focusPeriod && Array.isArray(o.series) ? { ...o, series: o.series.map((x) => ({ ...x, silent: true })) } : o, true)
+    at.current = -1
   }, [option])
 
-  return <div ref={box} className={cn('h-64 w-full', className)} />
+  // keyboard: Tab to the chart, ← / → walk the periods (the tooltip follows), Home / End jump, Esc hides it
+  const at = useRef(-1)
+  const onKey = (e: React.KeyboardEvent) => {
+    const ch = chart.current
+    if (!ch) return
+    const n = periods(ch)
+    if (!n) return
+    let i = at.current
+    if (e.key === 'ArrowRight') i = i < 0 ? n - 1 : Math.min(n - 1, i + 1)
+    else if (e.key === 'ArrowLeft') i = i < 0 ? n - 1 : Math.max(0, i - 1)
+    else if (e.key === 'Home') i = 0
+    else if (e.key === 'End') i = n - 1
+    else if (e.key === 'Escape') { at.current = -1; ch.dispatchAction({ type: 'hideTip' }); return }
+    else return
+    e.preventDefault()
+    at.current = i
+    ch.dispatchAction({ type: 'showTip', seriesIndex: firstSeries(ch), dataIndex: i })
+  }
+
+  return <div ref={box} tabIndex={0} role="group" aria-roledescription="chart" aria-label={label ?? 'Chart. Use the left and right arrow keys to read the values.'} onKeyDown={onKey} onBlur={() => { at.current = -1; chart.current?.dispatchAction({ type: 'hideTip' }) }} className={cn('h-64 w-full rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring', className)} />
 }
+
+type AnyOpt = { series?: { type?: string; yAxisIndex?: number; data?: unknown[] }[] | object; yAxis?: object | object[] }
+/** Bars always start at zero (blueprint §4.3: a bar from 35% made 40% look three times 37%): a y axis that carries a
+ *  bar series never zooms in, unless the chart sets its own minimum or a log scale. Lines may still zoom. */
+function barsFromZero(option: ChartOption): ChartOption {
+  const o = option as AnyOpt
+  const series = Array.isArray(o.series) ? o.series : []
+  if (!series.some((x) => x.type === 'bar') || !o.yAxis) return option
+  const axes = Array.isArray(o.yAxis) ? o.yAxis : [o.yAxis]
+  const withBars = new Set(series.filter((x) => x.type === 'bar').map((x) => x.yAxisIndex ?? 0))
+  const fixed = axes.map((a, i) => {
+    const ax = a as { type?: string; min?: unknown; scale?: boolean }
+    return withBars.has(i) && ax.type !== 'log' && ax.min === undefined && ax.scale ? { ...ax, scale: false } : ax
+  })
+  return { ...option, yAxis: Array.isArray(o.yAxis) ? fixed : fixed[0] }
+}
+/** How many periods the chart has (the longest series), for the arrow keys. */
+function periods(ch: echarts.ECharts) {
+  const s = (ch.getOption().series ?? []) as { data?: unknown[] }[]
+  return Math.max(0, ...s.map((x) => (Array.isArray(x.data) ? x.data.length : 0)))
+}
+const firstSeries = (ch: echarts.ECharts) => Math.max(0, ((ch.getOption().series ?? []) as { data?: unknown[]; name?: string }[]).findIndex((x) => Array.isArray(x.data) && x.data.length > 0 && !!x.name))

@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, CalendarDays, ChartLine, CircleAlert, Ellipsis, Flag, Info, Target, TrendingUp } from 'lucide-react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Activity, ArrowRight, CalendarDays, Replace, ChartLine, CircleAlert, Ellipsis, Flag, Info, Target, TrendingUp } from 'lucide-react'
 import { Suspense, lazy, useMemo, useState } from 'react'
 import type React from 'react'
 import type { ReactNode } from 'react'
@@ -14,6 +14,9 @@ import { Segmented } from '@/components/ui/segmented'
 import { IconToggle } from '@/components/ui/toggle'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import type { SearchHit } from '@/lib/api'
+import { Input } from '@/components/ui/input'
+import { compareHref } from '@/pages/compare/state'
 import { big, day, fmt, money, niceName, pctSigned, signed, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
@@ -74,7 +77,23 @@ const LwPriceChart = lazy(() => import('@/components/chart/LwPriceChart'))
 type LwProps = import('@/components/chart/LwPriceChart').LwProps
 
 /** Daily data for the Lightweight chart: the range cut, the newest price on the end, volume, E / D / S markers. */
-function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: { candles: boolean; latest?: Latest | null; other?: Prices; vs: string; ev?: ChartEvents; showEv: boolean }): LwProps | null {
+/** RSI (14), Wilder's smoothing, on the daily closes: null until 14 changes are known. */
+export function rsi(close: number[], n = 14): (number | null)[] {
+  const out: (number | null)[] = close.map(() => null)
+  let g = 0
+  let l = 0
+  for (let i = 1; i < close.length; i++) {
+    const d = close[i] - close[i - 1]
+    const up = Math.max(d, 0)
+    const dn = Math.max(-d, 0)
+    if (i <= n) { g += up; l += dn; if (i < n) continue; g /= n; l /= n }
+    else { g = (g * (n - 1) + up) / n; l = (l * (n - 1) + dn) / n }
+    out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l)
+  }
+  return out
+}
+
+function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: { candles: boolean; latest?: Latest | null; other?: Prices; vs: string; ev?: ChartEvents; showEv: boolean; rsi?: boolean }): LwProps | null {
   if (!all.dates.length) return null
   const since = sinceDate(range, all.dates[all.dates.length - 1])
   const i0 = Math.max(0, all.dates.findIndex((d) => d >= since))
@@ -147,7 +166,13 @@ function dailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: 
       }
     }
   }
-  return { lines: candles ? [] : [{ name: t, color: col, main: true, data: pts }], candles, volume, markers, lastLabel }
+  // studies in their own named pane under the price (blueprint §4.3: "RSI (14)", never a generic "Plots")
+  const studies: LwProps['studies'] = []
+  if (opts.rsi) {
+    const r = rsi(all.close)
+    studies.push({ name: 'RSI (14)', color: c.primary, levels: [30, 70], data: dates.flatMap((d, k) => (r[i0 + k] === null ? [] : [{ time: d, value: r[i0 + k] as number }])) })
+  }
+  return { lines: candles ? [] : [{ name: t, color: col, main: true, data: pts }], candles, volume, markers, lastLabel, studies }
 }
 
 /** 1D / 5D for the Lightweight chart: exchange-clock times, the hours outside the session shaded, previous close. */
@@ -193,6 +218,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const ev = useQuery({ queryKey: ['company', t, 'chart-events'], queryFn: () => api.get<ChartEvents>(`/api/chart-events/${t}`), retry: false })
   const range = pref('ui2', 'price_range', settings.price_range) as Range
   const showEv = pref('ui2', 'price_events', true)
+  const showRsi = pref('ui2', 'price_rsi', false)
   // "Compare with": the S&P 500 or the Nasdaq 100 on the same chart, both as % change from the start
   const vs = pref('ui2', 'price_vs', 'none') as 'none' | 'SPY' | 'QQQ'
   const vsOn = vs !== 'none' && vs !== t
@@ -208,8 +234,8 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
 
   const props = useMemo(() => {
     if (intra) return iq.data ? intradayChart(c, t, iq.data, vsOn ? { name: vs, data: vq.data } : undefined) : null
-    return px.data ? dailyChart(c, t, px.data, range, { candles, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv }) : null
-  }, [intra, iq.data, vq.data, px.data, vsPx.data, ev.data, c, t, vs, vsOn, range, candles, latest, showEv])
+    return px.data ? dailyChart(c, t, px.data, range, { candles, latest, other: vsOn ? vsPx.data : undefined, vs, ev: ev.data, showEv, rsi: showRsi }) : null
+  }, [intra, iq.data, vq.data, px.data, vsPx.data, ev.data, c, t, vs, vsOn, range, candles, latest, showEv, showRsi])
 
   const options = (
     <>
@@ -228,9 +254,15 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
           <Flag />
         </IconToggle>
       )}
+      {vs === 'none' && !intra && (
+        <IconToggle on={showRsi} onChange={(v) => setPref('ui2', 'price_rsi', v)} label="RSI (14): the relative strength index in its own pane under the price (above 70 often called overbought, under 30 oversold)" text="RSI">
+          <Activity />
+        </IconToggle>
+      )}
+      <ChangeSymbol t={t} />
       <Hint label="Compare the price with another company">
         <Button asChild size="icon" aria-label="Compare the price with another company">
-          <Link to={`/compare?t=${t}&v=price&r=${range}`}>
+          <Link to={compareHref([t], { v: 'price', r: range })}>
             <ChartLine />
           </Link>
         </Button>
@@ -264,7 +296,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
       </div>
       {props ? (
         <Suspense fallback={<ChartSkeleton label="Loading the chart…" className="h-[320px] flex-1" />}>
-          <LwPriceChart {...props} className="h-[230px] min-h-0 sm:h-auto sm:min-h-[320px] sm:flex-1" />
+          <LwPriceChart {...props} className={cn('h-[230px] min-h-0 sm:h-auto sm:min-h-[320px] sm:flex-1', props.studies?.length && 'h-[320px] sm:min-h-[410px]')} />
         </Suspense>
       ) : loading ? (
         <ChartSkeleton label="Loading prices…" className="h-[320px] flex-1" />
@@ -688,7 +720,7 @@ function PeersCard({ t }: { t: string }) {
         </span>
         <div className="grow" />
         <Button asChild size="sm">
-          <Link to={`/compare?t=${all.map((r) => r.ticker).join(',')}`}>
+          <Link to={compareHref(all.map((r) => r.ticker))}>
             <ChartLine />
             Compare all
           </Link>
@@ -947,7 +979,7 @@ function ChipsCard({ t }: { t: string }) {
         <div>
           <div className="mb-1.5 flex items-baseline justify-between gap-3">
             <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Peers</span>
-            <Link to={`/compare?t=${[t, ...ps.map((p) => p.ticker)].join(',')}`} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
+            <Link to={compareHref([t, ...ps.map((p) => p.ticker)])} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
               Compare all <ArrowRight className="size-3.5" />
             </Link>
           </div>
@@ -1017,5 +1049,43 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
       <IndustryRankCard t={t} />
       <QualityCard info={info} />
     </>
+  )
+}
+
+/** "Change symbol…" (blueprint §6.4): another company's chart in place. Range, style, studies and the compare
+ *  line are view choices of the chart, not of the company, so the new chart opens exactly as this one was. */
+function ChangeSymbol({ t }: { t: string }) {
+  const nav = useNavigate()
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [at, setAt] = useState(0)
+  const { data: hits = [] } = useQuery({ queryKey: ['find', q], queryFn: () => api.get<SearchHit[]>(`/api/find?q=${encodeURIComponent(q)}&limit=8`), enabled: q.trim().length > 0, placeholderData: keepPreviousData })
+  const shown = q.trim() ? hits.filter((h) => h.ticker !== t) : []
+  const pick = (h: SearchHit) => { setOpen(false); setQ(''); nav(h.etf ? `/etf/${h.ticker}` : `/stock/${h.ticker}`, { preventScrollReset: true }) }
+  return (
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); setQ(''); setAt(0) }}>
+      <Hint label="Change symbol: the same chart for another company">
+        <PopoverTrigger asChild><Button aria-label="Change symbol"><Replace /> <span className="max-md:sr-only">Change symbol…</span></Button></PopoverTrigger>
+      </Hint>
+      <PopoverContent align="end" className="w-72 p-1">
+        <Input autoFocus value={q} placeholder="Ticker or company name" aria-label="Change symbol: ticker or company name" spellCheck={false} autoComplete="off" className="h-8"
+          onChange={(e) => { setQ(e.target.value); setAt(0) }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, shown.length - 1)) }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)) }
+            else if (e.key === 'Enter' && shown[at]) pick(shown[at])
+          }} />
+        <div className="mt-1 max-h-72 overflow-y-auto">
+          {shown.map((h, i) => (
+            <button key={h.ticker} type="button" onClick={() => pick(h)} onMouseEnter={() => setAt(i)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none', i === at && 'bg-secondary')}>
+              <Logo t={h.ticker} size={16} keep />
+              <span className="w-14 shrink-0 font-semibold">{h.ticker}</span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">{niceName(h.name)}</span>
+            </button>
+          ))}
+          {!q.trim() && <p className="px-2 py-2 text-xs text-muted-foreground">Opens the same chart (range, style, studies) for another company.</p>}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }

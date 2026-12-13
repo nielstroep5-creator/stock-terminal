@@ -3635,6 +3635,15 @@ def _page_meta(path: str, request: Request | None = None) -> tuple[str, str, str
             else:
                 title = f"{ticker} — Tenkra"
                 desc = f"Research {ticker} financial statements, valuation, earnings, and metrics on Tenkra."
+    elif head == "compare" and len(parts) >= 2:
+        # /compare/nvda,amd,avgo: the readable Compare link (blueprint §6.4); titles name the companies
+        ticks = [re.sub(r"[^A-Za-z0-9.\-]", "", x).upper()[:12] for x in parts[1].split(",")]
+        ticks = [t.replace(".", "-") for t in ticks if t][:10]
+        if ticks:
+            names = ", ".join(ticks[:6]) + (f" +{len(ticks) - 6}" if len(ticks) > 6 else "")
+            title = f"Compare {names} — Tenkra"
+            desc = f"{names} side by side: financials, margins, valuation, growth, dividends and price returns on Tenkra."
+            clean = "/compare/" + ",".join(t.lower() for t in ticks)
     elif head == "etf" and len(parts) >= 2:
         raw_ticker = re.sub(r"[^A-Za-z0-9.\-]", "", parts[1]).upper()[:12]
         ticker = _resolve_ticker(raw_ticker)

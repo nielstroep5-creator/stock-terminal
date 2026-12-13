@@ -1,10 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Check, Rows3 } from 'lucide-react'
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
-import { Button } from '@/components/ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { big, fmt, pctSigned } from '@/lib/format'
@@ -12,139 +10,154 @@ import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
 
+/* The comparison table (blueprint §6.4): a row per company, a column per number, view tabs on top, the period under
+ * every column name, and Median and Average rows at the bottom. The numbers are the Screener's (one row per company,
+ * the same definitions everywhere), at live prices; an ETF gets its price and returns only. */
 type N = number | null | undefined
-type Info = { price?: N; valuation?: Record<string, N>; ttm?: Record<string, N>; metrics?: Record<string, N>; analyst?: Record<string, N>; is_etf?: boolean }
-// [label, value, format, better: 1 = higher is better, -1 = lower is better, 0 = no best]; a label alone is a heading
-type RowDef = [string, ((x: Info) => N)?, string?, number?]
-const ROWS: RowDef[] = [
-  ['Price', (x) => x.price, 'usdps', 0], ['Market cap', (x) => x.valuation?.market_cap, 'usd', 0],
-  ['P/E (TTM)', (x) => x.valuation?.pe_ttm, 'x', -1], ['P/S', (x) => x.valuation?.ps_ttm, 'x', -1],
-  ['P/FCF', (x) => x.valuation?.pfcf_ttm, 'x', -1], ['P/OCF', (x) => x.valuation?.pocf_ttm, 'x', -1],
-  ['EV/EBITDA', (x) => x.valuation?.ev_ebitda_ttm, 'x', -1],
-  ['Dividend yield', (x) => x.valuation?.dividend_yield, 'pct2', 1],
-  ['Revenue (TTM)', (x) => x.ttm?.revenue, 'usd', 0], ['Revenue growth', (x) => x.metrics?.revenue_yoy, 'pct', 1],
-  ['EPS growth', (x) => x.metrics?.eps_diluted_yoy, 'pct', 1],
-  ['Gross margin', (x) => x.metrics?.gross_margin, 'pct', 1], ['Operating margin', (x) => x.metrics?.operating_margin, 'pct', 1],
-  ['Net margin', (x) => x.metrics?.net_margin, 'pct', 1], ['FCF margin', (x) => x.metrics?.fcf_margin, 'pct', 1],
-  ['ROE', (x) => x.metrics?.roe, 'pct', 1], ['ROIC', (x) => x.metrics?.roic, 'pct', 1],
-  ['Net cash (debt)', (x) => x.metrics?.net_cash, 'usd', 1], ['Debt / equity', (x) => x.metrics?.debt_to_equity, 'x', -1],
-  ['Analyst estimates'],
-  ['Forward P/E', (x) => x.analyst?.forward_pe, 'x', -1],
-  ['Est. revenue growth, next FY', (x) => x.analyst?.rev_growth_next, 'spct', 1],
-  ['Est. EPS growth, next FY', (x) => x.analyst?.eps_growth_next, 'spct', 1],
-  ['Price target upside', (x) => x.analyst?.target_upside, 'spct', 1],
-  ['Analyst rating', (x) => x.analyst?.rating_mean, 'rating', -1],
+type Row = Record<string, unknown> & { ticker: string }
+type Col = { k: string; label: string; period: string; f: 'pct' | 'pct2' | 'x' | 'usd' | 'usdps' | 'int' | 'num'; better?: 1 | -1; signed?: boolean }
+
+const c = (k: string, label: string, period: string, f: Col['f'], better?: 1 | -1, signed?: boolean): Col => ({ k, label, period, f, better, signed })
+export const TABLE_VIEWS: [string, string, Col[]][] = [
+  ['overview', 'Overview', [
+    c('price', 'Price', 'Now', 'usdps'), c('change', 'Today', '1 day', 'pct', 1, true), c('market_cap', 'Market cap', 'Now', 'usd'),
+    c('pe', 'P/E', 'TTM', 'x', -1), c('revenue', 'Revenue', 'TTM', 'usd'), c('revenue_yoy', 'Revenue growth', 'TTM vs year before', 'pct', 1, true),
+    c('operating_margin', 'Operating margin', 'TTM', 'pct', 1), c('div_yield', 'Dividend yield', 'Forward', 'pct2', 1), c('r_1y', 'Return', '1 year', 'pct', 1, true),
+  ]],
+  ['valuation', 'Valuation', [
+    c('market_cap', 'Market cap', 'Now', 'usd'), c('enterprise_value', 'Enterprise value', 'Now', 'usd'), c('pe', 'P/E', 'TTM', 'x', -1),
+    c('fwd_pe', 'Forward P/E', 'Next FY (est.)', 'x', -1), c('ps', 'P/S', 'TTM', 'x', -1), c('pfcf', 'P/FCF', 'TTM', 'x', -1),
+    c('pb', 'P/B', 'Latest quarter', 'x', -1), c('ev_ebitda', 'EV/EBITDA', 'TTM', 'x', -1), c('peg', 'PEG', 'Forward', 'num', -1), c('fcf_yield', 'FCF yield', 'TTM', 'pct', 1),
+  ]],
+  ['growth', 'Growth', [
+    c('revenue_yoy', 'Revenue growth', 'TTM vs year before', 'pct', 1, true), c('eps_diluted_yoy', 'EPS growth', 'TTM vs year before', 'pct', 1, true),
+    c('fcf_yoy', 'FCF growth', 'TTM vs year before', 'pct', 1, true), c('revenue_cagr_3y', 'Revenue CAGR', '3 fiscal years', 'pct', 1, true),
+    c('revenue_cagr_5y', 'Revenue CAGR', '5 fiscal years', 'pct', 1, true), c('eps_diluted_cagr_5y', 'EPS CAGR', '5 fiscal years', 'pct', 1, true),
+    c('rev_growth_next', 'Est. revenue growth', 'Next FY (est.)', 'pct', 1, true), c('eps_growth_next', 'Est. EPS growth', 'Next FY (est.)', 'pct', 1, true),
+    c('shares_diluted_yoy', 'Share count change', 'Last 12 months', 'pct', -1, true),
+  ]],
+  ['margins', 'Margins', [
+    c('gross_margin', 'Gross margin', 'TTM', 'pct', 1), c('operating_margin', 'Operating margin', 'TTM', 'pct', 1), c('ebitda_margin', 'EBITDA margin', 'TTM', 'pct', 1),
+    c('net_margin', 'Net margin', 'TTM', 'pct', 1), c('fcf_margin', 'FCF margin', 'TTM', 'pct', 1), c('roe', 'ROE', 'TTM', 'pct', 1), c('roic', 'ROIC', 'TTM', 'pct', 1),
+  ]],
+  ['dividends', 'Dividends', [
+    c('div_yield', 'Dividend yield', 'Forward', 'pct2', 1), c('div_yield_ttm', 'Dividend yield', 'TTM', 'pct2', 1), c('payout_ratio', 'Payout ratio', 'TTM', 'pct', -1),
+    c('div_cagr_5y', 'Dividend growth', '5 years, per year', 'pct', 1, true), c('div_years_growth', 'Years of growth', 'In a row', 'int', 1), c('div_years_paid', 'Years paid', 'In a row', 'int', 1),
+  ]],
+  ['technical', 'Technical', [
+    c('change', 'Today', '1 day', 'pct', 1, true), c('r_1m', 'Return', '1 month', 'pct', 1, true), c('r_3m', 'Return', '3 months', 'pct', 1, true),
+    c('r_ytd', 'Return', 'Year to date', 'pct', 1, true), c('r_1y', 'Return', '1 year', 'pct', 1, true), c('r_3y', 'Return', '3 years', 'pct', 1, true),
+    c('from_high', 'From high', '52 weeks', 'pct', 1, true), c('from_low', 'From low', '52 weeks', 'pct', 1, true), c('beta', 'Beta', '5 years, monthly', 'num'),
+  ]],
 ]
 const has = (v: N): v is number => typeof v === 'number' && Number.isFinite(v)
-const ratingText = (m: number) => (m < 1.5 ? 'Strong buy' : m < 2.5 ? 'Buy' : m < 3.5 ? 'Hold' : m < 4.5 ? 'Sell' : 'Strong sell')
-function cell(v: N, f?: string): ReactNode {
-  if (!has(v)) return '–'
-  if (f === 'usd') return big(v)
-  if (f === 'spct') return pctSigned(v, 1)
-  if (f === 'rating') return <>{ratingText(v)} <span className="text-muted-foreground">{v.toFixed(1)}</span></>
-  return fmt(v, f)
-}
-function median(vs: N[]) {
-  const a = vs.filter(has).sort((x, y) => x - y)
-  if (a.length < 2) return null
-  const m = Math.floor(a.length / 2)
-  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2
-}
+const num = (r: Row | undefined, k: string): N => (r ? (r[k] as N) : null)
 
-/** The companies next to each other on the usual numbers. The best value in a row is green; click a row name to
-    sort the companies by it; the rows icon chooses which rows to show. Sort and hidden rows are remembered
-    (the same choice as in the old screen). */
+function show(col: Col, v: N): ReactNode {
+  if (!has(v)) return <span className="text-muted-foreground">–</span>
+  if (col.k.startsWith('div_yield') && v === 0) return <span className="text-muted-foreground">None</span>
+  if (col.signed) return <span className={v > 0 ? 'text-up' : v < 0 ? 'text-down' : ''}>{pctSigned(v, col.k === 'change' ? 2 : 1)}</span>
+  const neg = v < 0
+  const body = col.f === 'usd' ? big(v) : col.f === 'int' ? Math.round(v).toLocaleString('en-US') : col.f === 'num' ? v.toFixed(col.k === 'peg' ? 1 : 2) : col.f === 'usdps' ? '$' + v.toFixed(2) : fmt(v, col.f)
+  return <span className={cn(neg && 'text-down')}>{body}</span>
+}
+const median = (a: number[]) => (a.length < 2 ? null : a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2)
+
+/** The comparison table under the Compare chart. View tab and sort are remembered (prefs ui2 cmp_table_view and
+ *  state cmpSort, the key the old screen used). */
 export function SideBySide({ tickers, colors }: { tickers: string[]; colors: string[] }) {
-  const { pref, setPref } = useSettings()
-  const { data: info } = useQuery({ queryKey: ['compare-table', tickers.join(',')], queryFn: () => api.get<Record<string, Info | null>>(`/api/compare_table?tickers=${tickers.join(',')}&live=1`), enabled: tickers.length > 0, staleTime: 60_000 })
-  const hidden = new Set(pref<string>('state', 'cmpHidden', '').split('|').filter(Boolean))
-  const [sortRow, sortDir] = pref<string>('state', 'cmpSort', '').split('|')
+  const { pref, setPref, settings } = useSettings()
+  const live = useQuery({ queryKey: ['screener', 'live'], queryFn: () => api.get<{ rows: Row[] }>('/api/screener?live=1'), enabled: tickers.length > 0, staleTime: 60_000, retry: false })
+  const stored = useQuery({ queryKey: ['screener', 'stored'], queryFn: () => api.get<{ rows: Row[] }>('/api/screener'), enabled: tickers.length > 0 && live.isError })
+  // ETFs are not in the Screener: their price and returns come from the compare table endpoint
+  const etf = useQuery({ queryKey: ['compare-table', tickers.join(',')], queryFn: () => api.get<Record<string, { is_etf?: boolean; price?: N } | null>>(`/api/compare_table?tickers=${tickers.join(',')}&live=1`), enabled: tickers.length > 0, staleTime: 60_000 })
+  const rows = (live.data ?? stored.data)?.rows
+  const by = new Map((rows ?? []).map((r) => [r.ticker, r]))
+  const view = pref<string>('ui2', 'cmp_table_view', 'overview')
+  const cols = (TABLE_VIEWS.find(([k]) => k === view) ?? TABLE_VIEWS[0])[2]
+  const [sortK, sortDir] = pref<string>('state', 'cmpSort', '').split('|')
   if (!tickers.length) return null
-  const cols = tickers.map((t, i) => ({ t, color: colors[i] }))
-  const sr = ROWS.find((r) => r[0] === sortRow && r[1])
-  if (sr && info) {
-    const val = (t: string) => (info[t] ? sr[1]!(info[t] as Info) : null)
-    cols.sort((a, b) => {
-      const x = val(a.t)
-      const y = val(b.t)
-      if (x === y) return 0
-      if (!has(x)) return 1
-      if (!has(y)) return -1
-      return sortDir === 'asc' ? x - y : y - x
-    })
+
+  const list = tickers.map((t, i) => ({ t, color: colors[i], r: by.get(t) ?? (etf.data?.[t] ? ({ ticker: t, price: etf.data[t]?.price } as Row) : undefined), isEtf: !!etf.data?.[t]?.is_etf }))
+  const sc = cols.find((x) => x.k === sortK)
+  if (sc) list.sort((a, b) => { const x = num(a.r, sc.k), y = num(b.r, sc.k); if (x === y) return 0; if (!has(x)) return 1; if (!has(y)) return -1; return sortDir === 'asc' ? x - y : y - x })
+  const sortBy = (col: Col) => {
+    const first = col.better === -1 ? 'asc' : 'desc'
+    setPref('state', 'cmpSort', sortK === col.k ? (sortDir === first ? `${col.k}|${first === 'asc' ? 'desc' : 'asc'}` : '') : `${col.k}|${first}`)
   }
-  const sortBy = (l: string, better: number) => {
-    const first = better < 0 ? 'asc' : 'desc'
-    setPref('state', 'cmpSort', sortRow === l ? (sortDir === first ? `${l}|${first === 'asc' ? 'desc' : 'asc'}` : '') : `${l}|${first}`)
+  const vals = (col: Col) => list.map((x) => num(x.r, col.k))
+  const okFor = (col: Col, v: N) => has(v) && (col.f !== 'x' || v > 0)
+  const best = (col: Col) => {
+    if (!col.better) return -1
+    const vs = vals(col)
+    let b = -1
+    vs.forEach((v, i) => { if (okFor(col, v) && (b < 0 || (col.better! > 0 ? (v as number) > (vs[b] as number) : (v as number) < (vs[b] as number)))) b = i })
+    return vs.filter((v) => okFor(col, v)).length > 1 ? b : -1
   }
-  const toggle = (l: string) => {
-    if (hidden.has(l)) hidden.delete(l)
-    else hidden.add(l)
-    setPref('state', 'cmpHidden', [...hidden].join('|'))
-  }
-  // rows where no company has a value (an ETF has no P/E or margins) are left out; a heading goes with its rows
-  const empty = (r: RowDef) => !!info && !!r[1] && cols.every((c) => !has(info[c.t] ? r[1]!(info[c.t] as Info) : null))
-  const nEmpty = ROWS.filter((r) => !hidden.has(r[0]) && empty(r)).length
-  const rows = ROWS.filter((r, i) => {
-    if (hidden.has(r[0]) || empty(r)) return false
-    if (r[1]) return true
-    const next = ROWS.slice(i + 1)
-    const end = next.findIndex((x) => !x[1])
-    return next.slice(0, end < 0 ? undefined : end).some((x) => !hidden.has(x[0]) && !empty(x))
+  const summary = (kind: 'Median' | 'Average') => cols.map((col) => {
+    const a = vals(col).filter((v): v is number => okFor(col, v)).sort((x, y) => x - y)
+    return kind === 'Median' ? median(a) : a.length < 2 ? null : a.reduce((s, v) => s + v, 0) / a.length
   })
+  const loading = !rows && !live.isError && !stored.isError
+
   return (
     <Card className="min-w-0">
-      <div className="flex items-center gap-3 px-4 pt-3 pb-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3 pb-2">
         <h2 className="text-[15px] font-semibold">Side by side</h2>
-        <span className="text-xs text-muted-foreground">The best value in each row is green. Click a row name to sort the companies.{nEmpty > 0 && ` ${nEmpty} row${nEmpty === 1 ? '' : 's'} without data for these companies left out.`}</span>
-        <div className="grow" />
-        <Popover>
-          <Hint label="Choose rows"><PopoverTrigger asChild><Button size="icon" aria-label="Choose rows"><Rows3 /></Button></PopoverTrigger></Hint>
-          <PopoverContent className="max-h-[420px] w-64 overflow-y-auto p-1">
-            <div className="px-2 pt-1 pb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Rows to show</div>
-            {ROWS.filter((r) => r[1]).map(([l]) => (
-              <button key={l} type="button" role="menuitemcheckbox" aria-checked={!hidden.has(l)} onClick={() => toggle(l)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none hover:bg-secondary focus-visible:bg-secondary">
-                <span className={cn('flex size-4 shrink-0 items-center justify-center rounded border', !hidden.has(l) && 'border-primary bg-primary text-primary-foreground')}>{!hidden.has(l) && <Check className="size-3" />}</span>
-                {l}
-              </button>
-            ))}
-          </PopoverContent>
-        </Popover>
+        <div role="tablist" aria-label="Numbers to compare" className="flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none] max-sm:order-last max-sm:w-full [&::-webkit-scrollbar]:hidden">
+          {TABLE_VIEWS.map(([k, l]) => (
+            <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setPref('ui2', 'cmp_table_view', k)} className={cn('h-8 shrink-0 rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', view === k && 'bg-secondary text-foreground')}>{l}</button>
+          ))}
+        </div>
+        <span className="text-xs text-muted-foreground sm:ml-auto">Best value in each column in {settings.palette === 'colorblind' ? 'blue' : 'green'}. Click a column name to sort.</span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Side by side (scrolls sideways)">
         <table className="tbl sticky-first">
           <thead>
             <tr>
-              <th><span className="sr-only">Name</span></th>
-              {cols.map((c) => (
-                <th key={c.t}><Link to={info?.[c.t]?.is_etf ? `/etf/${c.t}` : `/stock/${c.t}`} className="inline-flex items-center gap-1.5 font-semibold text-foreground hover:underline"><span className="size-2.5 rounded-sm" style={{ background: c.color }} /><Logo t={c.t} size={16} />{c.t}</Link></th>
+              <th className="align-bottom"><span className="sr-only">Company</span></th>
+              {cols.map((col) => (
+                <th key={col.k} aria-sort={sc?.k === col.k ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined} className="align-bottom">
+                  <button type="button" onClick={() => sortBy(col)} className="ml-auto inline-flex flex-col items-end rounded outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                    <span className={cn('inline-flex items-center gap-1 whitespace-nowrap', sc?.k === col.k && 'font-semibold text-foreground')}>
+                      {sc?.k === col.k && (sortDir === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+                      {col.label}
+                    </span>
+                    <span className="text-[11px] font-normal whitespace-nowrap text-muted-foreground">{col.period}</span>
+                  </button>
+                </th>
               ))}
-              <th>Median</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(([l, f, fm, better]) => {
-              if (!f) return <tr key={l}><td colSpan={cols.length + 2} className="bg-panel text-[11px]! font-semibold tracking-wider text-muted-foreground uppercase">{l}</td></tr>
-              const vals = cols.map((c) => (info?.[c.t] ? f(info[c.t] as Info) : null))
-              const ok = vals.map((v) => has(v) && (fm !== 'x' || v > 0))
-              let best = -1
-              if (better && ok.filter(Boolean).length > 1) vals.forEach((v, i) => { if (ok[i] && (best < 0 || (better > 0 ? (v as number) > (vals[best] as number) : (v as number) < (vals[best] as number)))) best = i })
-              return (
-                <tr key={l}>
-                  <td>
-                    <button type="button" title={`Sort the companies by ${l}`} onClick={() => sortBy(l, better ?? 0)} className={cn('inline-flex items-center gap-1 hover:text-primary', sr?.[0] === l && 'font-semibold')}>
-                      {l}
-                      {sr?.[0] === l && (sortDir === 'asc' ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
-                    </button>
-                  </td>
-                  {vals.map((v, i) => <td key={cols[i].t} className={cn(i === best && 'font-semibold text-up')}>{info ? cell(v, fm) : ''}</td>)}
-                  <td className="text-muted-foreground">{info ? cell(median(vals), fm) : ''}</td>
-                </tr>
-              )
-            })}
+            {list.map((x) => (
+              <tr key={x.t}>
+                <td>
+                  <Link to={x.isEtf ? `/etf/${x.t}` : `/stock/${x.t}`} className="inline-flex items-center gap-1.5 font-semibold text-foreground hover:underline">
+                    <span className="size-2.5 rounded-sm" style={{ background: x.color }} /><Logo t={x.t} size={16} />{x.t}
+                  </Link>
+                  {x.isEtf && <span className="ml-1.5 text-[11px] text-muted-foreground">ETF</span>}
+                </td>
+                {cols.map((col) => {
+                  const b = best(col)
+                  return <td key={col.k} className={cn(b >= 0 && list[b].t === x.t && 'font-semibold [&>span]:text-up')}>{loading ? '' : show(col, num(x.r, col.k))}</td>
+                })}
+              </tr>
+            ))}
+            {list.length > 1 && (['Median', 'Average'] as const).map((kind, i) => (
+              <tr key={kind} className={cn('bg-panel/60', i === 0 && 'border-t-2')}>
+                <td>
+                  <Hint label={kind === 'Median' ? 'The middle value of the companies above (half higher, half lower)' : 'The plain average of the companies above'}>
+                    <span className="font-semibold text-muted-foreground">{kind}</span>
+                  </Hint>
+                </td>
+                {summary(kind).map((v, j) => <td key={cols[j].k} className="text-muted-foreground">{loading ? '' : show({ ...cols[j], better: undefined }, v)}</td>)}
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
+      {list.some((x) => x.isEtf) && <p className="px-4 py-2 text-xs text-muted-foreground">ETFs have no financial statements: their rows show the price only, and they are left out of the Median and Average.</p>}
     </Card>
   )
 }

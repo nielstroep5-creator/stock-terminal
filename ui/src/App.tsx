@@ -126,6 +126,7 @@ export default function App() {
           <Route path="/stock/:ticker/:tab?" element={<StockPage onSearch={openSearch} />} />
           <Route path="/load/:ticker" element={<LoadPage />} />
           <Route path="/compare" element={<ComparePage />} />
+          <Route path="/compare/:list" element={<ComparePage />} />
           <Route path="/alerts/:tab?" element={<AlertsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<ComingSoon title="Page not found" />} />

@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Bookmark, BookmarkPlus, Pin, ChartColumn, ChartLine, Check, ChevronDown, Eye, EyeOff, FileSpreadsheet, Hash, ImageDown, Maximize2, Minimize2, Pencil, Plus, Search, Telescope, Trash2, TrendingUp, X } from 'lucide-react'
+import { Bookmark, BookmarkPlus, Link2, Table as TableIcon, Pin, ChartColumn, ChartLine, Check, ChevronDown, Eye, EyeOff, FileSpreadsheet, Hash, ImageDown, Maximize2, Minimize2, Pencil, Plus, Search, Telescope, Trash2, TrendingUp, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
 import { useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
@@ -21,7 +21,7 @@ import { ABOUT, matchNumbers } from './numbers'
 import type { Exporter } from './FinChart'
 import { PriceChart } from './PriceChart'
 import { SideBySide } from './SideBySide'
-import { EXTRA_COLORS, MAX_NUMBERS, PRICE_RANGES, chartColors, colorMap, readChart, writeChart } from './state'
+import { EXTRA_COLORS, MAX_NUMBERS, PRICE_RANGES, chartColors, colorMap, fromUrl, readChart, toUrl, writeChart } from './state'
 import type { Chart, ChartType, Field, FieldGroup, Mode, Period } from './state'
 import { Logo } from '@/components/app/Logo'
 import { useCombo } from '@/lib/combo'
@@ -66,7 +66,7 @@ function NumberSearch({ groups, current, onPick, placeholder, autoFocus, floatin
   const combo = useCombo(open, at, shown.length)
   const pick = (k: string) => { onPick(k); setQ(''); setAt(0); if (floating) setOpen(false) }
   return (
-    <div className={cn('relative', floating && 'w-full min-w-0 flex-1 sm:min-w-64')}>
+    <div className={cn('relative', floating && 'w-full min-w-0 flex-1 max-sm:basis-full sm:min-w-64')}>
       <Search className="pointer-events-none absolute top-[17px] left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
         value={q} autoFocus={autoFocus} placeholder={placeholder} spellCheck={false} autoComplete="off" aria-label={placeholder} className="pl-8" {...combo.input}
@@ -85,7 +85,7 @@ function NumberSearch({ groups, current, onPick, placeholder, autoFocus, floatin
 }
 
 /** The box that adds a company or ETF: type, pick a result. */
-function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHit) => void }) {
+function TickerSearch({ have, onPick, bare, onBackspace }: { have: string[]; onPick: (hit: SearchHit) => void; /** inside the chip box: no border of its own */ bare?: boolean; /** Backspace in an empty box: remove the last chip */ onBackspace?: () => void }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState(0)
@@ -102,16 +102,17 @@ function TickerSearch({ have, onPick }: { have: string[]; onPick: (hit: SearchHi
     if (hit) pick(hit)
   }
   return (
-    <div className="relative w-full min-w-0 flex-1 sm:min-w-64">
+    <div className={cn('relative min-w-0 flex-1', bare ? 'min-w-44' : 'w-full sm:min-w-64')}>
       <Plus className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
-        value={q} placeholder="Add a company or ETF" spellCheck={false} autoComplete="off" {...combo.input} aria-label="Add a company or ETF" className="pl-8"
+        value={q} placeholder={bare ? (have.length ? 'Add a ticker: type, then Enter' : 'Type a ticker or name, then Enter') : 'Add a company or ETF'} spellCheck={false} autoComplete="off" {...combo.input} aria-label="Add a company or ETF" className={cn('pl-8', bare && 'h-8 border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent')}
         onChange={(e) => { setQ(e.target.value); setOpen(true); setAt(0) }} onFocus={() => setOpen(true)} onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, shown.length - 1)) }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)) }
           else if (e.key === 'Enter') { if (shown[at] && !isPlaceholderData && !isFetching) pick(shown[at]); else void quick() }
           else if (e.key === 'Escape') setOpen(false)
+          else if (e.key === 'Backspace' && !q && onBackspace) onBackspace()
         }}
       />
       {open && shown.length > 0 && (
@@ -196,31 +197,45 @@ function SavedCharts({ charts, onOpen, onChange, labelOf }: { charts: Record<str
 }
 
 export function ComparePage() {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const { list } = useParams()
+  const loc = useLocation()
   const nav = useNavigate()
   const toast = useToast()
   const c = useChartColors()
   const { settings, pref, setPref, setPrefGroup } = useSettings()
   const exporter = useRef<Exporter | null>(null)
   const [full, setFull] = useState(false)
+  const asTable = pref<boolean>('ui2', 'cmp_as_table', false)
   const [changing, setChanging] = useState(-1)
   const [saving, setSaving] = useState(false)
   const [saveName, setSaveName] = useState('')
 
   // "Compare" in the menu, without an address: open where you left it; the very first time: your two largest companies
-  const empty = [...params.keys()].length === 0
+  const empty = list === undefined && [...params.keys()].length === 0
   const last = typeof settings.prefs.compare === 'string' ? settings.prefs.compare : ''
   const top = useQuery({ queryKey: ['companies'], queryFn: () => api.get<{ ticker: string; name: string; in_screener?: number }[]>('/api/companies') })
   useEffect(() => {
     if (!empty) return
-    if (last) setParams(last, { replace: true })
-    else if (top.data) setParams(writeChart({ ...readChart(new URLSearchParams()), t: top.data.slice(0, 2).map((r) => r.ticker) }), { replace: true })
+    if (last) nav(toUrl(readChart(new URLSearchParams(last))), { replace: true })
+    else if (top.data) nav(toUrl({ ...readChart(new URLSearchParams()), t: top.data.slice(0, 2).map((r) => r.ticker) }), { replace: true })
   }, [empty, last, top.data]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const chart = useMemo(() => readChart(params), [params])
+  // the readable address /compare/nvda,amd?metric=...; an old ?t=AAPL,MSFT link opens the same chart on it
+  const chart = useMemo(() => (list !== undefined ? fromUrl(list, params) : readChart(params)), [list, params])
   const query = writeChart(chart)
+  const href = toUrl(chart)
   useEffect(() => { if (!empty) setPrefGroup('compare', query) }, [empty, query, setPrefGroup])
-  const go = (changes: Partial<Chart>, replace = false) => setParams(writeChart({ ...chart, ...changes }), { replace })
+  useEffect(() => {
+    if (!empty && decodeURIComponent(loc.pathname + loc.search) !== decodeURIComponent(href)) nav(href + loc.hash, { replace: true, preventScrollReset: true })
+  }, [empty, href, loc.pathname, loc.search]) // eslint-disable-line react-hooks/exhaustive-deps
+  // a readable tab title: "Compare NVDA, AMD, AVGO · Tenkra"
+  useEffect(() => { if (chart.t.length) document.title = `Compare ${chart.t.slice(0, 6).join(', ')}${chart.t.length > 6 ? ` +${chart.t.length - 6}` : ''} · Tenkra` }, [chart.t])
+  const go = (changes: Partial<Chart>, replace = false) => nav(toUrl({ ...chart, ...changes }), { replace, preventScrollReset: true })
+  const share = async () => {
+    const url = window.location.origin + href
+    try { await navigator.clipboard.writeText(url); toast('Link copied: it opens this exact chart') } catch { toast('Could not copy the link') }
+  }
 
   const tk = chart.t.join(',')
   const { data: groups } = useQuery({ queryKey: ['compare-fields', tk], queryFn: () => api.get<FieldGroup[]>(`/api/fields?tickers=${tk}`), placeholderData: keepPreviousData, enabled: !empty })
@@ -244,6 +259,8 @@ export function ComparePage() {
   }, [top.data, tk]) // eslint-disable-line react-hooks/exhaustive-deps
   // "Add peers": the largest companies of the same industry
   const peers = useQuery({ queryKey: ['compare-peers', tk], queryFn: () => api.get<{ ticker: string; name: string }[]>(`/api/peers?tickers=${encodeURIComponent(tk)}`), enabled: !!tk && chart.t.length < 10, staleTime: 600_000 })
+  // Peers not yet in the chip box (the row hides when none remain)
+  const newPeers = (peers.data ?? []).filter((p) => !chart.t.includes(p.ticker) && !chart.t.includes(p.ticker.replace(/-/g, '.')))
 
   const cmap = colorMap(pref<string>('state', 'cmpColors', ''))
   const palette = [...c.series, ...EXTRA_COLORS]
@@ -309,7 +326,8 @@ export function ComparePage() {
         <>
           <Segmented label="What to compare" value={view} onChange={(v) => go({ v })} options={[{ value: 'fin', label: 'Financials' }, { value: 'price', label: 'Price & return' }]} />
           <div className="grow" />
-          <SavedCharts charts={charts} labelOf={labelOf} onOpen={(q) => setParams(q)} onChange={(next) => setPrefGroup('charts', next)} />
+          <Hint label="Copy a link to this exact chart"><Button onClick={() => void share()}><Link2 /> <span className="max-sm:sr-only">Share link</span></Button></Hint>
+          <SavedCharts charts={charts} labelOf={labelOf} onOpen={(q) => nav(toUrl(readChart(new URLSearchParams(q))))} onChange={(next) => setPrefGroup('charts', next)} />
           <Popover open={saving} onOpenChange={(o) => { setSaving(o); if (o) setSaveName(`${chart.t.join(', ')}: ${view === 'price' ? 'price & return' : fields.map((f) => f.label).join(' + ')}`.slice(0, 60)) }}>
             <PopoverTrigger asChild><Button variant="default"><BookmarkPlus /> Save chart</Button></PopoverTrigger>
             <PopoverContent className="w-[min(20rem,calc(100vw-2rem))]">
@@ -325,12 +343,10 @@ export function ComparePage() {
       }
     >
       <Card className="flex flex-col gap-3 p-3">
-        <div className="flex flex-wrap gap-2">
-          {view === 'fin' && (chart.f.length < MAX_NUMBERS ? <NumberSearch floating groups={(groups ?? []).map((g) => ({ ...g, fields: g.fields.filter((f) => !chart.f.includes(f.key)) }))} placeholder="Add a number: revenue, margin, ROIC, P/E" onPick={(k) => go({ f: [...chart.f, k], c: [...chart.c, 'line'] })} /> : <div className="flex w-full min-w-0 flex-1 items-center rounded-md border border-dashed px-3 text-[13px] text-muted-foreground sm:min-w-64">Four numbers is the most one chart can hold. Remove one to add another.</div>)}
-          <TickerSearch have={chart.t} onPick={addCompany} />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={cn(label11, 'w-20')}>Companies</span>
+        <div className="flex flex-wrap items-start gap-2">
+          <span className={cn(label11, 'w-20 pt-3 max-sm:hidden')}>Companies</span>
+          {/* the chip input: a chip per company (colour, show / hide, remove), typing adds one, Backspace removes the last */}
+          <div role="group" aria-label="Companies in the chart" className="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-1.5 rounded-md border bg-card px-1.5 py-1 focus-within:ring-2 focus-within:ring-ring">
           {chart.t.map((t) => {
             const hidden = chart.h.includes(t)
             return (
@@ -353,11 +369,14 @@ export function ComparePage() {
               </span>
             )
           })}
-          {!chart.t.length && <span className="text-[13px] text-muted-foreground">None yet. Add one with the box above.</span>}
-          {peers.data && peers.data.length > 0 && chart.t.length < 10 && (
-            <span className="ml-auto inline-flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+            <TickerSearch bare have={chart.t} onPick={addCompany} onBackspace={() => { const t = chart.t[chart.t.length - 1]; if (t) go({ t: chart.t.slice(0, -1), h: chart.h.filter((x) => x !== t) }) }} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {newPeers.length > 0 && chart.t.length < 10 && (
+            <span className="inline-flex flex-wrap items-center gap-1 text-xs text-muted-foreground sm:ml-[5.5rem]">
               <Hint label="The largest companies of the same industry"><span>Add peers:</span></Hint>
-              {peers.data.map((p) => (
+              {newPeers.map((p) => (
                 <Hint key={p.ticker} label={`Add ${niceName(p.name)}`}><button type="button" className="inline-flex h-6 items-center gap-1 rounded-full border bg-card px-2 font-medium text-foreground outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring" onClick={() => go({ t: [...chart.t, p.ticker] })}><Plus className="size-3" />{p.ticker}</button></Hint>
               ))}
             </span>
@@ -365,7 +384,9 @@ export function ComparePage() {
         </div>
         {view === 'fin' && (
           <div className="flex flex-wrap items-center gap-2">
-            <span className={cn(label11, 'w-20')}>Numbers</span>
+            <span className={cn(label11, 'w-20 max-sm:hidden')}>Numbers</span>
+            {(chart.f.length < MAX_NUMBERS ? <NumberSearch floating groups={(groups ?? []).map((g) => ({ ...g, fields: g.fields.filter((f) => !chart.f.includes(f.key)) }))} placeholder="Add a number: revenue, margin, ROIC, P/E" onPick={(k) => go({ f: [...chart.f, k], c: [...chart.c, 'line'] })} /> : <div className="flex w-full min-w-0 flex-1 items-center rounded-md border border-dashed px-3 text-[13px] text-muted-foreground sm:min-w-64 sm:max-w-sm">Four numbers is the most one chart can hold. Remove one to add another.</div>)}
+
             {fields.map((f, i) => (
               <span key={f.key} className={chip}>
                 <Shape i={i} color={shownTickers.length === 1 ? [shownColors[0], ...c.series.filter((x) => x !== shownColors[0])][i % c.series.length] : c.muted} />
@@ -404,6 +425,13 @@ export function ComparePage() {
               <span className="mx-1 h-5 w-px bg-border" />
             </>
           )}
+          <Hint label={view === 'fin' ? 'The numbers of this chart as a table (under the chart)' : asTable ? 'Hide the table' : 'Show the numbers of this chart as a table, under it'}>
+            <Button aria-expanded={view === 'fin' ? undefined : asTable} aria-controls={view === 'fin' ? 'cmp-numbers' : undefined} onClick={() => {
+              if (view !== 'fin') return setPref('ui2', 'cmp_as_table', !asTable)
+              if (full) setFull(false)
+              window.setTimeout(() => { const el = document.getElementById('cmp-numbers'); el?.scrollIntoView({ block: 'center', behavior: 'smooth' }); el?.focus({ preventScroll: true }) }, 50)
+            }}><TableIcon /> <span className="max-sm:sr-only">View as table</span></Button>
+          </Hint>
           <Hint label="Save the chart as a picture"><Button size="icon" aria-label="Save the chart as a picture" onClick={() => void doExport('png')}><ImageDown /></Button></Hint>
           <Hint label="Save the numbers as a spreadsheet"><Button size="icon" aria-label="Save the numbers as a spreadsheet" onClick={() => void doExport('csv')}><FileSpreadsheet /></Button></Hint>
           <Hint label={full ? 'Leave full screen (Esc)' : 'Full screen (F)'}><Button size="icon" aria-label="Full screen" aria-pressed={full} onClick={() => setFull(!full)}>{full ? <Minimize2 /> : <Maximize2 />}</Button></Hint>
@@ -412,7 +440,7 @@ export function ComparePage() {
         {view === 'fin' ? (
           <FinChart chart={chart} tickers={shownTickers} colors={shownColors} fields={fields} full={full} exporter={exporter} onChange={(ch, replace) => go(ch, replace)} legend={chart.t.map((t) => ({ t, color: colorOf(t), hidden: chart.h.includes(t) }))} onToggle={toggleHidden} noFin={noFin} />
         ) : (
-          <PriceChart chart={chart} tickers={shownTickers} colors={shownColors} full={full} exporter={exporter} />
+          <PriceChart chart={chart} tickers={shownTickers} colors={shownColors} full={full} exporter={exporter} table={asTable} />
         )}
       </Card>
 
