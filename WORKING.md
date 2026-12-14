@@ -9,5 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels (Antigravity): Restore pre-market/after-hours/overnight icons with clearer after-hours icon (ui/src/components/app/ExtendedPrice.tsx, Intraday.tsx) - since 2026-12-14
 
