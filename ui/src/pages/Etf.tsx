@@ -1,22 +1,28 @@
 import { compareHref } from '@/pages/compare/state'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, ChartLine, Download, Info, Plus, RefreshCw, Search } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Activity, ArrowRight, ChartLine, Download, Ellipsis, ImageDown, Info, Plus, RefreshCw, Search } from 'lucide-react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { TrackRecent } from '@/lib/recent'
+import { ChartExportDialog } from '@/components/app/ChartExport'
+import type { ExportSpec } from '@/components/app/ChartExport'
 import { Card, Title } from '@/components/app/Page'
 import { Bars, H2, Kv } from '@/components/app/bits'
 import { AlertBell } from '@/components/app/AlertBell'
 import { WatchStar } from '@/components/app/WatchStar'
 import { HomePin } from '@/components/app/HomePin'
-import { IntradayChart, intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
-import { BAR_TIP, EChart, FOCUS_SELF, baseOption, echarts, useChartColors } from '@/components/chart/EChart'
+import { intradayChange, isIntraday, useIntraday } from '@/components/app/Intraday'
+import type { IntradayData } from '@/components/app/Intraday'
+import { BAR_TIP, EChart, FOCUS_SELF, baseOption, useChartColors } from '@/components/chart/EChart'
+import type { ChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ChangePill } from '@/components/ui/pill'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Segmented } from '@/components/ui/segmented'
 import { TabLinks } from '@/components/ui/tabs'
+import { IconToggle } from '@/components/ui/toggle'
 import { ListNav } from '@/components/app/ListNav'
 import { useScrolledPast } from '@/lib/stuck'
 import { ETF_RISK_TIP, etfRisk } from '@/lib/etfrisk'
@@ -27,8 +33,8 @@ import { usePhone } from '@/lib/phone'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { big, dateAxis, day, fmt, money, niceName, pctSigned, tone } from '@/lib/format'
-import { crosshair, lastPriceLine, latestPrice, withLatest } from '@/lib/latest'
+import { big, day, fmt, money, niceName, pctSigned, tone } from '@/lib/format'
+import { latestPrice, withLatest } from '@/lib/latest'
 import type { Latest } from '@/lib/latest'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
@@ -38,6 +44,7 @@ import { TickerHover } from '@/components/app/TickerHover'
 import { ExtendedPrice, etDay, etTime, outsideRegularHours } from '@/components/app/ExtendedPrice'
 import type { Ext } from '@/components/app/ExtendedPrice'
 import { ChartSkeleton, StockSkeleton, TableBones } from '@/components/app/Skeleton'
+import { rsi, sma } from '@/pages/stock/Overview'
 
 type N = number | null | undefined
 type Profile = {
@@ -57,7 +64,7 @@ type EtfInfo = {
 }
 type Holding = { rank: number; ticker?: string | null; name: string; shares: N; weight: N; price?: N; change?: N; loaded?: boolean }
 type Holdings = { count: number; top10: N; category?: string; total_assets: N; pe: N; as_of?: string; source?: string; reweighted?: boolean; sectors?: Record<string, number>; sectors_source?: string; countries?: Record<string, number>; assets?: Record<string, number>; holdings: Holding[] }
-type Prices = { dates: string[]; close: number[]; adj: (number | null)[]; open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[] }
+type Prices = { dates: string[]; close: number[]; adj: (number | null)[]; open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; volume?: (number | null)[] }
 type Range = Settings['price_range']
 
 const RANGES: [Range, number][] = [['1D', 1], ['5D', 7], ['1M', 31], ['3M', 92], ['6M', 183], ['YTD', 0], ['1Y', 365], ['3Y', 1096], ['5Y', 1826], ['10Y', 3652], ['Max', 1e6]]
@@ -225,23 +232,128 @@ export function EtfPage() {
   )
 }
 
+const LwPriceChart = lazy(() => import('@/components/chart/LwPriceChart'))
+type LwProps = import('@/components/chart/LwPriceChart').LwProps
+
+function etfDailyChart(c: ChartColors, t: string, all: Prices, range: Range, opts: { total: boolean; tech: boolean; latest?: Latest | null; other?: Prices; vs: string }): LwProps | null {
+  if (!all.dates.length) return null
+  const s = since(range, all.dates[all.dates.length - 1])
+  let i0 = 0
+  while (i0 + 1 < all.dates.length && all.dates[i0 + 1] <= s) i0++
+  if (range === 'Max') i0 = 0
+  const dates0 = all.dates.slice(i0)
+  const srcAll = opts.total ? all.adj.map((v, i) => v ?? all.close[i]) : all.close
+  const vals0 = srcAll.slice(i0)
+  const other = opts.other
+  if (other?.dates.length) {
+    const osrc = opts.total ? other.adj.map((v, i) => v ?? other.close[i]) : other.close
+    const at = new Map(other.dates.map((d, i) => [d, osrc[i]]))
+    let base: number | undefined
+    const theirs = dates0.flatMap((d) => {
+      const v = at.get(d)
+      if (v === undefined || v === null) return []
+      base ??= v
+      return [{ time: d, value: v / base - 1 }]
+    })
+    return {
+      percent: true,
+      lines: [
+        { name: t, color: c.primary, main: true, data: dates0.map((d, i) => ({ time: d, value: vals0[i] / vals0[0] - 1 })) },
+        { name: opts.vs, color: c.muted, data: theirs },
+      ],
+    }
+  }
+  const n = all.dates.length
+  const scale = opts.total && all.close[n - 1] ? (srcAll[n - 1] ?? all.close[n - 1]) / all.close[n - 1] : 1
+  const end = !opts.tech ? withLatest(dates0, vals0, opts.latest, scale) : { dates: dates0, vals: vals0, added: false }
+  const dates = end.dates
+  const vals = end.vals
+  const col = vals[vals.length - 1] >= vals[0] ? c.up : c.down
+  const lastLabel = end.added && opts.latest ? opts.latest.label : undefined
+  const vol = opts.tech ? all.volume?.slice(i0) : undefined
+  const volume = vol?.some((v) => v) ? dates0.flatMap((d, i) => (vol![i] ? [{ time: d, value: vol![i] as number, up: i === 0 || all.close[i0 + i] >= all.close[i0 + i - 1] }] : [])) : undefined
+  const ohlc = opts.tech && all.open && all.high && all.low
+  const candles = ohlc
+    ? dates0.map((d, k) => {
+        const j = i0 + k
+        const cl = all.close[j]
+        const op = all.open![j] ?? cl
+        return { time: d, open: op, close: cl, low: all.low![j] ?? Math.min(op, cl), high: all.high![j] ?? Math.max(op, cl) }
+      })
+    : undefined
+  const pts = opts.total ? dates.map((d, i) => ({ time: d, value: vals[i] / vals[0] - 1 })) : dates.map((d, i) => ({ time: d, value: vals[i] }))
+  const lines: LwProps['lines'] = candles ? [] : [{ name: t, color: col, main: true, data: pts }]
+  const studies: LwProps['studies'] = []
+  if (opts.tech) {
+    const ma50 = sma(all.close, 50)
+    const ma200 = sma(all.close, 200)
+    const d50 = dates0.flatMap((d, k) => (ma50[i0 + k] === null ? [] : [{ time: d, value: ma50[i0 + k] as number }]))
+    const d200 = dates0.flatMap((d, k) => (ma200[i0 + k] === null ? [] : [{ time: d, value: ma200[i0 + k] as number }]))
+    if (d50.length) lines.push({ name: 'SMA 50', color: c.series[2], data: d50 })
+    if (d200.length) lines.push({ name: 'SMA 200', color: c.series[0], data: d200 })
+    const r = rsi(all.close)
+    studies.push({ name: 'RSI (14)', color: c.primary, levels: [30, 70], data: dates0.flatMap((d, k) => (r[i0 + k] === null ? [] : [{ time: d, value: r[i0 + k] as number }])) })
+  }
+  return { percent: opts.total && !candles, lines, candles, volume, lastLabel, studies }
+}
+
+function etfIntradayChart(c: ChartColors, t: string, d: IntradayData, vs?: { name: string; data?: IntradayData }): LwProps | null {
+  if (!d.close.length) return null
+  const time = (s: number) => s + d.utc_offset
+  const sessions = d.extended ? d.t.map((s, i) => ({ time: time(s), s: d.session[i] })) : undefined
+  if (vs?.data?.close.length) {
+    const o = vs.data
+    const b0 = d.prev_close ?? d.close[0]
+    const b1 = o.prev_close ?? o.close[0]
+    return {
+      intraday: true, percent: true, sessions,
+      lines: [
+        { name: t, color: c.primary, main: true, data: d.t.map((s, i) => ({ time: time(s), value: d.close[i] / b0 - 1 })) },
+        { name: vs.name, color: c.muted, data: o.t.map((s, i) => ({ time: s + o.utc_offset, value: o.close[i] / b1 - 1 })) },
+      ],
+    }
+  }
+  const base = d.prev_close ?? d.close[0]
+  const col = d.close[d.close.length - 1] >= base ? c.up : c.down
+  return {
+    intraday: true, sessions,
+    lines: [{ name: t, color: col, main: true, data: d.t.map((s, i) => ({ time: time(s), value: d.close[i] })) }],
+    priceLines: d.range === '1D' && d.prev_close ? [{ price: d.prev_close, title: 'Prev close' }] : undefined,
+  }
+}
+
 function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const c = useChartColors()
-  const { settings, pref, setPref } = useSettings()
-  const range = pref('ui2', 'price_range', settings.price_range) as Range
-  const mode = pref<string>('ui2', 'etf_mode', 'price')
-  const total = mode === 'total'
-  // "Compare with": the S&P 500 or the Nasdaq 100 on the same chart (same choice as on a stock page); never against itself
-  const vsPref = pref('ui2', 'price_vs', 'none') as 'none' | 'SPY' | 'QQQ'
-  const vs = vsPref === t ? 'none' : vsPref
-  const candles = settings.chart_style === 'candles' && !total && vs === 'none'
+  const { settings } = useSettings()
+  // Always open on the user's default timeframe with Price, Alone, and Technical analysis OFF.
+  const [range, setRange] = useState<Range>(settings.price_range)
+  useEffect(() => setRange(settings.price_range), [settings.price_range])
+  const [mode, setMode] = useState<'price' | 'total'>('price')
+  const [vs, setVs] = useState<'none' | 'SPY' | 'QQQ'>('none')
+  const [tech, setTech] = useState(false)
   const [hover, setHover] = useState(false)
-  // 1D / 5D: minute prices live from Yahoo (price only: no dividends within a day)
+
+  const total = mode === 'total'
+  const vsOn = vs !== 'none' && vs !== t
   const intra = isIntraday(range)
+  const techOn = tech && !intra && !vsOn && !total
+
   const iq = useIntraday(t, range)
-  const px = useQuery({ queryKey: ['company', t, 'prices', candles ? 'ohlc' : 'close'], queryFn: () => api.get<Prices>(`/api/prices/${t}${candles ? '?ohlc=1' : ''}`) })
-  const vsPx = useQuery({ queryKey: ['company', vs, 'prices', 'close'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vs !== 'none', retry: false })
-  const view = useMemo(() => {
+  const vq = useIntraday(vs, range, { enabled: intra && vsOn })
+  const px = useQuery({ queryKey: ['company', t, 'prices', tech ? 'ohlc' : 'close'], queryFn: () => api.get<Prices>(`/api/prices/${t}${tech ? '?ohlc=1' : ''}`) })
+  const vsPx = useQuery({ queryKey: ['company', vs, 'prices', 'close'], queryFn: () => api.get<Prices>(`/api/prices/${vs}`), enabled: vsOn, retry: false })
+
+  const toggleTech = (on: boolean) => {
+    setTech(on)
+    if (on) {
+      if (intra) setRange('1Y')
+      if (vs !== 'none') setVs('none')
+      if (mode !== 'price') setMode('price')
+    }
+  }
+
+  const change = useMemo(() => {
+    if (intra) return intradayChange(iq.data)
     const d = px.data
     if (!d?.dates.length) return null
     const s = since(range, d.dates[d.dates.length - 1])
@@ -249,113 +361,135 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
     while (i0 + 1 < d.dates.length && d.dates[i0 + 1] <= s) i0++
     if (range === 'Max') i0 = 0
     const src = total ? d.adj.map((v, i) => v ?? d.close[i]) : d.close
-    // the line ends on the newest price (after hours, pre-market or live); a total-return line scaled like its last day
     const n = d.dates.length
     const scale = total && d.close[n - 1] ? (src[n - 1] ?? d.close[n - 1]) / d.close[n - 1] : 1
-    const end = vs === 'none' && !candles ? withLatest(d.dates.slice(i0), src.slice(i0), latest, scale) : { dates: d.dates.slice(i0), vals: src.slice(i0), added: false }
-    const dates = end.dates
-    const vals = end.vals
-    const ohlc = candles && d.open && d.high && d.low
-      ? vals.map((cl, k) => {
-          const j = i0 + k
-          const op = d.open![j] ?? cl
-          return [op, cl, d.low![j] ?? Math.min(op, cl), d.high![j] ?? Math.max(op, cl)]
-        })
-      : null
-    const lastVal = candles && latest ? latest.price * scale : vals[vals.length - 1]
-    return { dates, vals, ohlc, change: lastVal / vals[0] - 1, added: end.added }
-  }, [px.data, range, total, candles, latest, vs])
-  const option = useMemo(() => {
-    if (!view) return null
-    const o = baseOption(c)
-    const other = vs !== 'none' ? vsPx.data : undefined
-    if (other?.dates.length) {
-      // both lines from 0% on the first day of the range, so you see which did better
-      const osrc = total ? other.adj.map((v, i) => v ?? other.close[i]) : other.close
-      const at = new Map(other.dates.map((d, i) => [d, osrc[i]]))
-      let base: number | undefined
-      const theirs = view.dates.map((d) => {
-        const v = at.get(d)
-        if (v === undefined || v === null) return null
-        base ??= v
-        return v / base - 1
-      })
-      const mine = view.vals.map((v) => v / view.vals[0] - 1)
-      const end = (data: (number | null)[], color: string, name: string) => ({
-        type: 'line', name, data, showSymbol: false, connectNulls: true, lineStyle: { width: name === t ? 1.9 : 1.5, color }, itemStyle: { color },
-        endLabel: { show: true, formatter: () => `${name} ${pctSigned(data.filter((x): x is number => x !== null).pop() ?? 0)}`, color: '#fff', backgroundColor: color, padding: [3, 6], borderRadius: 4, fontSize: 11, fontWeight: 600 },
-      })
-      return {
-        ...o,
-        grid: { left: 8, right: 96, top: 12, bottom: 4, containLabel: true },
-        xAxis: { ...o.xAxis, type: 'category', data: view.dates, boundaryGap: false, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(view.dates) } },
-        yAxis: { ...o.yAxis, position: 'right', axisLabel: { ...o.yAxis.axisLabel, formatter: (x: number) => pctSigned(x, 0) } },
-        tooltip: { ...o.tooltip, valueFormatter: (x: number) => pctSigned(x) },
-        series: [end(mine, c.primary, t), end(theirs, c.muted, vs)],
-      }
-    }
-    const col = view.change >= 0 ? c.up : c.down
-    const data = total ? view.vals.map((v) => (v / view.vals[0] - 1) * 100) : view.vals
-    return {
-      ...o,
-      grid: { left: 8, right: view.ohlc ? 8 : 36, top: 12, bottom: 4, containLabel: true },
-      xAxis: { ...o.xAxis, type: 'category', data: view.dates, boundaryGap: !!view.ohlc, axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, ...dateAxis(view.dates) } },
-      yAxis: { ...o.yAxis, position: 'right', scale: true, axisLabel: { ...o.yAxis.axisLabel, formatter: total ? (v: number) => `${v}%` : undefined } },
-      tooltip: view.ohlc
-        ? { ...o.tooltip, formatter: (p: { dataIndex: number }[]) => { const d = view.ohlc![p[0].dataIndex]; return `${view.dates[p[0].dataIndex]}<br>Open <b>$${d[0].toFixed(2)}</b> · Close <b>$${d[1].toFixed(2)}</b><br>Low <b>$${d[2].toFixed(2)}</b> · High <b>$${d[3].toFixed(2)}</b>` } }
-        : {
-            ...o.tooltip,
-            axisPointer: crosshair(c, (v) => (view.added && v === view.dates[view.dates.length - 1] ? latest!.label.split(',')[0] : day(String(v))), (v) => (total ? `${v > 0 ? '+' : ''}${v.toFixed(2)}%` : v.toFixed(2))),
-            formatter: (p: { dataIndex: number; value: number }[]) => {
-              const i = p[0].dataIndex
-              const x = p[0].value
-              return `${view.added && i === view.dates.length - 1 ? latest!.label : day(view.dates[i])}<br><b>${total ? `${x > 0 ? '+' : ''}${x.toFixed(2)}%` : `$${x.toFixed(2)}`}</b>`
-            },
-          },
-      series: [view.ohlc
-        ? { type: 'candlestick', data: view.ohlc, barMaxWidth: 10, itemStyle: { color: c.up, color0: c.down, borderColor: c.up, borderColor0: c.down } }
-        : {
-            type: 'line', data, showSymbol: false, lineStyle: { width: 1.6, color: col }, itemStyle: { color: col }, areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: col + '33' }, { offset: 1, color: col + '00' }]) },
-            markLine: lastPriceLine(c, data[data.length - 1], total ? pctSigned(data[data.length - 1] / 100) : data[data.length - 1].toFixed(2)),
-          }],
-    }
-  }, [view, c, total, vs, vsPx.data, t, latest])
-  return (
-    <Card className="flex min-w-0 flex-col p-card">
-      <div className="mb-2 flex flex-wrap items-center gap-2" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-        <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-10 min-w-[38px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" />
-        {intra
-          ? iq.data && (settings.range_change === 'always' || hover) && (
-              <ChangePill value={intradayChange(iq.data)} arrow={false}>
-                {pctSigned(intradayChange(iq.data))} {RANGE_WORDS[range]}
-              </ChangePill>
-            )
-          : view && (settings.range_change === 'always' || hover) && (
-              <ChangePill value={view.change} arrow={false}>
-                {pctSigned(view.change)} {RANGE_WORDS[range]}{total ? ' with dividends' : ''}
-              </ChangePill>
-            )}
-        <div className="grow" />
-        {!intra && <Segmented label="Price or total return" value={mode} onChange={(v) => setPref('ui2', 'etf_mode', v)} options={[{ value: 'price', label: 'Price' }, { value: 'total', label: 'Total return' }]} />}
+    const lastVal = latest ? latest.price * scale : src[n - 1]
+    return src[i0] ? lastVal / src[i0] - 1 : null
+  }, [intra, iq.data, px.data, range, total, latest])
+
+  const props = useMemo(() => {
+    if (intra) return iq.data ? etfIntradayChart(c, t, iq.data, vsOn ? { name: vs, data: vq.data } : undefined) : null
+    return px.data ? etfDailyChart(c, t, px.data, range, { total, tech: techOn, latest, other: vsOn ? vsPx.data : undefined, vs }) : null
+  }, [intra, iq.data, vq.data, px.data, vsPx.data, c, t, vs, vsOn, range, total, techOn, latest])
+
+  const [exp, setExp] = useState<ExportSpec | null>(null)
+  const openExport = () => {
+    if (!props) return
+    const word = RANGE_WORDS[range]
+    const when = (x: string | number) => (typeof x === 'number' ? new Date(x * 1000).toISOString().slice(0, 16).replace('T', ' ') : x)
+    setExp({
+      title: `${t} · ${vsOn ? `vs ${vs === 'SPY' ? 'S&P 500' : 'Nasdaq 100'}` : techOn ? 'Technical analysis' : total ? 'Total return' : 'Share price'} · ${range}`,
+      subtitle: change != null ? `${pctSigned(change)} ${word ?? ''}${total && !intra ? ' with dividends' : ''}`.trim() : '',
+      name: `${t} price ${range}`,
+      legend: vsOn || techOn ? props.lines?.map((l) => ({ name: l.name, color: l.color })) : undefined,
+      lw: (cc) => (intra ? (iq.data ? etfIntradayChart(cc, t, iq.data, vsOn ? { name: vs, data: vq.data } : undefined) : null) : px.data ? etfDailyChart(cc, t, px.data, range, { total, tech: techOn, latest, other: vsOn ? vsPx.data : undefined, vs }) : null),
+      csv: () => props.candles?.length
+        ? ['Date,Open,High,Low,Close', ...props.candles.map((k) => [when(k.time), k.open, k.high, k.low, k.close].join(','))].join('\r\n')
+        : [['Date', ...(props.lines ?? []).map((l) => l.name)].join(','), ...(props.lines?.[0]?.data ?? []).map((pt, i) => [when(pt.time), ...(props.lines ?? []).map((l) => l.data[i]?.value ?? '')].join(','))].join('\r\n'),
+      source: 'Prices: Yahoo Finance',
+    })
+  }
+
+  const topRightActions = (
+    <>
+      <IconToggle
+        on={techOn}
+        onChange={toggleTech}
+        label="Technical analysis: candlesticks, 50 & 200-day moving averages, volume, and RSI (14)"
+        text="Technical analysis"
+      >
+        <Activity />
+      </IconToggle>
+      <Hint label="Compare the price with another company or fund">
+        <Button asChild size="icon" aria-label="Compare the price with another company or fund">
+          <Link to={compareHref([t], { v: 'price', r: range })}>
+            <ChartLine />
+          </Link>
+        </Button>
+      </Hint>
+      <Hint label="Export the chart as a picture (preview, title, theme, size)">
+        <Button size="icon" aria-label="Export chart" disabled={!props} onClick={openExport}>
+          <ImageDown />
+        </Button>
+      </Hint>
+    </>
+  )
+
+  const secondaryOptions = (
+    <>
+      {!intra && (
         <Segmented
-          label="Compare with"
-          value={vs}
-          onChange={(v) => setPref('ui2', 'price_vs', v)}
-          options={[
-            { value: 'none', label: 'Alone', hint: 'Only this fund' },
-            ...(t !== 'SPY' ? [{ value: 'SPY', label: 'vs S&P 500', hint: 'Both as % change from the start of the range: this fund and the S&P 500 (SPY)' }] : []),
-            ...(t !== 'QQQ' ? [{ value: 'QQQ', label: 'vs Nasdaq', hint: 'Both as % change from the start of the range: this fund and the Nasdaq 100 (QQQ)' }] : []),
-          ]}
+          label="Price or total return"
+          value={mode}
+          onChange={(v) => { setMode(v as 'price' | 'total'); if (v === 'total') setTech(false) }}
+          options={[{ value: 'price', label: 'Price' }, { value: 'total', label: 'Total return' }]}
         />
-        <Hint label="Compare the price with another company or fund">
-          <Button asChild size="icon" aria-label="Compare the price with another company or fund">
-            <Link to={compareHref([t], { v: 'price', r: range })}>
-              <ChartLine />
-            </Link>
-          </Button>
-        </Hint>
+      )}
+      <Segmented
+        label="Compare with"
+        value={vs}
+        onChange={(v) => setVs(v as 'none' | 'SPY' | 'QQQ')}
+        options={[
+          { value: 'none', label: 'Alone', hint: 'Only this fund' },
+          ...(t !== 'SPY' ? [{ value: 'SPY', label: 'vs S&P 500', hint: 'Both as % change from the start of the range: this fund and the S&P 500 (SPY)' }] : []),
+          ...(t !== 'QQQ' ? [{ value: 'QQQ', label: 'vs Nasdaq', hint: 'Both as % change from the start of the range: this fund and the Nasdaq 100 (QQQ)' }] : []),
+        ]}
+      />
+    </>
+  )
+
+  const loading = intra ? iq.isLoading : px.isLoading
+  return (
+    <Card className="flex min-w-0 flex-col gap-2.5 p-card">
+      <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
+      <div className="flex flex-wrap items-center gap-2 max-sm:flex-nowrap" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+        <Segmented label="Range of the price chart" value={range} onChange={(v) => setRange(v as Range)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-11 min-w-[40px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" className="max-sm:min-w-0 max-sm:flex-1 max-sm:overflow-x-auto" />
+        {(settings.range_change === 'always' || hover) && change != null && (
+          <ChangePill value={change} arrow={false} className="max-sm:hidden">
+            {pctSigned(change)} {RANGE_WORDS[range]}{total && !intra ? ' with dividends' : ''}
+          </ChangePill>
+        )}
+        <div className="grow max-sm:hidden" />
+        <div className="hidden items-center gap-1.5 sm:flex">{topRightActions}</div>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="icon" className="size-11 shrink-0 sm:hidden" aria-label="Chart options">
+              <Ellipsis />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent tabIndex={-1} className="flex w-auto flex-col items-start gap-2 p-3 outline-none" onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus() }}>
+            <div className="flex items-center gap-1.5">{topRightActions}</div>
+            {secondaryOptions}
+          </PopoverContent>
+        </Popover>
       </div>
-      {intra ? <IntradayChart symbol={t} range={range} vs={vs !== 'none' ? vs : undefined} className="h-auto min-h-[300px] flex-1" /> : option ? <EChart option={option} className="h-auto min-h-[300px] flex-1" /> : px.isLoading ? <ChartSkeleton label="Loading prices…" className="h-[300px] flex-1" /> : <div className="flex h-[300px] items-center justify-center text-muted-foreground">No prices</div>}
+      <div className="hidden flex-wrap items-center gap-2 sm:flex">
+        {secondaryOptions}
+        {techOn && (
+          <div className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full" style={{ background: c.series[2] }} /> SMA 50</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3 rounded-full" style={{ background: c.series[0] }} /> SMA 200</span>
+            <span>Volume · RSI (14)</span>
+          </div>
+        )}
+      </div>
+      {props ? (
+        <Suspense fallback={<ChartSkeleton label="Loading the chart…" className="h-[320px] flex-1" />}>
+          <LwPriceChart {...props} className={cn('h-[230px] min-h-0 sm:h-auto sm:min-h-[320px] sm:flex-1', props.studies?.length && 'h-[320px] sm:min-h-[410px]')} />
+        </Suspense>
+      ) : loading ? (
+        <ChartSkeleton label="Loading prices…" className="h-[320px] flex-1" />
+      ) : (
+        <div className="flex h-[320px] items-center justify-center px-4 text-center text-muted-foreground">
+          {intra ? 'Live prices are not available right now. The longer ranges show the stored history.' : 'No prices for this fund.'}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <span>{intra ? 'Times in ET. Shaded: pre-market, after hours and overnight. Dotted line: previous close. Updates every minute.' : ''}</span>
+        <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="hover:text-foreground hover:underline">
+          Price chart by TradingView Lightweight Charts™
+        </a>
+      </div>
     </Card>
   )
 }
@@ -415,7 +549,7 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
     <div className="flex flex-col gap-5">
       {!p && <Card className="p-3 text-[13px] text-muted-foreground">No fund details from Yahoo for {t}: only prices are shown.</Card>}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <PriceCard t={t} latest={latest} />
+        <PriceCard key={t} t={t} latest={latest} />
         <Card className="p-card">
           <H2>Key facts</H2>
           <Kv label="Expense ratio" tip="Yearly cost of the fund, taken from its assets. 0.10% = $1 per $1,000 invested.">{fmt(p?.expense_ratio, 'pct2')}</Kv>
