@@ -47,6 +47,7 @@ export const newId = () => `${Date.now().toString(36)}${(seq++).toString(36)}`
 /** The standard Home (blueprint §6.1): indexes first, then the market map, sectors, your list, the week's earnings and movers.
  *  A Home you customized keeps its own blocks; the new ones are in "Add". */
 export const DEFAULT_LAYOUT: Block[] = [
+  { id: 'recent', kind: 'recent', size: 'xl' },
   { id: 'markets', kind: 'markets', size: 'xl' },
   { id: 'heatmap', kind: 'heatmap', size: 'l' },
   { id: 'sectors', kind: 'sectors', size: 's' },
@@ -54,7 +55,6 @@ export const DEFAULT_LAYOUT: Block[] = [
   { id: 'earnings', kind: 'earnings', size: 's' },
   { id: 'movers', kind: 'movers', size: 'l' },
   { id: 'week', kind: 'week', size: 's' },
-  { id: 'recent', kind: 'recent', size: 'xl' },
   { id: 'links', kind: 'links', size: 'xl' },
 ]
 

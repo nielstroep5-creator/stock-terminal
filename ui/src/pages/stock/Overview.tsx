@@ -230,13 +230,14 @@ function TradingViewCredit() {
 }
 
 function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
-  const { settings, pref, setPref } = useSettings()
+  const { settings } = useSettings()
   const c = useChartColors()
-  const range = pref('ui2', 'price_range', settings.price_range) as Range
-  const showEv = pref('ui2', 'price_events', true)
-  const tech = pref('ui2', 'price_tech', false)
+  // Always start every stock page on the clean default price chart (1Y / Price / Events off / Technical analysis off).
+  const [range, setRange] = useState<Range>(settings.price_range)
+  const [showEv, setShowEv] = useState(false)
+  const [tech, setTech] = useState(false)
   // "Compare with": the S&P 500 or the Nasdaq 100 on the same chart, both as % change from the start
-  const vs = pref('ui2', 'price_vs', 'none') as 'none' | 'SPY' | 'QQQ'
+  const [vs, setVs] = useState<'none' | 'SPY' | 'QQQ'>('none')
   const vsOn = vs !== 'none' && vs !== t
   const intra = isIntraday(range)
   const techOn = tech && !intra && !vsOn
@@ -252,10 +253,10 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const hasEvents = !!ev.data && (ev.data.earnings.length > 0 || ev.data.dividends.length > 0 || (ev.data.splits?.length ?? 0) > 0)
 
   const toggleTech = (on: boolean) => {
-    setPref('ui2', 'price_tech', on)
+    setTech(on)
     if (on) {
-      if (intra) setPref('ui2', 'price_range', '1Y')
-      if (vs !== 'none') setPref('ui2', 'price_vs', 'none')
+      if (intra) setRange('1Y')
+      if (vs !== 'none') setVs('none')
     }
   }
 
@@ -313,7 +314,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
       <Segmented
         label="Compare with"
         value={vs}
-        onChange={(v) => setPref('ui2', 'price_vs', v)}
+        onChange={(v) => setVs(v as 'none' | 'SPY' | 'QQQ')}
         options={[
           { value: 'none', label: 'Price', hint: 'The share price' },
           { value: 'SPY', label: 'vs S&P 500', hint: 'Both as % change from the start of the range: this company and the S&P 500 (SPY)' },
@@ -321,7 +322,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
         ]}
       />
       {hasEvents && vs === 'none' && !intra && (
-        <IconToggle on={showEv} onChange={(v) => setPref('ui2', 'price_events', v)} label="Earnings (E), dividends (D) and splits (S) on the chart" text="Events">
+        <IconToggle on={showEv} onChange={setShowEv} label="Earnings (E), dividends (D) and splits (S) on the chart" text="Events">
           <Flag />
         </IconToggle>
       )}
@@ -334,7 +335,7 @@ function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
       <ChartExportDialog spec={exp} onClose={() => setExp(null)} />
       {/* Top row: range selector + % change on the left; Technical analysis, Compare, and Download in the top right */}
       <div className="flex flex-wrap items-center gap-2 max-sm:flex-nowrap" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-        <Segmented label="Range of the price chart" value={range} onChange={(v) => setPref('ui2', 'price_range', v)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-11 min-w-[40px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" className="max-sm:min-w-0 max-sm:flex-1 max-sm:overflow-x-auto" />
+        <Segmented label="Range of the price chart" value={range} onChange={(v) => setRange(v as Range)} options={RANGES.map(([k]) => ({ value: k, label: k }))} itemClassName="h-11 min-w-[40px] px-3 md:h-7 md:min-w-[30px] md:px-2.5" className="max-sm:min-w-0 max-sm:flex-1 max-sm:overflow-x-auto" />
         {(settings.range_change === 'always' || hover) && (
           <ChangePill value={change} arrow={false} className="max-sm:hidden">
             {pctSigned(change)} {RANGES.find(([k]) => k === range)?.[2]}
@@ -1100,7 +1101,7 @@ export function Overview({ t, info }: { t: string; info: CompanyInfo }) {
     <>
       {/* Layer 1: the chart and the key numbers (phones: price, chart, then the numbers) */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {info.has_prices ? <PriceCard t={t} latest={latest} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
+        {info.has_prices ? <PriceCard key={t} t={t} latest={latest} /> : <Card className="flex items-center justify-center p-10 text-muted-foreground">No prices for this company.</Card>}
         <KeyNumbers info={info} />
       </div>
       {st.data && <Tiles st={st.data} />}
