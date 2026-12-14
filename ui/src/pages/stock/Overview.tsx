@@ -214,7 +214,7 @@ function intradayChart(c: ChartColors, t: string, d: IntradayData, vs?: { name: 
   const base = d.prev_close ?? d.close[0]
   const col = d.close[d.close.length - 1] >= base ? c.up : c.down
   return {
-    intraday: true, sessions,
+    intraday: true, sessions, base,
     lines: [{ name: t, color: col, main: true, data: d.t.map((s, i) => ({ time: time(s), value: d.close[i] })) }],
     priceLines: d.range === '1D' && d.prev_close ? [{ price: d.prev_close, title: 'Prev close' }] : undefined,
   }

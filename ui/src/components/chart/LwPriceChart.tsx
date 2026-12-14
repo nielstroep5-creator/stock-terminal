@@ -11,8 +11,10 @@ import {
 } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, MouseEventParams, SeriesMarker, SeriesType, Time, UTCTimestamp } from 'lightweight-charts'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { EXT_ICON, EXT_LABEL, EXT_TINT } from '@/components/app/ExtendedPrice'
 import type { ChartColors } from '@/components/chart/EChart'
 import { useChartColors } from '@/components/chart/EChart'
+import { pctSigned, tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** The price chart on TradingView Lightweight Charts (blueprint §9.5): a line / area or candles, volume underneath,
@@ -37,6 +39,8 @@ export type LwProps = {
   priceLines?: { price: number; title: string }[]
   intraday?: boolean
   percent?: boolean
+  /** baseline price for the signed % change in the top-left legend (defaults to the first point of the range) */
+  base?: number
   /** words for the newest point when it is a live / after-hours price instead of a close */
   lastLabel?: string
   /** studies, each in its own pane under the price with its name in the pane's corner ("RSI (14)"); levels = dotted guides */
@@ -49,7 +53,7 @@ export type LwProps = {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const SESSION_WORD = ['Pre-market', '', 'After hours', 'Overnight']
+const SESSION_KEY: Record<number, keyof typeof EXT_ICON> = { 0: 'pre', 2: 'post', 3: 'overnight' }
 // E in the accent colour, D in the text colour, S grey: told apart by letter and colour in every palette
 const MARK_COLOR = (c: ChartColors, l: LwMarker['letter']) => (l === 'E' ? c.primary : l === 'D' ? c.text : c.muted)
 
@@ -71,9 +75,9 @@ const fmtPct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v *
 const fmtVol = (v: number) => (v >= 1e9 ? (v / 1e9).toFixed(1) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(0) + 'K' : String(Math.round(v)))
 const alpha = (hex: string, a: string) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + a : hex)
 
-type Legend = { when: string; rows: { name: string; color: string; text: string }[]; vol?: string; ohlc?: string; event?: { title: string; text: string }; studies?: string[] }
+type Legend = { when: string; session?: keyof typeof EXT_ICON; rows: { name: string; color: string; text: string; change?: number | null }[]; vol?: string; ohlc?: string; ohlcChange?: number | null; event?: { title: string; text: string }; studies?: string[] }
 
-export default function LwPriceChart({ lines = [], candles, volume, sessions, markers, priceLines, intraday, percent, lastLabel, studies, className, colors, onChart }: LwProps) {
+export default function LwPriceChart({ lines = [], candles, volume, sessions, markers, priceLines, intraday, percent, base, lastLabel, studies, className, colors, onChart }: LwProps) {
   const pageColors = useChartColors()
   const c = colors ?? pageColors
   const box = useRef<HTMLDivElement>(null)
@@ -83,6 +87,10 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
   const [paneTops, setPaneTops] = useState<number[]>([])
 
   const fmtV = percent ? fmtPct : fmtPrice
+  const refBase = useMemo(
+    () => base ?? (candles?.length ? candles[0].close : lines.find((l) => l.main)?.data[0]?.value),
+    [base, candles, lines],
+  )
   const lastKey = useMemo(() => {
     const d = candles?.length ? candles[candles.length - 1].time : lines.find((l) => l.main)?.data.at(-1)?.time
     return d === undefined ? null : String(d)
@@ -142,7 +150,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
     }
 
     let main: ISeriesApi<SeriesType> | null = null
-    const all: { s: ISeriesApi<SeriesType>; name: string; color: string }[] = []
+    const all: { s: ISeriesApi<SeriesType>; name: string; color: string; isMain?: boolean }[] = []
     if (candles?.length) {
       const s = chart.addSeries(CandlestickSeries, {
         priceFormat: { type: 'custom', formatter: fmtV, minMove: 0.01 },
@@ -151,7 +159,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       })
       s.setData(candles.map((k) => ({ ...k, time: k.time as Time })))
       main = s
-      all.push({ s, name: 'Price', color: c.text })
+      all.push({ s, name: 'Price', color: c.text, isMain: true })
     }
     for (const l of lines) {
       const opts = { priceFormat: { type: 'custom' as const, formatter: fmtV, minMove: percent ? 0.0001 : 0.01 }, color: l.color, lineWidth: (l.main ? 2 : 1.5) as 2 | 1, priceLineVisible: !!l.main, priceLineStyle: LineStyle.Dashed, priceLineColor: c.muted, crosshairMarkerRadius: 4, lastValueVisible: true }
@@ -160,7 +168,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
         : chart.addSeries(LineSeries, opts)
       s.setData(l.data.map((p) => ({ time: p.time as Time, value: p.value })))
       if (l.main || !main) main = s
-      all.push({ s, name: l.name, color: l.color })
+      all.push({ s, name: l.name, color: l.color, isMain: !!l.main })
     }
     if (main && priceLines) for (const p of priceLines) main.createPriceLine({ price: p.price, color: c.muted, lineStyle: LineStyle.Dotted, lineWidth: 1, axisLabelVisible: true, title: p.title })
 
@@ -199,18 +207,21 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
     const show = (p?: MouseEventParams<Time>) => {
       const t = p?.time ?? (main ? (main.data().at(-1)?.time as Time | undefined) : undefined)
       if (t === undefined) return setLegend(null)
-      const rows = all.map(({ s, name, color }) => {
+      const rows = all.map(({ s, name, color, isMain }) => {
         const d = (p ? p.seriesData.get(s) : s.data().at(-1)) as { value?: number; close?: number } | undefined
         const v = d?.value ?? d?.close
-        return { name, color, text: v === undefined ? '–' : fmtV(v) }
+        const change = !percent && isMain && v !== undefined && refBase ? v / refBase - 1 : null
+        return { name, color, text: v === undefined ? '–' : fmtV(v), change }
       })
       const k = (p ? p.seriesData.get(all[0]?.s) : all[0]?.s.data().at(-1)) as { open?: number; high?: number; low?: number; close?: number } | undefined
       const vd = vol ? ((p ? p.seriesData.get(vol) : vol.data().at(-1)) as { value?: number } | undefined) : undefined
       const sess = intraday && sessions?.length ? sessions.find((x) => x.time === t)?.s : undefined
       setLegend({
-        when: whenText(t) + (sess !== undefined && sess !== 1 ? ` · ${SESSION_WORD[sess]}` : ''),
+        when: whenText(t),
+        session: sess !== undefined ? SESSION_KEY[sess] : undefined,
         rows: candles?.length ? [] : rows,
         ohlc: candles?.length && k?.open !== undefined ? `O ${fmtPrice(k.open)}  H ${fmtPrice(k.high!)}  L ${fmtPrice(k.low!)}  C ${fmtPrice(k.close!)}` : undefined,
+        ohlcChange: candles?.length && !percent && k?.close !== undefined && refBase ? k.close / refBase - 1 : null,
         vol: vd?.value !== undefined ? fmtVol(vd.value) : undefined,
         event: evAt.get(timeKey(t)),
         studies: st.map((s) => { const d = (p ? p.seriesData.get(s) : s.data().at(-1)) as { value?: number } | undefined; return d?.value === undefined ? '–' : d.value.toFixed(1) }),
@@ -229,7 +240,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       chartRef.current = null
     }
     // the chart is rebuilt when its data or colours change: cheap at these sizes, and no stale series left behind
-  }, [c, lines, candles, volume, sessions, markers, priceLines, intraday, percent, fmtV, whenText, studies])
+  }, [c, lines, candles, volume, sessions, markers, priceLines, intraday, percent, refBase, fmtV, whenText, studies])
 
   return (
     <div className={cn('relative min-h-[320px]', className)}>
@@ -241,15 +252,37 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       ))}
       {legend && (
         <div className={cn('pointer-events-none absolute top-1 left-1 z-[2] max-w-[calc(100%-5rem)] rounded-md bg-card/85 px-2 py-1 text-xs num', hovering && 'bg-popover/95 shadow-sm')}>
-          <div className="text-muted-foreground">{legend.when}</div>
-          {legend.ohlc && <div className="font-medium whitespace-pre">{legend.ohlc}</div>}
+          <div className="flex flex-wrap items-center gap-x-1.5 text-muted-foreground">
+            <span>{legend.when}</span>
+            {legend.session && (() => {
+              const Icon = EXT_ICON[legend.session]
+              return (
+                <span className="inline-flex items-center gap-1 font-medium">
+                  <span>·</span>
+                  <Icon aria-hidden className={cn('size-3.5', EXT_TINT[legend.session])} />
+                  <span>{EXT_LABEL[legend.session]}</span>
+                </span>
+              )
+            })()}
+          </div>
+          {legend.ohlc && (
+            <div className="flex flex-wrap items-baseline gap-x-2 font-medium whitespace-pre">
+              <span>{legend.ohlc}</span>
+              {legend.ohlcChange !== null && legend.ohlcChange !== undefined && (
+                <span className={tone(legend.ohlcChange)}>{pctSigned(legend.ohlcChange)}</span>
+              )}
+            </div>
+          )}
           {legend.rows.length > 0 && (
             <div className="flex flex-wrap gap-x-3">
               {legend.rows.map((r) => (
                 <span key={r.name} className="inline-flex items-center gap-1 font-medium">
                   {legend.rows.length > 1 && <span className="size-2 rounded-full" style={{ background: r.color }} />}
                   {legend.rows.length > 1 && <span className="text-muted-foreground">{r.name}</span>}
-                  {r.text}
+                  <span>{r.text}</span>
+                  {r.change !== null && r.change !== undefined && (
+                    <span className={cn('ml-0.5', tone(r.change))}>{pctSigned(r.change)}</span>
+                  )}
                 </span>
               ))}
             </div>
