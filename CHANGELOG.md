@@ -2,6 +2,11 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.1.1 (2026-12-15)
+
+### Improved
+- **Price chart top-left legend:** Added the signed percentage change (`+` / `−`, coloured green/red) right after the hovered price across all timeframes (versus previous close on `1D`/`5D`, and start of range on `1M`–`Max`), plus the matching pre-market (`Sunrise`), after-hours (`SunMoon`), and overnight (`Moon`) session icons on intraday charts.
+
 ## 2.1.0 (2026-12-14)
 
 ### Highlights
