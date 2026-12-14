@@ -115,7 +115,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
         ...(intraday ? { tickMarkFormatter: (t: Time, kind: number) => { const d = toDate(t); return kind <= 2 ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` : d.getUTCMinutes() ? hm(d).replace(' ', '\u00a0') : `${d.getUTCHours() % 12 || 12} ${d.getUTCHours() < 12 ? 'AM' : 'PM'}` } } : {}),
         borderVisible: false, timeVisible: !!intraday, secondsVisible: false, fixLeftEdge: true, fixRightEdge: true, lockVisibleTimeRangeOnResize: true },
       crosshair: {
-        mode: CrosshairMode.Normal,
+        mode: CrosshairMode.Magnet,
         // the date and price tags replace the axis labels under them (they are drawn over the axis, opaque)
         vertLine: { color: c.muted, style: LineStyle.Dashed, width: 1, labelBackgroundColor: c.text },
         horzLine: { color: c.muted, style: LineStyle.Dashed, width: 1, labelBackgroundColor: c.text },
