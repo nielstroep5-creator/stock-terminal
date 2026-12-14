@@ -9,4 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels (Antigravity): Bump version to 2.1.1 and update CHANGELOG.md for cloud deploy (stockterminal/__init__.py, CHANGELOG.md) - since 2026-12-15
 
