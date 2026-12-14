@@ -34,7 +34,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { big, day, fmt, money, niceName, pctSigned, tone } from '@/lib/format'
-import { latestPrice, withLatest } from '@/lib/latest'
+import { latestPrice } from '@/lib/latest'
 import type { Latest } from '@/lib/latest'
 import { useSettings } from '@/lib/settings'
 import type { Settings } from '@/lib/settings'
@@ -265,11 +265,19 @@ function etfDailyChart(c: ChartColors, t: string, all: Prices, range: Range, opt
   }
   const n = all.dates.length
   const scale = opts.total && all.close[n - 1] ? (srcAll[n - 1] ?? all.close[n - 1]) / all.close[n - 1] : 1
-  const end = !opts.tech ? withLatest(dates0, vals0, opts.latest, scale) : { dates: dates0, vals: vals0, added: false }
-  const dates = end.dates
-  const vals = end.vals
+  const dates = [...dates0]
+  const vals = [...vals0]
+  let lastLabel: string | undefined
+  if (opts.latest && !opts.tech) {
+    const d = opts.latest.date.slice(0, 10)
+    if (d >= dates[dates.length - 1]) {
+      const v = opts.latest.price * scale
+      if (dates[dates.length - 1] === d) vals[vals.length - 1] = v
+      else { dates.push(d); vals.push(v) }
+      lastLabel = opts.latest.label
+    }
+  }
   const col = vals[vals.length - 1] >= vals[0] ? c.up : c.down
-  const lastLabel = end.added && opts.latest ? opts.latest.label : undefined
   const vol = opts.tech ? all.volume?.slice(i0) : undefined
   const volume = vol?.some((v) => v) ? dates0.flatMap((d, i) => (vol![i] ? [{ time: d, value: vol![i] as number, up: i === 0 || all.close[i0 + i] >= all.close[i0 + i - 1] }] : [])) : undefined
   const ohlc = opts.tech && all.open && all.high && all.low
