@@ -2,11 +2,19 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
-## 2.0.1 (2026-12-14)
+## 2.1.0 (2026-12-14)
+
+### Highlights
+- **ETF price chart upgraded to TradingView Lightweight Charts:** ETF Overview pages now use the same interactive Lightweight Charts engine as Stock pages, adding **Technical analysis mode** (candlesticks, 50 & 200-day moving averages, volume, and RSI (14)) and **Chart Export** (PNG and CSV).
+- **Technical analysis mode on Stock price charts:** Reorganised the Stock Overview price chart controls around a clean **Technical analysis** toggle (candlesticks, 50 & 200-day moving averages, volume, and RSI (14)), opening on a clean default view synced to your preferred default timeframe in Settings.
 
 ### Improved
 - **Price chart crosshair:** Snapped the horizontal crosshair line and right-axis price badge to the hovered point's price (or close price in candlestick mode) instead of the vertical cursor position, across both Stock and ETF price charts.
 - **Extended-hours session icons:** Restored distinct icons and tints for every session — amber `Sunrise` (pre-market), orange `SunMoon` (after hours), and indigo `Moon` (overnight) — across price headers, Home market cards, and intraday tooltips.
+- **Home & Financials polish:** Placed **Recently viewed** first on Home by default, highlighted the active Financials dropdown item with a primary tint and checkmark, and removed the underline from the Financials dropdown arrow.
+
+### Fixed
+- **ETF daily price chart:** Fixed the latest-point date format (`YYYY-MM-DD`) so Lightweight Charts renders the most recent daily price cleanly on ETF pages.
 
 ## 2.0.0 (2026-12-13)
 
