@@ -1,7 +1,7 @@
 import { useAuth } from '@/lib/auth'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, ArrowRight, CalendarDays, ChartLine, CircleAlert, Ellipsis, Flag, ImageDown, Info, Target, TrendingUp } from 'lucide-react'
-import { Suspense, lazy, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import type React from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -232,8 +232,9 @@ function TradingViewCredit() {
 function PriceCard({ t, latest }: { t: string; latest?: Latest | null }) {
   const { settings } = useSettings()
   const c = useChartColors()
-  // Always start every stock page on the clean default price chart (1Y / Price / Events off / Technical analysis off).
+  // Always start every stock page on the clean default price chart (user's default timeframe / Price / Events off / Technical analysis off).
   const [range, setRange] = useState<Range>(settings.price_range)
+  useEffect(() => setRange(settings.price_range), [settings.price_range])
   const [showEv, setShowEv] = useState(false)
   const [tech, setTech] = useState(false)
   // "Compare with": the S&P 500 or the Nasdaq 100 on the same chart, both as % change from the start
