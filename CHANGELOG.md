@@ -2,6 +2,12 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.0.1 (2026-12-14)
+
+### Improved
+- **Price chart crosshair:** Snapped the horizontal crosshair line and right-axis price badge to the hovered point's price (or close price in candlestick mode) instead of the vertical cursor position, across both Stock and ETF price charts.
+- **Extended-hours session icons:** Restored distinct icons and tints for every session — amber `Sunrise` (pre-market), orange `SunMoon` (after hours), and indigo `Moon` (overnight) — across price headers, Home market cards, and intraday tooltips.
+
 ## 2.0.0 (2026-12-13)
 
 ### Highlights

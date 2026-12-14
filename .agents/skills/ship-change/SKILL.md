@@ -25,7 +25,7 @@ Follow this workflow for every task on Stock Terminal (see `CLAUDE.md` for the f
 4. **Choose branch vs `master`**:
    - Small or medium changes Niels requested -> work directly on `master`.
    - Big or risky changes (new page/feature, DB schema or data-rule change, many files) -> create a feature branch and open a pull request.
-   - Never tag a release or remove `-dev` from `stockterminal/__init__.py` unless Niels explicitly asks.
+   - Never create or push a git tag for a desktop release unless Niels explicitly asks.
 
 ## 2. Before Committing and Pushing
 
@@ -37,7 +37,10 @@ Follow this workflow for every task on Stock Terminal (see `CLAUDE.md` for the f
 2. **Check parity and build artifacts**:
    - If `ui/` changed: rebuild (`npm.cmd run build` on Windows PowerShell / `npm run build` on macOS/Linux) and stage `stockterminal/app/static/new/` together with `ui/`.
    - If any `.bat` helper changed: update the matching `.command` helper (and vice versa).
-   - If users will notice the change: add a line to `CHANGELOG.md` under the coming version (`### Highlights`, `### Improved`, or `### Fixed`).
+   - **Cloud deploy versioning & `CHANGELOG.md`:** Whenever deploying new changes to the cloud (`tenkra.app`), bump `__version__` in `stockterminal/__init__.py` and add a matching `## X.Y.Z (YYYY-MM-DD)` section at the top of `CHANGELOG.md` (`### Highlights`, `### Improved`, and/or `### Fixed`) before pulling and restarting the cloud server:
+     - `+1.0.0` (Major): huge update / major product milestone or full overhaul (confirm with Niels if unsure).
+     - `+0.1.0` (Minor): decent update / new page, substantial new feature, or major upgrade.
+     - `+0.0.1` (Patch): small update / bug fixes, UI polish, wording or layout tweaks, minor data-rule fixes.
 3. **Audit staged files** (`git status`, `git diff --cached`):
    - No `data/`, `sec_contact.txt`, `.venv/`, `*.db`, `*.zip`, secrets, personal email addresses, or PC-specific paths.
    - No hardcoded `sys.executable -m ...` for app modules (use `config.module_cmd(...)` and `config.DATA_DIR`).

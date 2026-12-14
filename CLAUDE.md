@@ -13,13 +13,21 @@ reads these rules through `AGENTS.md`); others may send pull requests. Follow th
   The code, package and repo keep the name Stock Terminal (`stockterminal/`, `STOCKTERMINAL_*` settings); don't rename
   modules, paths or settings keys. Replacing the old name in existing screens is its own task.
 
-## Stable and development
-- `master` = development. tenkra.app runs `master`: the server picks up changes when it pulls and restarts
+## Stable, cloud deploys, and versioning
+- `master` = live source for **tenkra.app**: the cloud server picks up changes when it pulls and restarts
   (`deploy/README.md`, section 10). So only push to `master` what may go live on the website.
-- Releases are tags `vX.Y.Z` (must match `__version__`); the build publishes them under Releases for the paused
-  desktop app. `vX.Y.Z-rc1` = pre-release (test version). Last release: 1.6.0.
-- Niels decides when a version is released: never tag or publish a release (or bump the version to a final
-  number) unless he says so. Until then `__version__` is the coming version with `-dev` (now `1.7.0-dev`).
+- **Every cloud deploy MUST update `__version__` (`stockterminal/__init__.py`) and `CHANGELOG.md`** before pulling and
+  restarting the cloud server. Add a dated `## X.Y.Z (YYYY-MM-DD)` section at the top of `CHANGELOG.md` with clear,
+  user-facing bullets under `### Highlights`, `### Improved`, and/or `### Fixed` (no 2-space bullet indentation so
+  `selftest.py` / `release_notes.py` parse it cleanly). Pick the version bump by the size of the changes going live:
+  - **`+1.0.0` (Major — huge update, e.g. `2.0.0` → `3.0.0`):** major product milestone, full redesign, or breaking
+    architectural shift. Confirm with Niels before bumping major if unsure.
+  - **`+0.1.0` (Minor — decent update, e.g. `2.0.x` → `2.1.0`):** a new page, a substantial new feature, a major
+    chart/analysis upgrade, or a notable set of new capabilities users clearly experience.
+  - **`+0.0.1` (Patch — small update, e.g. `2.0.0` → `2.0.1`):** bug fixes, UI/visual polish (icons, crosshair,
+    wording, layout tweaks), small improvements, or minor data-rule fixes.
+- Desktop app Releases (git tags `vX.Y.Z`) are **paused**: never create or push a git tag for a desktop release unless
+  Niels explicitly asks.
 - Everything here is public: no personal data, emails, portfolios or tokens in code, commits, issues or PRs.
 
 ## Every time
