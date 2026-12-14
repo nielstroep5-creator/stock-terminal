@@ -9,4 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels / Antigravity: Sync PriceCard range with settings.price_range on load (ui/src/pages/stock/Overview.tsx) - since 2026-12-14
 
