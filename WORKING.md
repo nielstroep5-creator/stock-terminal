@@ -9,5 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels / Antigravity: Upgrade ETF price chart to TradingView Lightweight Charts, Technical analysis mode, and Chart Export (ui/src/pages/Etf.tsx) - since 2026-12-14
 
