@@ -9,5 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Niels (Antigravity): Faster cold-load startup, stored-first Home, backend cache & query optimizations (quote.py, market.py, portfolio.py, earnings_cal.py, server.py, ui/src/lib/auth.tsx, settings.tsx, pages/Home.tsx) - since 2026-12-17
 
