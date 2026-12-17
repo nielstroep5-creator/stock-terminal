@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -223,6 +224,9 @@ async def only_this_app(request: Request, call_next):
     return resp
 
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
 db.connect().close()  # apply schema migrations / name cleanup once at startup
 if not config.is_cloud():
     try:
@@ -274,6 +278,7 @@ def auth_me(request: Request):
         "ai_enabled": ai_enabled,
         "user": user,
         "ai_quota": quota,
+        "settings": settings.read() if ((not cloud) or (user is not None)) else None,
     }
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
@@ -1544,11 +1549,12 @@ def live_quotes(request: Request, tickers: str = ""):
 
 
 @app.get("/api/market")
-def market_overview(request: Request, range: str = "1D"):
-    """SPY, QQQ, DIA and IWM (S&P 500, Nasdaq 100, Dow, Russell 2000) with a live quote and a small chart."""
-    if config.is_cloud():
+def market_overview(request: Request, range: str = "1D", live: int = 1):
+    """SPY, QQQ, DIA and IWM (S&P 500, Nasdaq 100, Dow, Russell 2000) with a live quote and a small chart.
+    live=0 returns cached/stored quotes and charts immediately without network I/O."""
+    if live and config.is_cloud():
         _rate_limit("market", _client_ip(request), limit=30, window_sec=60)
-    return market.overview(range)
+    return market.overview(range, live=bool(live))
 
 
 @app.get("/api/intraday")
@@ -1865,34 +1871,64 @@ def intraday_chart(symbol: str, request: Request, range: str = "1D", raw: int = 
     return out
 
 
-@app.get("/api/companies")
-def companies(live: int = 0):
-    # in_screener: the same companies as the Screener (a ticker and financials), so counts agree
+_companies_lock = threading.Lock()
+_companies_cache: dict = {"stamp": None, "rows": None}
+
+
+def _companies_base():
+    """Stored company list with last-session close, market cap, P/E, and stored daily change; cached per data_version."""
+    stamp = (str(DB_PATH), db.data_version(path=DB_PATH))
+    with _companies_lock:
+        if _companies_cache["stamp"] == stamp and _companies_cache["rows"] is not None:
+            return _companies_cache["rows"]
     rows = q("""SELECT c.ticker, COALESCE(c.display_name, c.name) AS name, c.sector, v.close, v.market_cap, v.pe_ttm, v.date,
                 (c.ticker IS NOT NULL AND c.cik IN (SELECT DISTINCT cik FROM financials)) AS in_screener
                 FROM companies c LEFT JOIN valuation_daily v ON v.ticker=c.ticker
                 AND v.date=(SELECT MAX(date) FROM valuation_daily WHERE ticker=c.ticker)
                 ORDER BY v.market_cap DESC""")
+    snap_changes: dict[str, float | None] = {}
+    with screener._lock:
+        srows = screener._cache["rows"]
+    if srows is None:
+        try:
+            srows, _ = screener.load_snapshot()
+        except Exception:  # noqa: BLE001
+            srows = None
+    if srows:
+        snap_changes = {r["ticker"]: r.get("change") for r in srows if r.get("ticker")}
+    missing_change = []
     for r in rows:
         r["name"] = db.readable_name(r["name"])
-    if live:   # one batched quote request for the whole list
-        qs = quote.get_quotes([r["ticker"] for r in rows if r["ticker"]])
-        for r in rows:
-            rp = regular_price(qs.get(r["ticker"]))
-            if rp and r["close"]:
-                r.update({**live_valuation(r, rp[0]), "date": rp[1], "live": rp[2],
-                          "change": qs[r["ticker"]]["regular"].get("change_pct")})
-        if not any(r.get("change") is not None for r in rows):
-            # no live prices (offline, Yahoo down): the change of the last session in the database
-            c = db.connect()
-            try:
-                for r in rows:
-                    two = c.execute("SELECT close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 2",
-                                    (r["ticker"],)).fetchall() if r["ticker"] else []
-                    if len(two) == 2 and two[0][0] and two[1][0]:
-                        r["change"] = two[0][0] / two[1][0] - 1
-            finally:
-                c.close()
+        t = r.get("ticker")
+        if t and t in snap_changes:
+            r["change"] = snap_changes[t]
+        elif t:
+            missing_change.append(r)
+    if missing_change:
+        with db.read_conn(DB_PATH) as conn:
+            for r in missing_change:
+                two = conn.execute("SELECT close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 2",
+                                   (r["ticker"],)).fetchall()
+                if len(two) == 2 and two[0][0] and two[1][0]:
+                    r["change"] = two[0][0] / two[1][0] - 1
+    with _companies_lock:
+        _companies_cache.update(stamp=stamp, rows=rows)
+    return rows
+
+
+@app.get("/api/companies")
+def companies(live: int = 0):
+    # in_screener: the same companies as the Screener (a ticker and financials), so counts agree
+    base = _companies_base()
+    if not live:
+        return base
+    rows = [dict(r) for r in base]
+    qs = quote.get_quotes([r["ticker"] for r in rows if r["ticker"]], regular_only=True)
+    for r in rows:
+        rp = regular_price(qs.get(r["ticker"]))
+        if rp and r["close"]:
+            r.update({**live_valuation(r, rp[0]), "date": rp[1], "live": rp[2],
+                      "change": qs[r["ticker"]]["regular"].get("change_pct")})
     return rows
 
 
@@ -2417,7 +2453,7 @@ def data_health(_admin: dict | None = Depends(_require_admin)):
 
 def _live_rows(rows):
     """Screener rows re-priced at live (regular-session) prices; rows without a quote stay as stored."""
-    qs = quote.get_quotes([r["ticker"] for r in rows])
+    qs = quote.get_quotes([r["ticker"] for r in rows], regular_only=True)
     out = []
     for r in rows:
         rp = regular_price(qs.get(r["ticker"]))
@@ -2726,7 +2762,8 @@ def app_focus():
 pick_path = None      # set by app/__main__.py: opens the window's own folder / file chooser
 
 
-_fresh = {"at": 0.0, "prices": None, "filings": None}
+_fresh_lock = threading.Lock()
+_fresh = {"stamp": None, "prices": None, "filings": None}
 
 
 @app.get("/api/data/status")
@@ -2734,17 +2771,20 @@ def data_status():
     """Top bar: how fresh the numbers are (newest stored daily close, Yahoo live or offline) and the progress
     of a ratio recalculation that runs in the background after a starter pack or an app update."""
     from .. import metrics
-    if time.time() - _fresh["at"] > 300:                   # the two dates change once a day: asked again every 5 min
-        conn = db.connect()
-        try:
-            _fresh["prices"] = conn.execute("SELECT MAX(date) FROM prices WHERE ticker IN ('SPY','AAPL','MSFT')").fetchone()[0] \
+    stamp = (str(DB_PATH), db.data_version(path=DB_PATH))
+    with _fresh_lock:
+        hit = _fresh["stamp"] == stamp
+        prices_date, filings_date = _fresh["prices"], _fresh["filings"]
+    if not hit:
+        with db.read_conn(DB_PATH) as conn:
+            prices_date = conn.execute("SELECT MAX(date) FROM prices WHERE ticker IN ('SPY','AAPL','MSFT')").fetchone()[0] \
                 or conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
-            _fresh["filings"] = conn.execute("SELECT MAX(filed) FROM financials").fetchone()[0]
-            _fresh["at"] = time.time()
-        finally:
-            conn.close()
+            filings_date = conn.execute("SELECT MAX(filing_date) FROM filings").fetchone()[0] \
+                or conn.execute("SELECT MAX(filed) FROM financials").fetchone()[0]
+        with _fresh_lock:
+            _fresh.update(stamp=stamp, prices=prices_date, filings=filings_date)
     r = metrics.RECALC
-    return dict(prices_date=_fresh["prices"], filings_date=_fresh["filings"], quotes=quote.status(),
+    return dict(prices_date=prices_date, filings_date=filings_date, quotes=quote.status(),
                 recalc=dict(done=r["done"], total=r["total"]) if r["total"] else None)
 
 
@@ -2833,9 +2873,10 @@ def t212_disconnect(_user: dict | None = Depends(_require_user)):
 
 
 @app.get("/api/portfolio")
-def portfolio_page(live: int = 0, _user: dict | None = Depends(_require_user)):
-    """Portfolio page; live=1 asks Trading 212 (and Yahoo) for current numbers, else the last sync."""
-    return portfolio.build(live=bool(live))
+def portfolio_page(live: int = 0, quotes: int = 0, _user: dict | None = Depends(_require_user)):
+    """Portfolio page; live=1 asks Trading 212 (and Yahoo) for current numbers, quotes=1 refreshes only Yahoo daily
+    moves + FX rate on stored positions, else instant database + warm cache only."""
+    return portfolio.build(live=bool(live), quotes=bool(quotes))
 
 
 @app.get("/api/portfolio/holding/{t212_ticker}")
@@ -3524,6 +3565,10 @@ def coming_up(refresh: int = 0, days: int = 30, _user: dict | None = Depends(_re
     return out
 
 
+_ecal_lock = threading.Lock()
+_ecal_cache: dict[tuple, dict] = {}
+
+
 @app.get("/api/earnings-calendar")
 def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0):
     """The Earnings page (stockterminal/earnings_cal.py): always covers all companies in the database by default,
@@ -3560,11 +3605,30 @@ def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0):
     stocks = [t for t in ts if t not in etfs]
     # In the all-database view, only live-refresh Yahoo for watched/held tickers so 500+ companies load instantly.
     refresh_targets = sorted((watched_set | held) & set(stocks)) if scope == "all" else None
-    conn = db.connect(with_raw=False)
-    try:
-        out = earnings_cal.build(conn, stocks, refresh=bool(refresh), refresh_tickers=refresh_targets)
-    finally:
-        conn.close()
+    if refresh:
+        conn = db.connect(with_raw=False)
+        try:
+            built = earnings_cal.build(conn, stocks, refresh=True, refresh_tickers=refresh_targets)
+        finally:
+            conn.close()
+        with _ecal_lock:
+            _ecal_cache.clear()
+    else:
+        with db.read_conn(DB_PATH) as conn:
+            dv = db.data_version(conn=conn)
+            ev_row = conn.execute("SELECT COUNT(*), COALESCE(MAX(fetched), 0) FROM pf_events").fetchone()
+            ev_stamp = (ev_row[0], ev_row[1]) if ev_row else (0, 0)
+            today_str = dt.date.today().isoformat()
+            cache_key = (str(DB_PATH), dv, today_str, ev_stamp, tuple(stocks), tuple(refresh_targets or ()))
+            with _ecal_lock:
+                built = _ecal_cache.get(cache_key)
+            if built is None:
+                built = earnings_cal.build(conn, stocks, refresh=False, refresh_tickers=refresh_targets)
+                with _ecal_lock:
+                    if len(_ecal_cache) >= 8:
+                        _ecal_cache.clear()
+                    _ecal_cache[cache_key] = built
+    out = dict(built)
     names = {r["ticker"]: r["name"] for r in _ticker_rows()}
     on = {}
     for x in lists:
@@ -3572,7 +3636,7 @@ def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0):
             on.setdefault(t, []).append(x["name"])
     out["companies"] = [
         dict(c, ticker=t, name=names.get(t) or t, held=t in held, watched=t in watched_set, lists=on.get(t, []))
-        for t, c in out["companies"].items()
+        for t, c in built["companies"].items()
     ]
     out.update(
         scope=scope,

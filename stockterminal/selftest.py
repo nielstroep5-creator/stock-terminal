@@ -2853,6 +2853,165 @@ def wave3_data_and_perf():
     return "bank loans_gross >= loans, REIT net_debt_ebitda + P/FFO, broker-dealer FCF suppression, and /api/prices + /api/etfs caching ok"
 
 
+def cold_load_perf():
+    """Offline checks for cold-load performance: regular_only quote skipping overnight pass, closed-market TTL,
+    stored-first /api/market?live=0, /api/auth/me bundled settings (null for cloud guests), /api/data/status &
+    /api/companies data_version caching."""
+    import asyncio
+    import json
+    import sqlite3
+    import tempfile
+    import time
+    from pathlib import Path
+    from unittest.mock import patch
+    from . import db, market, quote
+    from .app import server as srv
+
+    old_quote_cache = dict(quote._cache)
+    old_health = dict(quote._health)
+    old_mkt_cache = dict(market._cache)
+    old_db_path = srv.DB_PATH
+    old_db_mod = db.DB_PATH
+    old_mode = os.environ.get("STOCKTERMINAL_MODE")
+
+    def _asgi(path: str):
+        async def _run():
+            status = [500]
+            body = bytearray()
+            scope = {
+                "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                "method": "GET", "scheme": "http", "path": path.split("?")[0],
+                "query_string": (path.split("?", 1)[1] if "?" in path else "").encode("ascii"),
+                "headers": [(b"host", b"127.0.0.1:8765")], "client": ("127.0.0.1", 12345),
+                "server": ("127.0.0.1", 8765),
+            }
+            async def recv():
+                return {"type": "http.request", "body": b"", "more_body": False}
+            async def send(msg):
+                if msg["type"] == "http.response.start":
+                    status[0] = msg["status"]
+                elif msg["type"] == "http.response.body":
+                    body.extend(msg.get("body", b""))
+            await srv.app(scope, recv, send)
+            return status[0], bytes(body)
+        return asyncio.run(_run())
+
+    try:
+        # 1. regular_only skips second overnight Yahoo pass, while regular_only=False still fetches it
+        quote._cache.clear()
+        quote._health.update(ok=time.time(), fail=0.0)
+        calls = {"plain": 0, "night": 0}
+        now_ts = int(time.time())
+
+        def _fake_plain(syms, overnight, chunk=100):
+            calls["plain"] += 1
+            return ({s: {"symbol": s, "marketState": "CLOSED", "regularMarketPrice": 100.0,
+                         "regularMarketChange": 1.0, "regularMarketChangePercent": 1.0,
+                         "regularMarketTime": now_ts - 3600} for s in syms}, True)
+
+        def _fake_night(syms, overnight, chunk=100):
+            calls["night"] += 1
+            return {s: {"symbol": s, "marketState": "OVERNIGHT", "regularMarketPrice": 100.0,
+                        "regularMarketTime": now_ts - 3600, "overnightMarketPrice": 101.5,
+                        "overnightMarketChange": 1.5, "overnightMarketChangePercent": 1.5,
+                        "overnightMarketTime": now_ts} for s in syms}
+
+        with patch.object(quote, "_fetch_many_ex", side_effect=_fake_plain), \
+             patch.object(quote, "_fetch_many", side_effect=_fake_night), \
+             patch.object(quote, "ny_session", return_value="overnight"):
+            q1 = quote.get_quotes(["FAST"], regular_only=True)
+            assert q1["FAST"]["regular"]["price"] == 100.0 and calls == {"plain": 1, "night": 0}, calls
+            # Full quote request afterwards must upgrade with overnight price
+            q2 = quote.get_quotes(["FAST"], regular_only=False)
+            assert calls["night"] == 1 and q2["FAST"]["extended"]["price"] == 101.5, (calls, q2)
+            # Subsequent regular_only hits the warm cache
+            quote.get_quotes(["FAST"], regular_only=True)
+            assert calls["plain"] == 2 and calls["night"] == 1, calls
+
+        # 2. Closed-market TTL is extended to CLOSED_TTL
+        with patch.object(quote, "ny_session", return_value="closed"):
+            assert quote._effective_ttl() == quote.CLOSED_TTL == 900
+        with patch.object(quote, "ny_session", return_value="regular"):
+            assert quote._effective_ttl() == quote._ttl()
+
+        # 3. Stored-first /api/market?live=0, /api/companies, /api/data/status & /api/auth/me settings
+        with tempfile.TemporaryDirectory() as td:
+            tdb = Path(td) / "terminal.db"
+            c = sqlite3.connect(tdb)
+            c.executescript(db.SCHEMA)
+            db._migrate(c)
+            c.execute("INSERT INTO companies (cik, ticker, name, sector) VALUES (1, 'TEST', 'Test Corp', 'Technology')")
+            c.execute("INSERT INTO filings (cik, accn, form, filing_date) VALUES (1, '0001-26-000001', '10-K', '2026-02-20')")
+            c.execute("INSERT INTO valuation_daily (ticker, date, close, market_cap) VALUES ('TEST', '2026-03-02', 55.0, 5e9)")
+            c.executemany("INSERT INTO prices (ticker, date, close) VALUES (?,?,?)", [
+                ("TEST", "2026-03-01", 50.0), ("TEST", "2026-03-02", 55.0),
+                ("SPY", "2026-03-01", 500.0), ("SPY", "2026-03-02", 505.0),
+            ])
+            db.bump_data_version(c)
+            c.close()
+
+            srv.DB_PATH = tdb
+            db.DB_PATH = tdb
+            db.close_read_conns()
+            market._cache.clear()
+            quote._cache.clear()
+            with srv._fresh_lock:
+                srv._fresh.update(stamp=None, prices=None, filings=None)
+            with srv._companies_lock:
+                srv._companies_cache.update(stamp=None, rows=None)
+
+            # /api/market?live=0 must never hit Yahoo and returns stored closes
+            with patch.object(quote, "get_quotes", side_effect=AssertionError("live=0 must not call Yahoo")):
+                code, raw = _asgi("/api/market?live=0")
+                mkt = json.loads(raw)
+                assert code == 200 and len(mkt["indexes"]) == 4
+                spy = next(x for x in mkt["indexes"] if x["symbol"] == "SPY")
+                assert spy["quote"]["stored"] is True and spy["quote"]["regular"]["price"] == 505.0
+
+            # /api/companies returns stored change immediately and invalidates on data_version bump
+            code, raw = _asgi("/api/companies")
+            cos = json.loads(raw)
+            assert code == 200 and len(cos) == 1 and abs(cos[0]["change"] - 0.1) < 1e-6, cos
+
+            # /api/data/status reads filings.filing_date and caches per data_version
+            code, raw = _asgi("/api/data/status")
+            st = json.loads(raw)
+            assert code == 200 and st["prices_date"] == "2026-03-02" and st["filings_date"] == "2026-02-20", st
+
+            # /api/auth/me includes settings in local mode, omits for cloud guests
+            os.environ["STOCKTERMINAL_MODE"] = "local"
+            code, raw = _asgi("/api/auth/me")
+            me_local = json.loads(raw)
+            assert code == 200 and isinstance(me_local.get("settings"), dict) and "theme" in me_local["settings"]
+
+            os.environ["STOCKTERMINAL_MODE"] = "cloud"
+            code, raw = _asgi("/api/auth/me")
+            me_guest = json.loads(raw)
+            assert code == 200 and me_guest.get("user") is None and me_guest.get("settings") is None
+
+            db.close_read_conns()
+    finally:
+        quote._cache.clear()
+        quote._cache.update(old_quote_cache)
+        quote._health.clear()
+        quote._health.update(old_health)
+        market._cache.clear()
+        market._cache.update(old_mkt_cache)
+        srv.DB_PATH = old_db_path
+        db.DB_PATH = old_db_mod
+        if old_mode is None:
+            os.environ.pop("STOCKTERMINAL_MODE", None)
+        else:
+            os.environ["STOCKTERMINAL_MODE"] = old_mode
+        db.close_read_conns()
+        with srv._fresh_lock:
+            srv._fresh.update(stamp=None, prices=None, filings=None)
+        with srv._companies_lock:
+            srv._companies_cache.update(stamp=None, rows=None)
+
+    return "regular_only quote skip, closed TTL, stored-first /api/market, /api/auth/me settings & data_version caches ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -2887,6 +3046,7 @@ def main():
     check("P/OCF valuation ratio (offline)", pocf_ratio)
     check("Wave 1 API fixes (dotted aliases, negative fwd_pe, AI enabled)", wave1_api_fixes)
     check("Wave 3 data rules & API caching (offline)", wave3_data_and_perf)
+    check("cold-load performance & caching (offline)", cold_load_perf)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

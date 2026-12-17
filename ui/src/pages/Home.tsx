@@ -264,14 +264,21 @@ function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
   )
 }
 
-/** Your portfolio in one card (Trading 212 connected, or your own trades). */
+/** Your portfolio in one card (Trading 212 connected, or your own trades): stored immediately, then live daily moves. */
 function PortfolioBriefCard({ inWeek = false }: { inWeek?: boolean }) {
   const { canUsePersonal } = useAuth()
-  const q = useQuery({ queryKey: ['portfolio', 'brief'], queryFn: () => api.get<PortfolioBrief>('/api/portfolio'), enabled: canUsePersonal, retry: false })
+  const stored = useQuery({ queryKey: ['portfolio', 'stored'], queryFn: () => api.get<PortfolioBrief>('/api/portfolio'), enabled: canUsePersonal, retry: false })
+  const live = useQuery({
+    queryKey: ['portfolio', 'brief-quotes'],
+    queryFn: () => api.get<PortfolioBrief>('/api/portfolio?quotes=1'),
+    enabled: canUsePersonal && (!!stored.data?.connected || stored.data?.source === 'own'),
+    refetchInterval: 60_000,
+    retry: false,
+  })
   if (!canUsePersonal) return inWeek ? null : <EditHint title="Portfolio">Sign in to see your portfolio summary here.</EditHint>
-  const p = q.data
+  const p = live.data ?? stored.data
   // a grey card while it loads: a block that appears late makes the blocks around it jump (with Fill gaps even swap)
-  if (q.isLoading) return inWeek ? null : <Section title="Portfolio"><Bone className="h-[78px] w-full rounded-xl" /></Section>
+  if (!p && stored.isLoading) return inWeek ? null : <Section title="Portfolio"><Bone className="h-[78px] w-full rounded-xl" /></Section>
   if (!(p?.connected || p?.source === 'own') || !p.totals)
     return inWeek ? null : <EditHint title="Portfolio">Your portfolio's value shows here once you connect Trading 212 or add your own trades on the Portfolio page.</EditHint>
   const t = p.totals
@@ -361,23 +368,30 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
   const { pref } = useSettings()
   const { data: lists } = useWatchlists()
   const list = listId !== undefined ? lists?.find((l) => l.id === listId) : (lists?.find((l) => l.id === pref('ui2', 'wl_id', 0)) ?? lists?.[0])
-  const wl = useQuery({
-    queryKey: ['watchlist-rows', list?.id, 'home'],
+  const wlStored = useQuery({
+    queryKey: ['watchlist-rows', list?.id, 'stored'],
+    queryFn: () => api.get<{ rows: WlRow[] }>(`/api/watchlists/${list?.id}/rows?live=0`),
+    enabled: canUsePersonal && !!list?.tickers.length,
+    retry: false,
+  })
+  const wlLive = useQuery({
+    queryKey: ['watchlist-rows', list?.id, 'live'],
     queryFn: () => api.get<{ rows: WlRow[] }>(`/api/watchlists/${list?.id}/rows?live=1`),
     enabled: canUsePersonal && !!list?.tickers.length,
     refetchInterval: 60_000,
     retry: false,
   })
+  const wlData = wlLive.data && wlLive.dataUpdatedAt >= wlStored.dataUpdatedAt ? wlLive.data : (wlStored.data ?? wlLive.data)
   if (!canUsePersonal) return editing ? <EditHint title="Watchlist">Sign in to see your watchlists on Home.</EditHint> : <GuestWatchLine />
   if (lists && listId !== undefined && !list) return editing ? <GoneBlock text="This watchlist no longer exists. Remove the block, or add another list." /> : null
   // rows on their way: grey rows of about the right height instead of "This list is empty"
-  if (!lists || (list?.tickers.length && wl.isLoading))
+  if (!lists || (list?.tickers.length && !wlData && (wlStored.isLoading || wlLive.isLoading)))
     return (
       <Section title={list?.name ?? 'Watchlist'}>
         <Bone className="w-full rounded-xl" style={{ height: 52 + 36 * Math.min(list?.tickers.length ?? 3, 10) }} />
       </Section>
     )
-  if (!(list && wl.data && wl.data.rows.length > 0))
+  if (!(list && wlData && wlData.rows.length > 0))
     return (
       <Section title={list?.name ?? 'Watchlist'}>
         <Card className="p-card text-muted-foreground">
@@ -401,7 +415,7 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
             </tr>
           </thead>
           <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e)}>
-            {[...wl.data.rows].sort((a, b) => a.position - b.position).slice(0, 8).map((r, i) => (
+            {[...wlData.rows].sort((a, b) => a.position - b.position).slice(0, 8).map((r, i) => (
               <tr key={r.ticker} tabIndex={i === 0 ? 0 : -1} aria-label={`${r.ticker}, open`} className="cursor-pointer" onClick={() => nav(r.etf ? `/etf/${r.ticker}` : r.loaded ? `/stock/${r.ticker}` : `/load/${r.ticker}`)}>
                 <td>
                   <div className="flex max-w-[300px] items-center gap-2">
@@ -668,8 +682,20 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
   const tickerList = layout.blocks.filter((b) => b.kind === 'ticker').map((b) => (b as { t: string }).t).sort().join(',')
   const blockQuotes = useQuery({ queryKey: ['quotes', 'home', tickerList], queryFn: () => api.get<Record<string, Quote | null>>(`/api/quotes?tickers=${encodeURIComponent(tickerList)}`), enabled: !!tickerList, refetchInterval: 60_000, retry: false })
   const sharedQuotes = useMemo(() => ({ data: blockQuotes.data, loading: blockQuotes.isLoading }), [blockQuotes.data, blockQuotes.isLoading])
-  const market = useQuery({ queryKey: ['market'], queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market'), refetchInterval: 60_000, retry: false })
-  const companies = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), refetchInterval: 60_000, retry: false })
+  // Stored/cached market & company data render immediately; live Yahoo quotes upgrade in the background.
+  const marketStored = useQuery({ queryKey: ['market', 'stored'], queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market?live=0'), retry: false })
+  const marketLive = useQuery({ queryKey: ['market', 'live'], queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market?live=1'), refetchInterval: 60_000, retry: false })
+  const market = {
+    data: marketLive.data ?? marketStored.data,
+    dataUpdatedAt: marketLive.data ? marketLive.dataUpdatedAt : marketStored.dataUpdatedAt,
+    isError: marketLive.isError && marketStored.isError,
+  }
+  const companiesStored = useQuery({ queryKey: ['companies'], queryFn: () => api.get<CompanyRow[]>('/api/companies'), staleTime: 5 * 60_000, retry: false })
+  const companiesLive = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), refetchInterval: 60_000, retry: false })
+  const companies = {
+    data: companiesLive.data ?? companiesStored.data,
+    isLoading: !companiesLive.data && !companiesStored.data && (companiesStored.isLoading || companiesLive.isLoading),
+  }
   const toast = useToast()
 
   // movers: large and mid caps (>= $2B) unless you removed that chip; tiny companies otherwise fill the list

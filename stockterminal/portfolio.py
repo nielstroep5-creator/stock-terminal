@@ -46,19 +46,23 @@ def _major(price, cur):
     return price, cur
 
 
-def _yahoo_quotes(symbols):
-    """{symbol: raw Yahoo quote or None}, symbols used exactly as given, cached 30 s. Never raises."""
+def _yahoo_quotes(symbols, fetch=True):
+    """{symbol: raw Yahoo quote or None}, symbols used exactly as given, cached per quote TTL. Never raises.
+    When fetch=False, returns only already-cached entries without hitting the network."""
+    from . import quote
+    ttl = quote._effective_ttl()
     now, out, need = time.time(), {}, []
     for s in dict.fromkeys(symbols):
         hit = _qcache.get(s)
-        if hit and now - hit[0] < 30:
+        if hit and now - hit[0] < (ttl * 4 if not fetch else ttl):
             out[s] = hit[1]
-        else:
+        elif fetch:
             need.append(s)
+    if not fetch:
+        return out
     for i in range(0, len(need), 50):
         part = need[i:i + 50]
         try:
-            from . import quote
             got = quote._fetch(part, False)
         except Exception:  # noqa: BLE001  offline: nothing for now
             got = None
@@ -133,9 +137,9 @@ def set_symbol(conn, t212_ticker, symbol, currency=None):
     return info
 
 
-def resolve_symbols(conn, positions):
+def resolve_symbols(conn, positions, fetch=True):
     """Fill p["yahoo"] for every holding: US ones from their ticker, others from pf_symbols or by looking
-    them up (only for holdings not checked in the last RETRY_DAYS)."""
+    them up (only for holdings not checked in the last RETRY_DAYS). When fetch=False, uses only DB / ticker rules."""
     from .quote import yahoo_symbol
     known = {t: (y, c) for t, y, c in conn.execute("SELECT t212_ticker, yahoo, checked FROM pf_symbols")}
     today = time.strftime("%Y-%m-%d")
@@ -148,7 +152,7 @@ def resolve_symbols(conn, positions):
             p["yahoo"] = yahoo_symbol(p["ticker"])
         elif p["t212_ticker"] in known and (known[p["t212_ticker"]][0] or known[p["t212_ticker"]][1] > stale):
             p["yahoo"] = known[p["t212_ticker"]][0]
-        elif p["current_price"]:
+        elif fetch and p["current_price"]:
             todo.append(p)
     if not todo:
         return
@@ -172,13 +176,13 @@ def resolve_symbols(conn, positions):
     conn.commit()
 
 
-def _rate(src, dst, positions):
-    """src -> dst: Yahoo's live rate, else the rate inside Trading 212's own numbers, else None."""
+def _rate(src, dst, positions, fetch=True):
+    """src -> dst: Yahoo's live rate (or cached rate when fetch=False), else the rate inside Trading 212's own numbers, else None."""
     if not src or not dst or src == dst:
         return 1.0, "same"
     try:
         from . import quote
-        qt = quote.get_quote(f"{src}{dst}=X") or {}
+        qt = (quote.get_quote(f"{src}{dst}=X") if fetch else quote.cached(f"{src}{dst}=X")) or {}
         price = (qt.get("regular") or {}).get("price")
         if price:
             return price, "Yahoo"
@@ -191,7 +195,7 @@ def _rate(src, dst, positions):
     return None, None
 
 
-def build(live=False, show_hidden=False):
+def build(live=False, show_hidden=False, quotes=False):
     conn = db.personal_conn()
     conn.row_factory = None
     try:
@@ -242,13 +246,14 @@ def build(live=False, show_hidden=False):
                 dividends=divs.get(isin) or divs.get(t212) or 0, opened_at=opened,
                 link="etf" if t in etfs else "stock" if t in loaded else None))
 
-        # today's change from Yahoo, for US and European holdings alike. Also when Trading 212 itself was not
-        # asked (stored positions): the change of the day doesn't depend on the sync, so "Today" is never empty
-        # during market hours just because the page showed the last sync.
+        # today's change from Yahoo, for US and European holdings alike. When live=False and quotes=False
+        # (stored-first loads on Home / Portfolio), use only already-cached Yahoo quotes so the first paint
+        # never stalls on network I/O; live=True or quotes=True fetches fresh Yahoo quotes + FX rate.
+        fetch_quotes = bool(live or quotes)
         if st["connected"] or own_trades:
             try:
-                resolve_symbols(conn, positions)
-                qs = _yahoo_quotes([p["yahoo"] for p in positions if p.get("yahoo")])
+                resolve_symbols(conn, positions, fetch=fetch_quotes)
+                qs = _yahoo_quotes([p["yahoo"] for p in positions if p.get("yahoo")], fetch=fetch_quotes)
                 for p in positions:
                     q = qs.get(p.get("yahoo")) or {}
                     if q.get("regularMarketChangePercent") is not None:
@@ -292,7 +297,7 @@ def build(live=False, show_hidden=False):
             ),
         )
         other = PAIR.get(acc)
-        rate, src = _rate(acc, other, positions) if other else (None, None)
+        rate, src = _rate(acc, other, positions, fetch=fetch_quotes) if other else (None, None)
         out["fx"] = dict(rate=rate, source=src, pair=f"{acc}/{other}" if other else None)
         # holdings you hid: out of the list (the totals above still count them); everything you ever held,
         # for the Settings list where you choose

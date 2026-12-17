@@ -11,11 +11,12 @@ import time
 
 TTL = 30            # seconds a quote stays cached in local mode
 CLOUD_TTL = 60      # seconds a quote stays cached in cloud mode (shared across all visitors)
+CLOSED_TTL = 900    # seconds a quote stays cached while US markets are closed for the weekend
 URL = "https://query1.finance.yahoo.com/v7/finance/quote"
 SESSIONS = {"PRE": "pre", "PREPRE": "pre", "POST": "post", "POSTPOST": "post", "OVERNIGHT": "overnight"}
 
-_cache = {}         # ticker -> (fetched_at, quote or None)
-_inflight: dict[str, threading.Event] = {}   # single-flight coalescing per ticker
+_cache = {}         # ticker -> (fetched_at, quote or None, has_ext)
+_inflight: dict[tuple[str, bool], threading.Event] = {}   # single-flight coalescing per (ticker, need_ext)
 _lock = threading.Lock()
 _data = None
 _health = {"ok": 0.0, "fail": 0.0}   # when Yahoo last answered / last gave no answer (top bar: live or offline)
@@ -24,6 +25,11 @@ _health = {"ok": 0.0, "fail": 0.0}   # when Yahoo last answered / last gave no a
 def _ttl():
     from . import config
     return CLOUD_TTL if config.is_cloud() else TTL
+
+
+def _effective_ttl():
+    """Active cache TTL: longer when the US market is closed for the weekend so prices don't re-fetch every minute."""
+    return CLOSED_TTL if ny_session() == "closed" else _ttl()
 
 
 def status():
@@ -137,13 +143,16 @@ def _pct(v):
     return None if v is None else v / 100          # Yahoo gives percent units; the app uses fractions
 
 
-def get_quotes(tickers, refresh=False):
-    """{ticker: quote or None}. Never raises; cached for _ttl() seconds with in-flight request coalescing
-    so concurrent visitors asking for the same symbols share one Yahoo call (refresh=True bypasses cache)."""
+def get_quotes(tickers, refresh=False, regular_only=False):
+    """{ticker: quote or None}. Never raises; cached for _effective_ttl() seconds with in-flight request coalescing
+    so concurrent visitors asking for the same symbols share one Yahoo call (refresh=True bypasses cache).
+    Pass regular_only=True for bulk screens (Screener, Heatmap, Sectors, Home movers) that only need regular-session
+    prices so off-hours calls skip the second overnightPrice=true Yahoo pass."""
     tickers = list(dict.fromkeys(t.upper() for t in tickers if t))
     if not tickers:
         return {}
-    ttl = _ttl()
+    ttl = _effective_ttl()
+    need_ext = not regular_only
     now = time.time()
     wait_events = []
     mine = []
@@ -152,17 +161,20 @@ def get_quotes(tickers, refresh=False):
         offline_recent = _health["fail"] > _health["ok"] and now - _health["fail"] < 20
         if not offline_recent:
             for t in tickers:
-                stale = refresh or t not in _cache or now - _cache[t][0] > ttl
+                hit = _cache.get(t)
+                has_ext = bool(hit and (len(hit) < 3 or hit[2]))
+                stale = refresh or hit is None or now - hit[0] > ttl or (need_ext and not has_ext)
                 if not stale:
                     continue
-                if t in _inflight and not refresh:
-                    wait_events.append(_inflight[t])
+                ev = None if refresh else (_inflight.get((t, True)) or (_inflight.get((t, False)) if regular_only else None))
+                if ev is not None:
+                    wait_events.append(ev)
                 else:
                     mine.append(t)
             my_ev = threading.Event() if mine else None
             if my_ev is not None:
                 for t in mine:
-                    _inflight[t] = my_ev
+                    _inflight[(t, need_ext)] = my_ev
 
     if mine:
         try:
@@ -172,31 +184,34 @@ def get_quotes(tickers, refresh=False):
             # app is not offline (it used to say "Offline" and skip live prices for 20 seconds)
             _health["ok" if plain or answered else "fail"] = time.time()
             # the overnight call is only needed outside the day sessions (Yahoo reports POSTPOST/PREPRE/CLOSED
-            # there without the flag); during pre / regular / post one request is enough
+            # there without the flag) and only when the caller wants extended-hours prices
             night = {}
-            if not plain or any(q.get("marketState") not in ("PRE", "REGULAR", "POST") for q in plain.values()):
+            if need_ext and (not plain or any(q.get("marketState") not in ("PRE", "REGULAR", "POST") for q in plain.values())):
                 night = _fetch_many(list(syms.values()), True)
             done_at = time.time()
             with _lock:
                 for t, s in syms.items():
+                    p, n = plain.get(s), night.get(s)
                     try:
-                        q = _build(plain.get(s), night.get(s)) if (s in plain or s in night) else None
+                        q = _build(p, n) if (s in plain or s in night) else None
                     except Exception:
                         q = None
+                    # plain already includes pre/post extended prices during PRE/REGULAR/POST sessions
+                    entry_ext = need_ext or (p is not None and p.get("marketState") in ("PRE", "REGULAR", "POST"))
                     # failures are cached briefly too, so a dead connection does not stall every request
-                    _cache[t] = (done_at if q else done_at - ttl + 10, q)
+                    _cache[t] = (done_at if q else done_at - ttl + 10, q, entry_ext)
         finally:
             with _lock:
                 for t in mine:
-                    if _inflight.get(t) is my_ev:
-                        _inflight.pop(t, None)
+                    if _inflight.get((t, need_ext)) is my_ev:
+                        _inflight.pop((t, need_ext), None)
             my_ev.set()
 
     for ev in wait_events:
         ev.wait(timeout=15)
 
     with _lock:
-        return {t: _cache.get(t, (0, None))[1] for t in tickers}
+        return {t: _cache.get(t, (0, None, False))[1] for t in tickers}
 
 
 def get_quote(ticker, refresh=False):
@@ -205,7 +220,7 @@ def get_quote(ticker, refresh=False):
 
 def cached(ticker):
     """Quote from the cache only (no network), or None."""
-    ttl = _ttl()
+    ttl = _effective_ttl()
     with _lock:
         hit = _cache.get(ticker.upper())
     return hit[1] if hit and time.time() - hit[0] <= ttl * 4 else None

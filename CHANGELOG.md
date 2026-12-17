@@ -2,6 +2,12 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.1.2 (2026-12-17)
+
+### Improved
+- **Much faster cold loads on Home:** Markets, Biggest moves, Popular companies, Watchlist, and Portfolio cards now render immediately from stored/cached data and upgrade to live Yahoo prices in the background, and the 4 market index charts fetch in parallel instead of one by one.
+- **Faster startup & lower server load:** Bundled user settings into `/api/auth/me` to remove a blocking startup round-trip, added response gzip compression, skipped redundant off-hours Yahoo overnight passes on bulk market tables, extended quote/index cache lifetimes during closed weekend markets, batched earnings-calendar price-reaction lookups with in-memory caching, and eliminated repeated `financials` table scans in `/api/data/status`.
+
 ## 2.1.1 (2026-12-15)
 
 ### Improved

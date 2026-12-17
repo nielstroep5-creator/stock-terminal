@@ -10,6 +10,7 @@ Built on what the app already gathers, so it costs no extra data:
 
 ETFs report no results and are left out.
 """
+import bisect
 import datetime as dt
 import json
 import time
@@ -123,6 +124,43 @@ def _watched(conn, tickers, since):
     return out
 
 
+def _batch_prices(conn, table, col, keys, lo, hi):
+    """Load {key: ([dates], [closes])} in batched SQL chunks of 500 keys so price reactions never run N+1 queries."""
+    out = {}
+    uniq = list(dict.fromkeys(k for k in keys if k))
+    if not uniq:
+        return out
+    for i in range(0, len(uniq), 500):
+        chunk = uniq[i:i + 500]
+        ph = ",".join("?" * len(chunk))
+        try:
+            for k, d, c in conn.execute(
+                f"SELECT {col}, date, close FROM {table} WHERE {col} IN ({ph}) "
+                "AND date >= ? AND date <= ? AND close IS NOT NULL ORDER BY 1, 2",
+                (*chunk, lo, hi),
+            ):
+                pair = out.get(k)
+                if pair is None:
+                    out[k] = ([d], [c])
+                else:
+                    pair[0].append(d)
+                    pair[1].append(c)
+        except Exception:  # noqa: BLE001
+            return out
+    return out
+
+
+def _reaction_from_series(series, day):
+    if not series:
+        return None
+    dates, closes = series
+    i = bisect.bisect_left(dates, day) - 1
+    j = bisect.bisect_right(dates, day)
+    if i >= 0 and j < len(dates) and closes[i]:
+        return closes[j] / closes[i] - 1
+    return None
+
+
 def _reaction(conn, ticker, symbol, day):
     """Share price from the last close before the results day to the first close after it."""
     for table, col, key in (("prices", "ticker", ticker), ("pf_prices", "symbol", symbol)):
@@ -138,7 +176,7 @@ def _reaction(conn, ticker, symbol, day):
     return None
 
 
-def company(conn, ticker, symbol, e, today, times, watched):
+def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_price_map=None):
     """One company's next results and its last RESULTS reported results (newest first)."""
     tday = today.isoformat()
     day = events._day
@@ -162,7 +200,13 @@ def company(conn, ticker, symbol, e, today, times, watched):
     results = results[:RESULTS]
     for r in results:
         if not r["quarter_end"]:
-            r["reaction"] = _reaction(conn, ticker, symbol, r["date"])
+            if price_map is not None:
+                rx = _reaction_from_series(price_map.get(ticker), r["date"])
+                if rx is None and pf_price_map is not None:
+                    rx = _reaction_from_series(pf_price_map.get(symbol), r["date"])
+                r["reaction"] = rx
+            else:
+                r["reaction"] = _reaction(conn, ticker, symbol, r["date"])
     reported = [day(r["date"]) for r in results if not r["quarter_end"]]
 
     def gone(d):                                            # a date that is already out (reported today, say)
@@ -265,13 +309,42 @@ def build(conn, tickers, refresh=False, today=None, refresh_tickers=None):
     watched = _watched(conn, tickers, (today - dt.timedelta(days=2 * 366)).isoformat())
     need_fallback = [t for t in tickers if syms[t] not in data]
     fallback = _from_stored_bulk(conn, need_fallback) if need_fallback else {}
+
+    # Batch-load price series once for all tickers with reported results so we don't run N+1 queries per quarter.
+    tday = today.isoformat()
+    rx_tickers, rx_syms, min_d, max_d = [], [], None, None
+    for t in tickers:
+        e = data.get(syms[t]) or fallback.get(t)
+        if not e:
+            continue
+        ds = [r["date"] for r in (e.get("results") or [])
+              if r.get("date") and r["date"] <= tday and r.get("eps_act") is not None and not r.get("quarter_end")]
+        ds += [w["date"] for w in watched.get(t, []) if w.get("date") and w["date"] <= tday]
+        if ds:
+            ds.sort(reverse=True)
+            ds = ds[:RESULTS]
+            rx_tickers.append(t)
+            rx_syms.append(syms[t])
+            lo_t, hi_t = ds[-1], ds[0]
+            if min_d is None or lo_t < min_d:
+                min_d = lo_t
+            if max_d is None or hi_t > max_d:
+                max_d = hi_t
+    if rx_tickers and min_d and max_d:
+        lo = (events._day(min_d) - dt.timedelta(days=14)).isoformat()
+        hi = (events._day(max_d) + dt.timedelta(days=14)).isoformat()
+        price_map = _batch_prices(conn, "prices", "ticker", rx_tickers, lo, hi)
+        pf_price_map = _batch_prices(conn, "pf_prices", "symbol", rx_syms, lo, hi)
+    else:
+        price_map, pf_price_map = {}, {}
+
     out, missing = {}, []
     for t in tickers:
         e = data.get(syms[t]) or fallback.get(t)
         if not e:
             missing.append(t)
             continue
-        out[t] = company(conn, t, syms[t], e, today, times, watched)
+        out[t] = company(conn, t, syms[t], e, today, times, watched, price_map=price_map, pf_price_map=pf_price_map)
     # stale: how many are older than CACHE_HOURS (or unknown), so the page only asks again with refresh=1 when
     # that can change something (it asked twice on every open)
     return dict(today=today.isoformat(), companies=out, missing=missing, stale=0 if refresh else info["stale"])

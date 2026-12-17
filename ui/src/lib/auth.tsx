@@ -25,6 +25,7 @@ type AuthMeResponse = {
   require_login?: boolean
   user: AuthUser | null
   ai_quota: AiQuota | null
+  settings?: Record<string, unknown> | null
 }
 
 type AuthCtx = {
@@ -38,6 +39,8 @@ type AuthCtx = {
   /** True when personal features (watchlists, portfolio, alerts, tax, server settings) can be accessed. */
   canUsePersonal: boolean
   aiQuota: AiQuota | null
+  /** Settings returned alongside /api/auth/me (signed-in cloud or local mode) to avoid a second blocking startup fetch. */
+  initialSettings: Record<string, unknown> | null
   loading: boolean
   authError: string | null
   clearAuthError: () => void
@@ -138,6 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAdmin,
       canUsePersonal: !isCloud || !!user,
       aiQuota: isCloud ? (state?.ai_quota ?? null) : null,
+      initialSettings: state?.settings ?? null,
       loading,
       authError,
       clearAuthError,

@@ -143,6 +143,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       setSettings(g)
       return
     }
+    if (auth.initialSettings) {
+      const s = auth.initialSettings as Settings
+      latest.current = s
+      setSettings(s)
+      return
+    }
     let alive = true
     api
       .get<Settings>('/api/settings')
@@ -157,7 +163,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false
     }
-  }, [auth.loading, auth.isCloud, auth.user?.id, isGuest])
+  }, [auth.loading, auth.isCloud, auth.user?.id, auth.initialSettings, isGuest])
 
   const update = useCallback(async (changes: Partial<Settings>) => {
     const before = latest.current
