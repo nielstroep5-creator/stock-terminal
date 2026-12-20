@@ -17,6 +17,7 @@ import time
 from . import db, portfolio
 
 CACHE_HOURS = 20
+DELISTED_CACHE_HOURS = 7 * 24   # negative-cache delisted/unknown Yahoo symbols for 7 days
 VERSION = 3          # raise when fetch() returns more: older stored results are then fetched again
 PAST_DAYS = 183      # and the last 6 months
 AHEAD_DAYS = 92      # the calendar shows the next 3 months
@@ -43,9 +44,36 @@ def _num(v):
         return None
 
 
+def is_fresh(data, fetched, now=None):
+    """True when a stored `pf_events` entry matches VERSION and is within its TTL (7 days for delisted symbols)."""
+    if not isinstance(data, dict) or data.get("version") != VERSION or not fetched:
+        return False
+    ttl_h = DELISTED_CACHE_HOURS if data.get("delisted") else CACHE_HOURS
+    return (time.time() if now is None else now) - fetched < ttl_h * 3600
+
+
+def _is_delisted(symbol):
+    """Quick single-request check via Yahoo v7 quote before yfinance makes ~8 sequential 404/hang calls.
+    Returns False on network/parse errors so offline runs never falsely flag valid symbols."""
+    from . import quote
+    try:
+        got = quote._fetch([symbol], False)
+    except Exception:  # noqa: BLE001
+        return False
+    q = got.get(symbol)
+    if q is None:
+        return True
+    if q.get("quoteType") == "NONE":
+        return True
+    return q.get("regularMarketPrice") is None and not q.get("tradeable")
+
+
 def fetch(symbol):
     """{earnings: [dates], eps_avg, eps_low, eps_high, revenue_avg, ex_dividend, dividend_date,
     last_dividend, last_dividend_date, dividends_per_year} for one Yahoo symbol. Raises when Yahoo fails."""
+    if _is_delisted(symbol):
+        return dict(earnings=[], eps_avg=None, eps_low=None, eps_high=None, revenue_avg=None,
+                    ex_dividend=None, dividend_date=None, version=VERSION, problems=[], delisted=True)
     import yfinance as yf
     tk = yf.Ticker(symbol)
     cal = tk.calendar or {}
@@ -269,17 +297,17 @@ def _reaction(conn, symbol, day):
 
 
 def cached(conn, symbol, refresh):
-    """fetch() kept CACHE_HOURS in pf_events; the stored one when offline or refresh=False."""
+    """fetch() kept CACHE_HOURS in pf_events (7 days for delisted symbols); the stored one when offline or refresh=False."""
     row = conn.execute("SELECT data, fetched FROM pf_events WHERE symbol=?", (symbol,)).fetchone()
-    current = row and json.loads(row[0]).get("version") == VERSION
-    if row and (not refresh or (current and time.time() - row[1] < CACHE_HOURS * 3600)):
-        return json.loads(row[0])
+    stored = json.loads(row[0]) if row else None
+    if stored is not None and (not refresh or is_fresh(stored, row[1])):
+        return stored
     if not refresh:
         return None
     try:
         data = fetch(symbol)
     except Exception:  # noqa: BLE001
-        return json.loads(row[0]) if row else None
+        return stored
     conn.execute("INSERT OR REPLACE INTO pf_events VALUES (?,?,?)", (symbol, json.dumps(data), time.time()))
     conn.commit()
     return data

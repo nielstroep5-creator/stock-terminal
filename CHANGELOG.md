@@ -2,6 +2,11 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.1.4 (2026-12-20)
+
+### Fixed
+- **Delisted Yahoo symbols no longer hang event refreshes:** `events.fetch()` now checks the Yahoo v7 quote status first and immediately negative-caches delisted or non-existent tickers (such as `YNDX`) for 7 days instead of making 8 sequential 404/timeout requests that stalled background refreshes for ~60–90 seconds.
+
 ## 2.1.3 (2026-12-20)
 
 ### Fixed

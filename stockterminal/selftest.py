@@ -3109,6 +3109,19 @@ def cold_load_perf():
             finally:
                 quote._inflight.clear()
 
+            # 11. events.fetch short-circuits delisted symbols and negative-caches them for 7 days
+            import yfinance as yf
+            from . import events
+            with patch.object(quote, "_fetch", return_value={"YNDX": {"symbol": "YNDX", "quoteType": "NONE", "tradeable": False}}), \
+                 patch.object(yf, "Ticker", side_effect=AssertionError("must not call yfinance for delisted symbol")):
+                dl = events.fetch("YNDX")
+                assert dl["delisted"] is True and dl["version"] == events.VERSION, dl
+            now_wall = time.time()
+            assert events.is_fresh(dl, now_wall - 48 * 3600, now=now_wall) is True
+            assert events.is_fresh(dl, now_wall - 8 * 24 * 3600, now=now_wall) is False
+            normal_ev = {"version": events.VERSION, "earnings": [], "results": []}
+            assert events.is_fresh(normal_ev, now_wall - 48 * 3600, now=now_wall) is False
+
             db.close_read_conns()
     finally:
         quote._cache.clear()

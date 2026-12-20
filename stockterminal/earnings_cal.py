@@ -40,7 +40,7 @@ def _stored(conn, syms):
         ph = ",".join("?" * len(chunk))
         for s, raw, fetched in conn.execute(f"SELECT symbol, data, fetched FROM pf_events WHERE symbol IN ({ph})", chunk):
             d = json.loads(raw)
-            out[s] = (d, d.get("version") == events.VERSION and now - fetched < events.CACHE_HOURS * 3600)
+            out[s] = (d, events.is_fresh(d, fetched, now=now))
     return out
 
 

@@ -3806,7 +3806,7 @@ def _ticker_events(ts, refresh, days):
             row = conn.execute("SELECT data, fetched FROM pf_events WHERE symbol=?", (s,)).fetchone()
             if row:
                 d = json.loads(row[0])
-                have[t] = (d, d.get("version") == events.VERSION and time.time() - row[1] < events.CACHE_HOURS * 3600)
+                have[t] = (d, events.is_fresh(d, row[1]))
     if refresh:
         need = [t for t in ts if t not in have or not have[t][1]]
 
