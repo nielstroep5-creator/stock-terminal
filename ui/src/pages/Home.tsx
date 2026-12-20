@@ -200,7 +200,13 @@ function ComingUp({ inWeek = false }: { inWeek?: boolean }) {
   const { canUsePersonal } = useAuth()
   const nav = useNavigate()
   const stored = useQuery({ queryKey: ['coming-up'], queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up'), enabled: canUsePersonal })
-  const fresh = useQuery({ queryKey: ['coming-up', 'fresh'], queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up?refresh=1'), enabled: canUsePersonal, retry: false, staleTime: 3600e3 })
+  const fresh = useQuery({
+    queryKey: ['coming-up', 'fresh'],
+    queryFn: () => api.get<{ events: ComingEvent[] }>('/api/coming-up?refresh=1'),
+    enabled: canUsePersonal && (!!stored.data || stored.isError),
+    retry: false,
+    staleTime: 3600e3,
+  })
   if (!canUsePersonal) return inWeek ? null : <EditHint title="Coming up">Sign in to see earnings and dividend dates for your holdings and watchlists.</EditHint>
   const ev = (fresh.data ?? stored.data)?.events ?? []
   const card = (
@@ -238,7 +244,8 @@ function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
   const { canUsePersonal } = useAuth()
   const nav = useNavigate()
   const markRead = useMarkRead()
-  const q = useLatestAlerts(5)
+  // Share Topbar's AlertMenu query cache (limit=8) instead of issuing a second /api/alerts request on boot.
+  const q = useLatestAlerts(8)
   const d = q.data
   if (!canUsePersonal) return inWeek ? null : <EditHint title="Alerts">Sign in to view your latest alerts.</EditHint>
   if (!d || !d.items.length) return inWeek ? null : <EditHint title="Alerts">Your latest alerts show here as soon as there is one. Set them up on the Alerts page or with the bell on a stock.</EditHint>
@@ -253,7 +260,7 @@ function AlertsCard({ inWeek = false }: { inWeek?: boolean }) {
         </div>
       )}
       <div className="px-2 pb-1">
-        {d.items.map((i) => (
+        {d.items.slice(0, 5).map((i) => (
           <AlertRow key={i.id} i={i} compact onOpen={(x) => { if (!x.read) void markRead({ ids: [x.id] }); nav(alertLink(x) ?? '/alerts/list') }} />
         ))}
       </div>
@@ -377,7 +384,7 @@ function WatchlistBlock({ listId, editing }: { listId?: number; editing: boolean
   const wlLive = useQuery({
     queryKey: ['watchlist-rows', list?.id, 'live'],
     queryFn: () => api.get<{ rows: WlRow[] }>(`/api/watchlists/${list?.id}/rows?live=1`),
-    enabled: canUsePersonal && !!list?.tickers.length,
+    enabled: canUsePersonal && !!list?.tickers.length && (!!wlStored.data || wlStored.isError),
     refetchInterval: 60_000,
     retry: false,
   })
@@ -483,25 +490,12 @@ const FEATURED_ORDER = ['NVDA', 'AAPL', 'MSFT', 'AMZN', 'GOOGL', 'META', 'AVGO',
 
 /** Public web hero & flagship companies strip shown to logged-out visitors in cloud mode. */
 function GuestHero({ companies, loading, onSearch }: { companies?: CompanyRow[]; loading?: boolean; onSearch?: () => void }) {
-  const { oauthEnabled, signIn, openSignInPrompt } = useAuth()
-  const aiStatus = useQuery({
-    queryKey: ['ai', 'status'],
-    queryFn: () => api.get<{ connected?: boolean }>('/api/ai/status'),
-    staleTime: 60_000,
-    retry: false,
-  })
-  const etfs = useQuery({
-    queryKey: ['etfs'],
-    queryFn: () => api.get<{ ticker: string }[]>('/api/etfs'),
-    staleTime: 60_000,
-    retry: false,
-  })
-  const aiEnabled = !!aiStatus.data?.connected
+  const { oauthEnabled, aiEnabled, etfCount: authEtfCount, signIn, openSignInPrompt } = useAuth()
   const hasScreenerFlag = companies?.some((r) => r.in_screener !== undefined)
   const total = hasScreenerFlag
     ? (companies?.filter((r) => r.in_screener).length ?? 0)
     : (companies?.length ?? 0)
-  const etfCount = etfs.data?.length ?? 0
+  const etfCount = authEtfCount ?? 0
   const featured = useMemo(() => {
     const rows = companies ?? []
     if (!rows.length) return []
@@ -682,16 +676,28 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
   const tickerList = layout.blocks.filter((b) => b.kind === 'ticker').map((b) => (b as { t: string }).t).sort().join(',')
   const blockQuotes = useQuery({ queryKey: ['quotes', 'home', tickerList], queryFn: () => api.get<Record<string, Quote | null>>(`/api/quotes?tickers=${encodeURIComponent(tickerList)}`), enabled: !!tickerList, refetchInterval: 60_000, retry: false })
   const sharedQuotes = useMemo(() => ({ data: blockQuotes.data, loading: blockQuotes.isLoading }), [blockQuotes.data, blockQuotes.isLoading])
-  // Stored/cached market & company data render immediately; live Yahoo quotes upgrade in the background.
+  // Stored/cached market & company data render immediately; live Yahoo quotes upgrade only after stored data lands.
   const marketStored = useQuery({ queryKey: ['market', 'stored'], queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market?live=0'), retry: false })
-  const marketLive = useQuery({ queryKey: ['market', 'live'], queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market?live=1'), refetchInterval: 60_000, retry: false })
+  const marketLive = useQuery({
+    queryKey: ['market', 'live'],
+    queryFn: () => api.get<{ indexes: MarketIndex[] }>('/api/market?live=1'),
+    enabled: !!marketStored.data || marketStored.isError,
+    refetchInterval: 60_000,
+    retry: false,
+  })
   const market = {
     data: marketLive.data ?? marketStored.data,
     dataUpdatedAt: marketLive.data ? marketLive.dataUpdatedAt : marketStored.dataUpdatedAt,
     isError: marketLive.isError && marketStored.isError,
   }
   const companiesStored = useQuery({ queryKey: ['companies'], queryFn: () => api.get<CompanyRow[]>('/api/companies'), staleTime: 5 * 60_000, retry: false })
-  const companiesLive = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), refetchInterval: 60_000, retry: false })
+  const companiesLive = useQuery({
+    queryKey: ['companies', 'live'],
+    queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'),
+    enabled: !!companiesStored.data || companiesStored.isError,
+    refetchInterval: 60_000,
+    retry: false,
+  })
   const companies = {
     data: companiesLive.data ?? companiesStored.data,
     isLoading: !companiesLive.data && !companiesStored.data && (companiesStored.isLoading || companiesLive.isLoading),

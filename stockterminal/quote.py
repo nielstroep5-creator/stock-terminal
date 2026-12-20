@@ -18,6 +18,7 @@ SESSIONS = {"PRE": "pre", "PREPRE": "pre", "POST": "post", "POSTPOST": "post", "
 _cache = {}         # ticker -> (fetched_at, quote or None, has_ext)
 _inflight: dict[tuple[str, bool], threading.Event] = {}   # single-flight coalescing per (ticker, need_ext)
 _lock = threading.Lock()
+_yf_lock = threading.Lock()
 _data = None
 _health = {"ok": 0.0, "fail": 0.0}   # when Yahoo last answered / last gave no answer (top bar: live or offline)
 
@@ -41,8 +42,10 @@ def status():
 def _yf():
     global _data
     if _data is None:
-        from yfinance.data import YfData   # shares yfinance's cookie + crumb handling
-        _data = YfData(session=None)
+        with _yf_lock:
+            if _data is None:
+                from yfinance.data import YfData   # shares yfinance's cookie + crumb handling
+                _data = YfData(session=None)
     return _data
 
 
@@ -207,8 +210,13 @@ def get_quotes(tickers, refresh=False, regular_only=False):
                         _inflight.pop((t, need_ext), None)
             my_ev.set()
 
-    for ev in wait_events:
-        ev.wait(timeout=15)
+    if wait_events:
+        deadline = time.monotonic() + 15.0
+        for ev in dict.fromkeys(wait_events):
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            ev.wait(timeout=rem)
 
     with _lock:
         return {t: _cache.get(t, (0, None, False))[1] for t in tickers}

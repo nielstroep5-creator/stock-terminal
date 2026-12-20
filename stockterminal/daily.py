@@ -269,10 +269,14 @@ def _run(argv):
                     finally:
                         uconn.close()
 
-    # Refresh persisted Screener/Sectors snapshot so pages open immediately after the daily update
+    # Refresh persisted Screener/Sectors snapshot & cached filings date so pages open immediately after the daily update
     s = time.time()
     try:
         from . import db as _db, screener
+        latest_f = conn.execute("SELECT MAX(filing_date) FROM filings").fetchone()[0] \
+            or conn.execute("SELECT MAX(filed) FROM financials").fetchone()[0]
+        if latest_f:
+            _db.set_meta(conn, "latest_filings_date", latest_f)
         _db.bump_data_version(conn, tickers if argv else None, bump_screener=(not argv))
         rows = screener.refresh_snapshot(conn)
         say(f"screener snapshot: {len(rows)} companies saved ({time.time() - s:.1f}s)")

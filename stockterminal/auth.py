@@ -310,19 +310,61 @@ def _new_user_id() -> str:
     return "u_" + secrets.token_urlsafe(16).replace("-", "a").replace("_", "b")[:20]
 
 
+_auth_init_lock = threading.Lock()
+_inited_users_db: set[tuple] = set()
+
+_sess_lock = threading.Lock()
+_sess_cache: dict[tuple[str, str], tuple[float, dict, float, float]] = {}  # (db_str, th) -> (until_mono, user, last_seen, expires_at)
+_SESS_CACHE_TTL = 60.0
+_SESS_CACHE_MAX = 1000
+
+_slide_lock = threading.Lock()
+_slide_recent: dict[str, float] = {}
+
+
+def clear_session_cache() -> None:
+    """Clear in-memory session and users.db init caches (useful for tests or DB swaps)."""
+    with _sess_lock:
+        _sess_cache.clear()
+    with _slide_lock:
+        _slide_recent.clear()
+    with _auth_init_lock:
+        _inited_users_db.clear()
+
+
+def _users_db_ident(p: Path) -> tuple[bool, tuple]:
+    try:
+        st = p.stat()
+        ident = (str(p.resolve()), st.st_dev, st.st_ino)
+        if st.st_size <= 0:
+            return False, ident
+    except OSError:
+        return False, (str(p), None, None)
+    with _auth_init_lock:
+        return ident in _inited_users_db, ident
+
+
 def connect(path: Path | None = None) -> sqlite3.Connection:
     p = Path(path) if path is not None else USERS_DB_PATH
     p.parent.mkdir(parents=True, exist_ok=True)
+    ready, _ = _users_db_ident(p)
     conn = sqlite3.connect(p, timeout=30)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")
-    conn.executescript(USERS_SCHEMA)
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
+    if not ready:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(USERS_SCHEMA)
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
+        _, ident = _users_db_ident(p)
+        if ident[2] is not None:
+            with _auth_init_lock:
+                if len(_inited_users_db) > 64:
+                    _inited_users_db.clear()
+                _inited_users_db.add(ident)
     return conn
 
 
@@ -382,6 +424,10 @@ def ensure_user(
                 (google_sub, em, next_name, next_avatar, next_role, now, uid),
             )
             conn.commit()
+            with _sess_lock:
+                stale_keys = [k for k, v in _sess_cache.items() if v[1].get("id") == uid]
+                for k in stale_keys:
+                    _sess_cache.pop(k, None)
             updated = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
             return _public_user(updated)
 
@@ -417,15 +463,50 @@ def create_session(user_id: str, user_agent: str = "", ttl_days: int = SESSION_T
         conn.close()
 
 
+def _sess_cache_key(p: Path, th: str) -> tuple[str, str]:
+    try:
+        st = p.stat()
+        return (f"{p.resolve()}:{st.st_dev}:{st.st_ino}", th)
+    except OSError:
+        return (str(p), th)
+
+
+def get_session_user_cached(raw_token: str | None, path: Path | None = None) -> tuple[bool, dict | None]:
+    """Check only the in-memory session cache (zero disk/SQLite I/O). Returns (hit, user_dict_or_none)."""
+    if not raw_token or len(raw_token) < 16 or len(raw_token) > 256:
+        return True, None
+    p = Path(path) if path is not None else USERS_DB_PATH
+    th = _sha256_hex(raw_token)
+    ck = _sess_cache_key(p, th)
+    now_mono = time.monotonic()
+    now_wall = time.time()
+    with _sess_lock:
+        hit = _sess_cache.get(ck)
+        if hit is None:
+            return False, None
+        until_mono, user, last_seen, expires_at = hit
+        if now_mono >= until_mono or now_wall >= expires_at or (now_wall - last_seen) > SESSION_SLIDE_SECONDS:
+            _sess_cache.pop(ck, None)
+            return False, None
+    if user["email"] in admin_emails() and user["role"] != "admin":
+        return False, None
+    return True, dict(user)
+
+
 def get_session_user(raw_token: str | None, path: Path | None = None) -> dict | None:
-    """Resolve an opaque session cookie to its user dict, or None if missing/invalid/expired."""
+    """Resolve an opaque session cookie to its user dict, or None if missing/invalid/expired.
+    Uses a bounded 60 s RAM cache and coalesces 24 h sliding expiry updates to avoid write storms."""
     if not raw_token or len(raw_token) < 16 or len(raw_token) > 256:
         return None
-    th = _sha256_hex(raw_token)
-    now = time.time()
     p = Path(path) if path is not None else USERS_DB_PATH
+    cached_hit, cached_user = get_session_user_cached(raw_token, path=p)
+    if cached_hit:
+        return cached_user
     if not p.exists():
         return None
+    th = _sha256_hex(raw_token)
+    ck = _sess_cache_key(p, th)
+    now = time.time()
     conn = connect(p)
     try:
         row = conn.execute(
@@ -436,19 +517,39 @@ def get_session_user(raw_token: str | None, path: Path | None = None) -> dict | 
         ).fetchone()
         if not row:
             return None
-        if now - float(row["last_seen"] or 0) > SESSION_SLIDE_SECONDS:
-            conn.execute(
-                "UPDATE sessions SET last_seen=?, expires_at=? WHERE token_hash=?",
-                (now, now + SESSION_TTL_DAYS * 86400, th),
-            )
-            conn.commit()
+        last_seen = float(row["last_seen"] or 0)
+        expires_at = float(row["expires_at"] or 0)
+        if now - last_seen > SESSION_SLIDE_SECONDS:
+            do_slide = False
+            with _slide_lock:
+                if now - _slide_recent.get(th, 0.0) > SESSION_SLIDE_SECONDS:
+                    _slide_recent[th] = now
+                    do_slide = True
+            if do_slide:
+                new_exp = now + SESSION_TTL_DAYS * 86400
+                conn.execute(
+                    "UPDATE sessions SET last_seen=?, expires_at=? WHERE token_hash=?",
+                    (now, new_exp, th),
+                )
+                conn.commit()
+                last_seen = now
+                expires_at = new_exp
         user = _public_user(row)
         # Re-check admin promotion from env dynamically
         if user["email"] in admin_emails() and user["role"] != "admin":
             conn.execute("UPDATE users SET role='admin' WHERE id=?", (user["id"],))
             conn.commit()
             user["role"] = "admin"
-        return user
+        with _sess_lock:
+            if len(_sess_cache) >= _SESS_CACHE_MAX:
+                now_m = time.monotonic()
+                expired = [k for k, v in _sess_cache.items() if now_m >= v[0]]
+                for k in expired:
+                    _sess_cache.pop(k, None)
+                if len(_sess_cache) >= _SESS_CACHE_MAX:
+                    _sess_cache.pop(next(iter(_sess_cache)), None)
+            _sess_cache[ck] = (time.monotonic() + _SESS_CACHE_TTL, dict(user), last_seen, expires_at)
+        return dict(user)
     finally:
         conn.close()
 
@@ -457,11 +558,17 @@ def delete_session(raw_token: str | None, path: Path | None = None) -> None:
     if not raw_token:
         return
     p = Path(path) if path is not None else USERS_DB_PATH
+    th = _sha256_hex(raw_token)
+    ck = _sess_cache_key(p, th)
+    with _sess_lock:
+        _sess_cache.pop(ck, None)
+    with _slide_lock:
+        _slide_recent.pop(th, None)
     if not p.exists():
         return
     conn = connect(p)
     try:
-        conn.execute("DELETE FROM sessions WHERE token_hash=?", (_sha256_hex(raw_token),))
+        conn.execute("DELETE FROM sessions WHERE token_hash=?", (th,))
         conn.commit()
     finally:
         conn.close()

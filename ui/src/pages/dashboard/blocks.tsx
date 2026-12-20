@@ -73,8 +73,13 @@ export function TickerBlock({ t, name, etf, range, onRange }: { t: string; name?
   const shared = useContext(HomeQuotes)
   const own = useQuery({ queryKey: ['quotes', t], queryFn: () => api.get<Record<string, Quote | null>>(`/api/quotes?tickers=${encodeURIComponent(t)}`), refetchInterval: 60_000, retry: false, enabled: !shared })
   const live = shared ?? { data: own.data, loading: own.isLoading }
-  // the same list Home already asks for (one request for every block)
-  const companies = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), enabled: !etf, refetchInterval: 60_000, retry: false })
+  // Stored list first (shares Home's cache), upgrade to live quotes once stored resolves
+  const companiesStored = useQuery({ queryKey: ['companies'], queryFn: () => api.get<CompanyRow[]>('/api/companies'), enabled: !etf, staleTime: 5 * 60_000, retry: false })
+  const companiesLive = useQuery({ queryKey: ['companies', 'live'], queryFn: () => api.get<CompanyRow[]>('/api/companies?live=1'), enabled: !etf && (!!companiesStored.data || companiesStored.isError), refetchInterval: 60_000, retry: false })
+  const companies = {
+    data: companiesLive.data ?? companiesStored.data,
+    isLoading: !companiesLive.data && !companiesStored.data && (companiesStored.isLoading || companiesLive.isLoading),
+  }
   const row = companies.data?.find((r) => r.ticker === t)
   const p = px.data
   const n = p?.close.length ?? 0

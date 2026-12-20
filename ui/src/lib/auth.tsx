@@ -23,6 +23,8 @@ type AuthMeResponse = {
   oauth_enabled: boolean
   invite_only: boolean
   require_login?: boolean
+  ai_enabled?: boolean
+  etf_count?: number | null
   user: AuthUser | null
   ai_quota: AiQuota | null
   settings?: Record<string, unknown> | null
@@ -34,6 +36,8 @@ type AuthCtx = {
   oauthEnabled: boolean
   inviteOnly: boolean
   requireLogin: boolean
+  aiEnabled: boolean
+  etfCount: number | null
   user: AuthUser | null
   isAdmin: boolean
   /** True when personal features (watchlists, portfolio, alerts, tax, server settings) can be accessed. */
@@ -137,6 +141,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       oauthEnabled: !!state?.oauth_enabled,
       inviteOnly: !!state?.invite_only,
       requireLogin: isCloud && !!state?.require_login,
+      aiEnabled: !!state?.ai_enabled,
+      etfCount: typeof state?.etf_count === 'number' ? state.etf_count : null,
       user,
       isAdmin,
       canUsePersonal: !isCloud || !!user,

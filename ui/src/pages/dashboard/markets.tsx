@@ -121,9 +121,9 @@ const SESSION = {
 /** The companies reporting in the coming 7 days, biggest first per day: session icon, countdown, market cap. */
 export function EarningsWeek({ companies }: { companies?: CompanyRow[] }) {
   const nav = useNavigate()
-  const url = '/api/earnings-calendar?scope=all'
-  // the same stored answer as the Earnings page (one request for both)
-  const q = useQuery({ queryKey: ['earnings-cal', 'all', 'stored'], queryFn: () => api.get<Cal>(url) })
+  const url = '/api/earnings-calendar?scope=all&lite=1'
+  // Lightweight upcoming-only request (skips 2-year price reaction reads on Home)
+  const q = useQuery({ queryKey: ['earnings-cal', 'all', 'lite'], queryFn: () => api.get<Cal>(url) })
   const caps = useMemo(() => new Map((companies ?? []).map((r) => [r.ticker, r.market_cap ?? null])), [companies])
   const today = q.data?.today
   const rows = useMemo(() => {

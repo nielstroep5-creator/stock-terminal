@@ -158,7 +158,7 @@ export function Sidebar({ mobileOpen = false, onMobileClose, onSearch }: { mobil
     if (mobileOpen) closeRef.current?.focus()
   }, [mobileOpen])
 
-  const about = useQuery({ queryKey: ['about-data'], queryFn: () => api.get<{ kind: string }>('/api/about'), staleTime: Infinity })
+  const about = useQuery({ queryKey: ['about-data'], queryFn: () => api.get<{ kind: string }>('/api/about'), enabled: !isCloud, staleTime: Infinity })
   const testCopy = about.data?.kind === 'test copy'
   // a stock or ETF page: the drawer says which one you are in
   const here = pathname.match(/^\/(stock|etf)\/([^/]+)/)

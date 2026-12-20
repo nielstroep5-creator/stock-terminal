@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+import anyio
 import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
@@ -175,17 +176,18 @@ async def only_this_app(request: Request, call_next):
                 if ref_h not in allowed or (host_h and ref_h != host_h):
                     return Response("Referer mismatch.", status_code=403)
 
+    path = request.url.path
     user = None
-    if cloud:
+    if cloud and not path.startswith("/static/"):
         raw_tok = request.cookies.get(auth.SESSION_COOKIE)
         if raw_tok:
             try:
-                user = auth.get_session_user(raw_tok)
+                hit, user = auth.get_session_user_cached(raw_tok)
+                if not hit:
+                    user = await anyio.to_thread.run_sync(auth.get_session_user, raw_tok)
             except Exception:  # noqa: BLE001
                 user = None
     request.state.user = user
-
-    path = request.url.path
     if cloud and auth.require_login() and user is None:
         if path.startswith("/api/") and path != "/api/health" and not path.startswith("/api/auth/"):
             from fastapi.responses import JSONResponse
@@ -270,12 +272,16 @@ def auth_me(request: Request):
     user = _current_user(request) if cloud else None
     ai_enabled = bool(ai.status().get("connected"))
     quota = auth.ai_quota_status(user["id"], user["role"]) if (cloud and user and ai_enabled) else None
+    etf_count = _meta_cached("etf_count", lambda: (
+        q("SELECT COUNT(*) AS n FROM etfs")[0]["n"]
+    ))
     payload = {
         "mode": config.app_mode(),
         "oauth_enabled": auth.oauth_configured() if cloud else False,
         "invite_only": auth.invite_only() if cloud else False,
         "require_login": auth.require_login() if cloud else False,
         "ai_enabled": ai_enabled,
+        "etf_count": etf_count,
         "user": user,
         "ai_quota": quota,
         "settings": settings.read() if ((not cloud) or (user is not None)) else None,
@@ -1060,6 +1066,7 @@ def live_valuation(row, price):
 _snap_mem: dict[str, tuple[int, dict]] = {}
 _snap_mem_dv: int = -1
 _snap_lock = threading.Lock()
+_snap_inflight: dict[str, threading.Event] = {}
 _snap_bg: set[str] = set()
 _meta_cache: dict[tuple, object] = {}
 
@@ -1317,18 +1324,53 @@ def _get_company_snapshots(tickers: list[str]) -> dict[str, dict]:
         missing = [t for t in missing if t not in found]
 
     if missing:
-        to_save = {}
-        for t in missing:
-            snap = _build_company_snapshot(t)
-            out[t] = snap
-            info = snap["info"]
-            if info.get("has_financials") or info.get("is_etf") or info.get("has_prices"):
-                to_save[t] = snap
+        wait_events = []
+        mine = []
+        with _snap_lock:
+            for t in missing:
+                ev = _snap_inflight.get(t)
+                if ev is not None:
+                    wait_events.append(ev)
+                else:
+                    mine.append(t)
+            my_ev = threading.Event() if mine else None
+            if my_ev is not None:
+                for t in mine:
+                    _snap_inflight[t] = my_ev
+        if mine:
+            try:
+                to_save = {}
+                for t in mine:
+                    snap = _build_company_snapshot(t)
+                    out[t] = snap
+                    info = snap["info"]
+                    if info.get("has_financials") or info.get("is_etf") or info.get("has_prices"):
+                        to_save[t] = snap
+                        with _snap_lock:
+                            if len(_snap_mem) > 800:
+                                _snap_mem.clear()
+                            _snap_mem[t] = (sver, snap)
+                _save_company_snapshots(to_save, sver)
+            finally:
                 with _snap_lock:
-                    if len(_snap_mem) > 800:
-                        _snap_mem.clear()
-                    _snap_mem[t] = (sver, snap)
-        _save_company_snapshots(to_save, sver)
+                    for t in mine:
+                        if _snap_inflight.get(t) is my_ev:
+                            _snap_inflight.pop(t, None)
+                my_ev.set()
+        if wait_events:
+            deadline = time.monotonic() + 30.0
+            for ev in dict.fromkeys(wait_events):
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                ev.wait(timeout=rem)
+            with _snap_lock:
+                for t in missing:
+                    if t not in out and t in _snap_mem:
+                        out[t] = _snap_mem[t][1]
+            still = [t for t in missing if t not in out]
+            for t in still:
+                out[t] = _build_company_snapshot(t)
 
     if stale:
         _refresh_company_snapshots_bg(stale, sver)
@@ -1872,48 +1914,92 @@ def intraday_chart(symbol: str, request: Request, range: str = "1D", raw: int = 
 
 
 _companies_lock = threading.Lock()
+_companies_inflight: dict[tuple, threading.Event] = {}
 _companies_cache: dict = {"stamp": None, "rows": None}
 
 
 def _companies_base():
-    """Stored company list with last-session close, market cap, P/E, and stored daily change; cached per data_version."""
+    """Stored company list with last-session close, market cap, P/E, and stored daily change; cached per data_version
+    with single-flight coalescing. Built from `screener.rows()` first to avoid full `financials` index scans."""
     stamp = (str(DB_PATH), db.data_version(path=DB_PATH))
     with _companies_lock:
         if _companies_cache["stamp"] == stamp and _companies_cache["rows"] is not None:
             return _companies_cache["rows"]
-    rows = q("""SELECT c.ticker, COALESCE(c.display_name, c.name) AS name, c.sector, v.close, v.market_cap, v.pe_ttm, v.date,
-                (c.ticker IS NOT NULL AND c.cik IN (SELECT DISTINCT cik FROM financials)) AS in_screener
-                FROM companies c LEFT JOIN valuation_daily v ON v.ticker=c.ticker
-                AND v.date=(SELECT MAX(date) FROM valuation_daily WHERE ticker=c.ticker)
-                ORDER BY v.market_cap DESC""")
-    snap_changes: dict[str, float | None] = {}
-    with screener._lock:
-        srows = screener._cache["rows"]
-    if srows is None:
-        try:
-            srows, _ = screener.load_snapshot()
-        except Exception:  # noqa: BLE001
-            srows = None
-    if srows:
-        snap_changes = {r["ticker"]: r.get("change") for r in srows if r.get("ticker")}
-    missing_change = []
-    for r in rows:
-        r["name"] = db.readable_name(r["name"])
-        t = r.get("ticker")
-        if t and t in snap_changes:
-            r["change"] = snap_changes[t]
-        elif t:
-            missing_change.append(r)
-    if missing_change:
+        ev = _companies_inflight.get(stamp)
+        if ev is None:
+            ev = threading.Event()
+            _companies_inflight[stamp] = ev
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        ev.wait(timeout=30.0)
+        with _companies_lock:
+            if _companies_cache["stamp"] == stamp and _companies_cache["rows"] is not None:
+                return _companies_cache["rows"]
+    try:
+        srows = screener.rows() or []
+        smap = {r["ticker"]: r for r in srows if r.get("ticker")}
+        rows = []
         with db.read_conn(DB_PATH) as conn:
-            for r in missing_change:
-                two = conn.execute("SELECT close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 2",
-                                   (r["ticker"],)).fetchall()
-                if len(two) == 2 and two[0][0] and two[1][0]:
-                    r["change"] = two[0][0] / two[1][0] - 1
-    with _companies_lock:
-        _companies_cache.update(stamp=stamp, rows=rows)
-    return rows
+            co_rows = conn.execute(
+                "SELECT cik, ticker, COALESCE(display_name, name) AS name, sector FROM companies"
+            ).fetchall()
+            for r in co_rows:
+                cik, t, raw_name, sector = r[0], r[1], r[2], r[3]
+                if t and t in smap:
+                    sr = smap[t]
+                    rows.append(dict(
+                        ticker=t,
+                        name=sr.get("name") or db.readable_name(raw_name),
+                        sector=sr.get("sector") or sector,
+                        close=sr.get("price"),
+                        market_cap=sr.get("market_cap"),
+                        pe_ttm=sr.get("pe"),
+                        date=sr.get("as_of"),
+                        in_screener=1,
+                        change=sr.get("change"),
+                    ))
+                    continue
+                in_scr = 0
+                if t:
+                    in_scr = 1 if conn.execute(
+                        "SELECT 1 FROM financials WHERE cik=? LIMIT 1", (cik,)
+                    ).fetchone() else 0
+                v = conn.execute(
+                    "SELECT close, market_cap, pe_ttm, date FROM valuation_daily "
+                    "WHERE ticker=? ORDER BY date DESC LIMIT 1",
+                    (t,),
+                ).fetchone() if t else None
+                change = None
+                if t:
+                    two = conn.execute(
+                        "SELECT close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 2",
+                        (t,),
+                    ).fetchall()
+                    if len(two) == 2 and two[0][0] and two[1][0]:
+                        change = two[0][0] / two[1][0] - 1
+                rows.append(dict(
+                    ticker=t,
+                    name=db.readable_name(raw_name),
+                    sector=sector,
+                    close=v[0] if v else None,
+                    market_cap=v[1] if v else None,
+                    pe_ttm=v[2] if v else None,
+                    date=v[3] if v else None,
+                    in_screener=in_scr,
+                    change=change,
+                ))
+        rows.sort(key=lambda x: (x["market_cap"] is None, -(x["market_cap"] or 0)))
+        with _companies_lock:
+            _companies_cache.update(stamp=stamp, rows=rows)
+        return rows
+    finally:
+        if owner:
+            with _companies_lock:
+                if _companies_inflight.get(stamp) is ev:
+                    _companies_inflight.pop(stamp, None)
+            ev.set()
 
 
 @app.get("/api/companies")
@@ -2425,17 +2511,32 @@ def reveal(payload: dict):
 
 
 # ---------------------------------------------------------------- screener (see stockterminal/screener.py)
+def _warm_all_caches():
+    """Load read-heavy shared caches into RAM from DB snapshots so visitors never hit cold I/O."""
+    from .. import heatmap
+    for fn in (screener.rows, _companies_base, _ticker_rows, heatmap.members, _refresh_fresh_status):
+        try:
+            fn()
+        except Exception:  # noqa: BLE001  an empty or odd database only means the page builds it when opened
+            pass
+
+
 def _screener_warm():
-    time.sleep(2)
-    try:
-        _ticker_rows()
-    except Exception:  # noqa: BLE001
-        pass
-    time.sleep(6)                     # after the first page has loaded: the Screener then opens instantly
-    try:
-        screener.rows()
-    except Exception:  # noqa: BLE001  an empty or odd database only means the page builds it when opened
-        pass
+    time.sleep(1)
+    _warm_all_caches()
+    if os.environ.get("STOCKTERMINAL_SELFTEST"):
+        return
+    last_dv = db.data_version(path=DB_PATH)
+    # Quietly watch data_version every 5 min so post-daily-update reloads warm RAM before visitors arrive.
+    while True:
+        time.sleep(300)
+        try:
+            cur_dv = db.data_version(path=DB_PATH)
+            if cur_dv != last_dv:
+                last_dv = cur_dv
+                _warm_all_caches()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @app.on_event("startup")
@@ -2667,23 +2768,36 @@ def get_settings():
     return settings.read()
 
 
-@app.get("/api/about")
-def about():
-    """Settings > About: the app version (stockterminal/__init__.py) and, in a git copy, the exact commit."""
-    from .. import __version__
-    commit = None
+_git_commit_cache: dict = {"checked": False, "value": None}
+_git_commit_lock = threading.Lock()
+
+
+def _cached_git_commit():
+    with _git_commit_lock:
+        if _git_commit_cache["checked"]:
+            return _git_commit_cache["value"]
+    val = None
     try:
         r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
                            timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if r.returncode == 0:
-            commit = r.stdout.strip() or None
+            val = r.stdout.strip() or None
     except Exception:  # noqa: BLE001 - no git: the version alone is enough
-        pass
+        val = None
+    with _git_commit_lock:
+        _git_commit_cache.update(checked=True, value=val)
+    return val
+
+
+@app.get("/api/about")
+def about():
+    """Settings > About: the app version (stockterminal/__init__.py) and, in a git copy, the exact commit."""
+    from .. import __version__
     from ..config import FROZEN
     from ..datasetup import last_import
     cloud = config.is_cloud()
     kind = "installed app" if FROZEN else ("cloud server" if cloud else "test copy")
-    return dict(version=__version__, commit=commit, data_dir="" if cloud else str(DATA_DIR),
+    return dict(version=__version__, commit=_cached_git_commit(), data_dir="" if cloud else str(DATA_DIR),
                 imported=None if cloud else last_import(), kind=kind, mode=config.app_mode(),
                 window=close_window is not None)
 
@@ -2763,7 +2877,86 @@ pick_path = None      # set by app/__main__.py: opens the window's own folder / 
 
 
 _fresh_lock = threading.Lock()
+_fresh_inflight: dict[tuple, threading.Event] = {}
+_fresh_bg_running = False
 _fresh = {"stamp": None, "prices": None, "filings": None}
+
+
+def _backfill_filings_date_bg(target_path: Path):
+    global _fresh_bg_running
+    with _fresh_lock:
+        if _fresh_bg_running:
+            return
+        _fresh_bg_running = True
+
+    def _worker():
+        global _fresh_bg_running
+        try:
+            with db.read_conn(target_path) as conn:
+                fdate = conn.execute("SELECT MAX(filing_date) FROM filings").fetchone()[0] \
+                    or conn.execute("SELECT MAX(filed) FROM financials").fetchone()[0]
+            if fdate:
+                with _fresh_lock:
+                    _fresh["filings"] = fdate
+                try:
+                    wconn = db.connect(with_raw=False)
+                    try:
+                        db.ensure_snapshot_tables(wconn)
+                        db.set_meta(wconn, "latest_filings_date", fdate)
+                    finally:
+                        wconn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            with _fresh_lock:
+                _fresh_bg_running = False
+
+    threading.Thread(target=_worker, daemon=True, name="filings-date-backfill").start()
+
+
+def _refresh_fresh_status():
+    stamp = (str(DB_PATH), db.data_version(path=DB_PATH))
+    with _fresh_lock:
+        if _fresh["stamp"] == stamp:
+            return _fresh["prices"], _fresh["filings"]
+        ev = _fresh_inflight.get(stamp)
+        if ev is None:
+            ev = threading.Event()
+            _fresh_inflight[stamp] = ev
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        ev.wait(timeout=15.0)
+        with _fresh_lock:
+            return _fresh["prices"], _fresh["filings"]
+    try:
+        with db.read_conn(DB_PATH) as conn:
+            prices_date = conn.execute("SELECT MAX(date) FROM prices WHERE ticker IN ('SPY','AAPL','MSFT')").fetchone()[0] \
+                or conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+            filings_date = db.get_meta("latest_filings_date", conn=conn)
+            if not filings_date:
+                n_cos = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
+                if n_cos <= 50:
+                    filings_date = conn.execute("SELECT MAX(filing_date) FROM filings").fetchone()[0] \
+                        or conn.execute("SELECT MAX(filed) FROM financials").fetchone()[0]
+                else:
+                    with _fresh_lock:
+                        filings_date = _fresh["filings"]
+                    if not filings_date:
+                        row = conn.execute("SELECT MAX(substr(updated_at, 1, 10)) FROM companies").fetchone()
+                        filings_date = row[0] if row else None
+                    _backfill_filings_date_bg(DB_PATH)
+        with _fresh_lock:
+            _fresh.update(stamp=stamp, prices=prices_date, filings=filings_date)
+        return prices_date, filings_date
+    finally:
+        with _fresh_lock:
+            if _fresh_inflight.get(stamp) is ev:
+                _fresh_inflight.pop(stamp, None)
+        ev.set()
 
 
 @app.get("/api/data/status")
@@ -2771,18 +2964,7 @@ def data_status():
     """Top bar: how fresh the numbers are (newest stored daily close, Yahoo live or offline) and the progress
     of a ratio recalculation that runs in the background after a starter pack or an app update."""
     from .. import metrics
-    stamp = (str(DB_PATH), db.data_version(path=DB_PATH))
-    with _fresh_lock:
-        hit = _fresh["stamp"] == stamp
-        prices_date, filings_date = _fresh["prices"], _fresh["filings"]
-    if not hit:
-        with db.read_conn(DB_PATH) as conn:
-            prices_date = conn.execute("SELECT MAX(date) FROM prices WHERE ticker IN ('SPY','AAPL','MSFT')").fetchone()[0] \
-                or conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
-            filings_date = conn.execute("SELECT MAX(filing_date) FROM filings").fetchone()[0] \
-                or conn.execute("SELECT MAX(filed) FROM financials").fetchone()[0]
-        with _fresh_lock:
-            _fresh.update(stamp=stamp, prices=prices_date, filings=filings_date)
+    prices_date, filings_date = _refresh_fresh_status()
     r = metrics.RECALC
     return dict(prices_date=prices_date, filings_date=filings_date, quotes=quote.status(),
                 recalc=dict(done=r["done"], total=r["total"]) if r["total"] else None)
@@ -3347,11 +3529,11 @@ def wl_reorder(list_id: int, payload: dict, _user: dict | None = Depends(_requir
 WL_RETURNS = (("r_1w", 7), ("r_1m", 30), ("r_3m", 91), ("r_6m", 182), ("r_1y", 365))
 
 
-def _wl_history(tickers):
-    """{ticker: [(date, close)]} for the last ~13 months, one query."""
+def _wl_history(tickers, days=400):
+    """{ticker: [(date, close)]} for the last `days` calendar days, one query."""
     if not tickers:
         return {}
-    since = (dt.date.today() - dt.timedelta(days=400)).isoformat()
+    since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
     out = {}
     ph = ",".join("?" * len(tickers))
     for r in q(f"SELECT ticker, date, close FROM prices WHERE ticker IN ({ph}) AND date>=? AND close IS NOT NULL "
@@ -3417,18 +3599,151 @@ def _wl_row(t, item, info, hist, etf_row, name_of):
     return row
 
 
+def _wl_row_from_screener(t, item, sr, hist, name_of, qt):
+    r = sr
+    rp = regular_price(qt) if qt else None
+    if rp:
+        r = screener.reprice(sr, rp[0], qt["regular"].get("change_pct"), rp[2], rp[1])
+    price = r.get("price")
+    live_now = bool(r.get("live"))
+    change = r.get("change")
+    ed = r.get("earnings_date")
+    if ed and ed < dt.date.today().isoformat():
+        ed = None
+    row = dict(
+        ticker=t,
+        name=r.get("name") or name_of.get(t) or t,
+        etf=False,
+        loaded=True,
+        price=price,
+        price_live=live_now,
+        change=change,
+        extended=(qt or {}).get("extended"),
+        market_state=(qt or {}).get("market_state"),
+        market_cap=r.get("market_cap"),
+        pe=r.get("pe"),
+        ps=r.get("ps"),
+        pfcf=r.get("pfcf"),
+        pocf=r.get("pocf"),
+        ev_ebitda=r.get("ev_ebitda"),
+        fcf_yield=r.get("fcf_yield"),
+        div_yield=r.get("div_yield"),
+        assets=None,
+        expense_ratio=None,
+        fwd_pe=r.get("fwd_pe"),
+        target_upside=r.get("target_upside"),
+        target=r.get("target"),
+        rating=r.get("rating"),
+        earnings_date=ed,
+        rev_growth=r.get("revenue_yoy"),
+        eps_growth=r.get("eps_diluted_yoy"),
+        net_margin=r.get("net_margin"),
+        sector=r.get("sector"),
+        r_1w=r.get("r_1w"),
+        r_1m=r.get("r_1m"),
+        r_3m=r.get("r_3m"),
+        r_6m=r.get("r_6m"),
+        r_ytd=r.get("r_ytd"),
+        r_1y=r.get("r_1y"),
+        from_high=r.get("from_high"),
+        **{k: item[k] for k in ("added", "added_price", "buy_below", "note", "position")},
+    )
+    b = r.get("_bases") or {}
+    if b.get("lo") is not None:
+        row["low_52w"] = min(b["lo"], price) if price else b["lo"]
+    if b.get("hi") is not None:
+        row["high_52w"] = max(b["hi"], price) if price else b["hi"]
+    if hist and price:
+        today = dt.date.today() if live_now else dt.date.fromisoformat(hist[-1][0])
+        spark = [c for d, c in hist if d >= (today - dt.timedelta(days=91)).isoformat()]
+        step = max(1, len(spark) // 60)
+        row["spark"] = spark[::step] + ([price] if spark else [])
+    if price and item["added_price"]:
+        row["since_added"] = price / item["added_price"] - 1
+    if price and item["buy_below"]:
+        row["to_buy"] = price / item["buy_below"] - 1
+    return row
+
+
+def _wl_row_from_etf(t, item, etf_row, hist, name_of, qt):
+    rp = regular_price(qt) if qt else None
+    price = rp[0] if rp else (hist[-1][1] if hist else None)
+    live_now = bool(rp[2]) if rp else False
+    change = qt["regular"].get("change_pct") if rp else (
+        (hist[-1][1] / hist[-2][1] - 1) if hist and len(hist) > 1 and hist[-2][1] else None
+    )
+    row = dict(
+        ticker=t,
+        name=etf_row.get("name") or name_of.get(t) or t,
+        etf=True,
+        loaded=bool(hist),
+        price=price,
+        price_live=live_now,
+        change=change,
+        extended=(qt or {}).get("extended"),
+        market_state=(qt or {}).get("market_state"),
+        market_cap=None,
+        pe=None,
+        ps=None,
+        pfcf=None,
+        pocf=None,
+        ev_ebitda=None,
+        fcf_yield=None,
+        div_yield=etf_row.get("yield_"),
+        assets=etf_row.get("total_assets"),
+        expense_ratio=etf_row.get("expense_ratio"),
+        fwd_pe=None,
+        target_upside=None,
+        target=None,
+        rating=None,
+        earnings_date=None,
+        rev_growth=None,
+        eps_growth=None,
+        net_margin=None,
+        sector=etf_row.get("category"),
+        **{k: item[k] for k in ("added", "added_price", "buy_below", "note", "position")},
+    )
+    if hist and price:
+        today = dt.date.today() if live_now else dt.date.fromisoformat(hist[-1][0])
+        for k, days in WL_RETURNS:
+            base = _close_on(hist, (today - dt.timedelta(days=days)).isoformat())
+            row[k] = price / base - 1 if base else None
+        base = _close_on(hist, f"{today.year - 1}-12-31")
+        row["r_ytd"] = price / base - 1 if base else None
+        lo, hi = min(c for _, c in hist[-252:]), max(c for _, c in hist[-252:])
+        row["low_52w"], row["high_52w"] = min(lo, price), max(hi, price)
+        row["from_high"] = price / row["high_52w"] - 1 if row["high_52w"] else None
+        spark = [c for d, c in hist if d >= (today - dt.timedelta(days=91)).isoformat()]
+        step = max(1, len(spark) // 60)
+        row["spark"] = spark[::step] + ([price] if spark else [])
+    if price and item["added_price"]:
+        row["since_added"] = price / item["added_price"] - 1
+    if price and item["buy_below"]:
+        row["to_buy"] = price / item["buy_below"] - 1
+    return row
+
+
 @app.get("/api/watchlists/{list_id}/rows")
 def wl_rows(list_id: int, live: int = 0, _user: dict | None = Depends(_require_user)):
     """Every ticker on a list with price, returns, valuation and analyst numbers. live=1: live prices (one batched
-    quote request) and the price-based numbers recalculated with them."""
+    quote request) and the price-based numbers recalculated with them. Uses `screener.rows()` directly for loaded
+    stocks so opening Home or Watchlist never rebuilds `company_snapshot` per ticker."""
     its = _wl(watchlist.items, list_id)
     ts = [i["ticker"] for i in its]
     if live and ts:
         quote.get_quotes(ts)
-    hist = _wl_history(ts)
     etfs = {r["ticker"]: r for r in q(f"SELECT ticker, name, category, total_assets, expense_ratio, yield_ FROM etfs "
                                       f"WHERE ticker IN ({','.join('?' * len(ts))})", ts)} if ts else {}
-    name_of = {r["ticker"]: r["name"] for r in _ticker_rows()} if ts else {}
+    smap = {r["ticker"]: r for r in (screener.rows() or []) if r.get("ticker")} if ts else {}
+    screener_ts = [t for t in ts if t in smap and t not in etfs]
+    other_ts = [t for t in ts if t not in screener_ts]
+    hist = {}
+    if screener_ts:
+        hist.update(_wl_history(screener_ts, days=95))
+    if other_ts:
+        hist.update(_wl_history(other_ts, days=400))
+    need_names = any(t not in smap and t not in etfs for t in ts)
+    name_of = {r["ticker"]: r["name"] for r in _ticker_rows()} if need_names else {}
     stored_ev = {}                          # earnings dates from the "Coming up" strip, when analysts have none
     if ts:
         today = dt.date.today().isoformat()
@@ -3437,14 +3752,25 @@ def wl_rows(list_id: int, live: int = 0, _user: dict | None = Depends(_require_u
             nxt = [d for d in (json.loads(e["data"] or "{}").get("earnings") or []) if d >= today]
             if nxt:
                 stored_ev[e["symbol"]] = nxt[0]
+    fallback_ts = [t for t in other_ts if t not in etfs and (t in hist or company(t))]
+    fallback_snaps = _get_company_snapshots(fallback_ts) if fallback_ts else {}
     rows, fill = [], []
     for it in its:
         t = it["ticker"]
-        try:
-            info = company_info(t, live) if (t in hist or company(t)) else None
-        except Exception:  # noqa: BLE001  one broken company never breaks the list
+        qt = quote.cached(t)
+        if t in smap and t not in etfs:
+            r = _wl_row_from_screener(t, it, smap[t], hist.get(t), name_of, qt)
+        elif t in etfs:
+            r = _wl_row_from_etf(t, it, etfs[t], hist.get(t), name_of, qt)
+        else:
             info = None
-        r = _wl_row(t, it, info, hist.get(t), etfs.get(t), name_of)
+            snap = fallback_snaps.get(t)
+            if snap:
+                try:
+                    info = _apply_live_company_info(snap["info"], qt if live else None)
+                except Exception:  # noqa: BLE001  one broken company never breaks the list
+                    info = None
+            r = _wl_row(t, it, info, hist.get(t), None, name_of)
         if not r["earnings_date"] and not r["etf"]:
             r["earnings_date"] = stored_ev.get(quote.yahoo_symbol(t))
         if it["added_price"] is None and r["price"]:      # added while the price was unknown: start from now
@@ -3474,22 +3800,13 @@ def _ticker_events(ts, refresh, days):
     from concurrent.futures import ThreadPoolExecutor
     syms = {t: quote.yahoo_symbol(t) for t in ts}
 
-    def _market(fn):
-        conn = db.connect(with_raw=False)
-        try:
-            return fn(conn)
-        finally:
-            conn.close()
-
-    def stored(conn):
-        out = {}
+    with db.read_conn(DB_PATH) as conn:
+        have = {}
         for t, s in syms.items():
             row = conn.execute("SELECT data, fetched FROM pf_events WHERE symbol=?", (s,)).fetchone()
             if row:
                 d = json.loads(row[0])
-                out[t] = (d, d.get("version") == events.VERSION and time.time() - row[1] < events.CACHE_HOURS * 3600)
-        return out
-    have = _market(stored)
+                have[t] = (d, d.get("version") == events.VERSION and time.time() - row[1] < events.CACHE_HOURS * 3600)
     if refresh:
         need = [t for t in ts if t not in have or not have[t][1]]
 
@@ -3501,12 +3818,14 @@ def _ticker_events(ts, refresh, days):
         with ThreadPoolExecutor(6) as ex:
             got = [x for x in ex.map(get, need) if x[1]]
 
-        def save(conn):
-            conn.executemany("INSERT OR REPLACE INTO pf_events VALUES (?,?,?)",
-                             [(syms[t], json.dumps(d), time.time()) for t, d in got])
-            conn.commit()
         if got:
-            _market(save)
+            conn = db.connect(with_raw=False)
+            try:
+                conn.executemany("INSERT OR REPLACE INTO pf_events VALUES (?,?,?)",
+                                 [(syms[t], json.dumps(d), time.time()) for t, d in got])
+                conn.commit()
+            finally:
+                conn.close()
             have.update({t: (d, True) for t, d in got})
     today = dt.date.today().isoformat()
     hi = (dt.date.today() + dt.timedelta(days=days)).isoformat()
@@ -3566,15 +3885,18 @@ def coming_up(refresh: int = 0, days: int = 30, _user: dict | None = Depends(_re
 
 
 _ecal_lock = threading.Lock()
+_ecal_inflight: dict[tuple, threading.Event] = {}
 _ecal_cache: dict[tuple, dict] = {}
 
 
 @app.get("/api/earnings-calendar")
-def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0):
+def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0, lite: int = 0):
     """The Earnings page (stockterminal/earnings_cal.py): always covers all companies in the database by default,
     with a subtle watchlist/held badge when signed in (or in local mode). Optional scope filters:
-    all (every company in DB) | watch (every watchlist) | held (portfolio) | <list_id>."""
+    all (every company in DB) | watch (every watchlist) | held (portfolio) | <list_id>.
+    Pass lite=1 for Home's Earnings this week block (skips 2-year price reaction reads and omits past results)."""
     from .. import earnings_cal
+    include_results = not bool(lite)
     has_personal = (not config.is_cloud()) or bool(_current_user(request))
     lists = _wl(watchlist.lists) if has_personal else []
     held = set(_held_tickers()) if has_personal else set()
@@ -3608,7 +3930,8 @@ def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0):
     if refresh:
         conn = db.connect(with_raw=False)
         try:
-            built = earnings_cal.build(conn, stocks, refresh=True, refresh_tickers=refresh_targets)
+            built = earnings_cal.build(conn, stocks, refresh=True, refresh_tickers=refresh_targets,
+                                       include_results=include_results)
         finally:
             conn.close()
         with _ecal_lock:
@@ -3619,17 +3942,42 @@ def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0):
             ev_row = conn.execute("SELECT COUNT(*), COALESCE(MAX(fetched), 0) FROM pf_events").fetchone()
             ev_stamp = (ev_row[0], ev_row[1]) if ev_row else (0, 0)
             today_str = dt.date.today().isoformat()
-            cache_key = (str(DB_PATH), dv, today_str, ev_stamp, tuple(stocks), tuple(refresh_targets or ()))
+            cache_key = (str(DB_PATH), dv, today_str, ev_stamp, tuple(stocks), tuple(refresh_targets or ()), include_results)
+        with _ecal_lock:
+            built = _ecal_cache.get(cache_key)
+            ev = None if built is not None else _ecal_inflight.get(cache_key)
+            if built is None and ev is None:
+                ev = threading.Event()
+                _ecal_inflight[cache_key] = ev
+                owner = True
+            else:
+                owner = False
+        if built is None and not owner:
+            ev.wait(timeout=30.0)
             with _ecal_lock:
                 built = _ecal_cache.get(cache_key)
-            if built is None:
-                built = earnings_cal.build(conn, stocks, refresh=False, refresh_tickers=refresh_targets)
+        if built is None:
+            try:
+                with db.read_conn(DB_PATH) as conn:
+                    built = earnings_cal.build(conn, stocks, refresh=False, refresh_tickers=refresh_targets,
+                                               include_results=include_results)
                 with _ecal_lock:
                     if len(_ecal_cache) >= 8:
                         _ecal_cache.clear()
                     _ecal_cache[cache_key] = built
+            finally:
+                if owner:
+                    with _ecal_lock:
+                        if _ecal_inflight.get(cache_key) is ev:
+                            _ecal_inflight.pop(cache_key, None)
+                    ev.set()
     out = dict(built)
-    names = {r["ticker"]: r["name"] for r in _ticker_rows()}
+    if lite:
+        names = {r["ticker"]: r["name"] for r in _companies_base() if r.get("ticker")}
+        if any(t not in names for t in built["companies"]):
+            names.update({r["ticker"]: r["name"] for r in _ticker_rows()})
+    else:
+        names = {r["ticker"]: r["name"] for r in _ticker_rows()}
     on = {}
     for x in lists:
         for t in x["tickers"]:
@@ -3637,6 +3985,7 @@ def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0):
     out["companies"] = [
         dict(c, ticker=t, name=names.get(t) or t, held=t in held, watched=t in watched_set, lists=on.get(t, []))
         for t, c in built["companies"].items()
+        if (not lite or c.get("next"))
     ]
     out.update(
         scope=scope,

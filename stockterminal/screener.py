@@ -131,6 +131,7 @@ STALE_DAYS = 400          # a number older than this (vs the company's newest) i
 _cache = {"rows": None, "at": 0.0, "stamp": None}
 _lock = threading.Lock()
 _bg_lock = threading.Lock()
+_snap_reload_lock = threading.Lock()
 _bg_running = False
 KEEP_SECONDS = 15 * 60    # fallback TTL when a caller passes an mtime stamp instead of data_version
 
@@ -502,6 +503,24 @@ def rows(stamp=None, wait=False):
         if cur_stamp == ver:
             return hit
         if not wait:
+            with _snap_reload_lock:
+                with _lock:
+                    cur_hit = _cache["rows"]
+                    cur_st = _cache["stamp"]
+                if cur_hit is not None and cur_st == ver:
+                    return cur_hit
+                snap_rows, snap_ver = load_snapshot()
+                if snap_rows is not None and snap_ver == ver:
+                    with _lock:
+                        _cache.update(rows=snap_rows, at=time.time(), stamp=snap_ver)
+                    return snap_rows
+                if snap_rows is not None and (
+                    cur_st is None or (isinstance(snap_ver, int) and isinstance(cur_st, int) and snap_ver > cur_st)
+                ):
+                    with _lock:
+                        _cache.update(rows=snap_rows, at=time.time(), stamp=snap_ver)
+                    _schedule_refresh(ver)
+                    return snap_rows
             _schedule_refresh(ver)
             return hit
 

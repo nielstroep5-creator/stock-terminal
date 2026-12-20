@@ -15,6 +15,8 @@ RANGES = {"1D": ("1d", "5m", 120), "5D": ("5d", "30m", 300), "1M": ("1mo", "1d",
 _cache = {}
 _inflight: dict[tuple[str, str], threading.Event] = {}
 _lock = threading.Lock()
+_stored_lock = threading.Lock()
+_stored_cache: dict = {"stamp": None, "data": {}}
 _down = {"until": 0.0}   # after a failed download the other indexes don't try either for a minute (offline: no 3 s wait)
 CLOSED_TTL = 900         # 15 minutes while US markets are closed for the weekend
 
@@ -57,7 +59,7 @@ def _history(symbol, rng):
     try:
         try:
             import yfinance as yf
-            h = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=False)
+            h = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=False, timeout=8)
             h = h.dropna(subset=["Close"])
             intraday = interval.endswith("m")
             pts = dict(t=[int(ts.timestamp()) for ts in h.index] if intraday else [ts.strftime("%Y-%m-%d") for ts in h.index],
@@ -84,11 +86,13 @@ def _history(symbol, rng):
 def overview(rng="1D", live=True):
     rng = rng if rng in RANGES else "1D"
     syms = [s for s, _ in INDEXES]
+    stored = _stored_all()
     if not live:
         out = []
         for sym, name in INDEXES:
-            out.append(dict(symbol=sym, name=name, quote=quote.cached(sym) or _stored_quote(sym),
-                            chart=_cached_history(sym, rng) or _stored_chart(sym)))
+            sq, sc = stored.get(sym, (None, None))
+            out.append(dict(symbol=sym, name=name, quote=quote.cached(sym) or sq,
+                            chart=_cached_history(sym, rng) or sc))
         return dict(range=rng, indexes=out)
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=len(INDEXES) + 1) as ex:
@@ -98,9 +102,43 @@ def overview(rng="1D", live=True):
         charts = {sym: fut.result() for sym, fut in c_futs.items()}
     out = []
     for sym, name in INDEXES:
-        out.append(dict(symbol=sym, name=name, quote=qs.get(sym) or _stored_quote(sym),
-                        chart=charts.get(sym) or _stored_chart(sym)))
+        sq, sc = stored.get(sym, (None, None))
+        out.append(dict(symbol=sym, name=name, quote=qs.get(sym) or sq,
+                        chart=charts.get(sym) or sc))
     return dict(range=rng, indexes=out)
+
+
+def _stored_all(days=5):
+    """Load stored quote + small daily chart for all INDEXES in one read_conn checkout, cached per data_version."""
+    try:
+        from . import db
+        stamp = (str(db.DB_PATH), db.data_version(path=db.DB_PATH), days)
+        with _stored_lock:
+            if _stored_cache["stamp"] == stamp:
+                return _stored_cache["data"]
+        data = {}
+        with db.read_conn() as conn:
+            for sym, _ in INDEXES:
+                rows = conn.execute(
+                    "SELECT date, close FROM prices WHERE ticker=? AND close IS NOT NULL "
+                    "ORDER BY date DESC LIMIT ?", (sym, days + 1)
+                ).fetchall()
+                sq = None
+                if len(rows) >= 2:
+                    (d, c), (_, prev) = rows[0], rows[1]
+                    sq = dict(symbol=sym, market_state=None, extended=None, stored=True,
+                              regular=dict(price=c, change=c - prev, change_pct=c / prev - 1, time=None,
+                                           previous_close=prev, date=d))
+                sc = None
+                if len(rows) >= 2:
+                    asc = rows[::-1]
+                    sc = dict(t=[d for d, _ in asc], close=[round(c, 2) for _, c in asc], daily=True)
+                data[sym] = (sq, sc)
+        with _stored_lock:
+            _stored_cache.update(stamp=stamp, data=data)
+        return data
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _stored_quote(sym):

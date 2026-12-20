@@ -2988,6 +2988,126 @@ def cold_load_perf():
             code, raw = _asgi("/api/auth/me")
             me_guest = json.loads(raw)
             assert code == 200 and me_guest.get("user") is None and me_guest.get("settings") is None
+            assert me_guest.get("etf_count") == 0, me_guest
+
+            # 4. screener.rows() reloads a newer persisted snapshot without calling screener.build()
+            from . import auth, earnings_cal, heatmap, screener, watchlist
+            c = sqlite3.connect(tdb)
+            c.executescript(db.SCHEMA)
+            row_v1 = {"ticker": "TEST", "name": "Test Corp", "sector": "Technology", "price": 55.0,
+                      "market_cap": 5e9, "pe": 20.0, "as_of": "2026-03-02", "change": 0.1, "r_1w": 0.02,
+                      "_bases": {"hi": 60.0, "lo": 40.0}}
+            row_v2 = dict(row_v1, price=60.0, market_cap=5.5e9)
+            with screener._lock:
+                screener._cache.update(rows=[row_v1], at=time.time(), stamp=1)
+            screener.save_snapshot(c, [row_v2], version=2)
+            c.execute("INSERT OR REPLACE INTO data_meta (key, value) VALUES ('screener_version', '2')")
+            c.commit()
+            c.close()
+            with patch.object(screener, "build", side_effect=AssertionError("must reload snapshot, not rebuild")):
+                got_rows = screener.rows(stamp=2)
+                assert len(got_rows) == 1 and got_rows[0]["price"] == 60.0, got_rows
+
+            # 5. Bulk bump_data_version keeps company_snapshot; targeted bump deletes only named ticker
+            c = sqlite3.connect(tdb)
+            c.executemany(
+                "INSERT OR REPLACE INTO company_snapshot (ticker, built_at, data_version, payload) VALUES (?,?,?,?)",
+                [("AAA", "2026-03-02T00:00:00Z", 1, "{}"), ("BBB", "2026-03-02T00:00:00Z", 1, "{}")],
+            )
+            c.commit()
+            db.bump_data_version(c)
+            kept = sorted(r[0] for r in c.execute("SELECT ticker FROM company_snapshot"))
+            assert kept == ["AAA", "BBB"], kept
+            db.bump_data_version(c, ["AAA"])
+            kept2 = sorted(r[0] for r in c.execute("SELECT ticker FROM company_snapshot"))
+            assert kept2 == ["BBB"], kept2
+            # Keep screener_version aligned with row_v2 snapshot so subsequent checks don't spawn a bg rebuild on td
+            c.execute("INSERT OR REPLACE INTO data_meta (key, value) VALUES ('screener_version', '2')")
+            c.commit()
+            c.close()
+
+            # 6. /api/earnings-calendar?scope=all&lite=1 skips _batch_prices
+            import datetime as dt
+            os.environ["STOCKTERMINAL_MODE"] = "local"
+            c = sqlite3.connect(tdb)
+            future_d = (dt.date.today() + dt.timedelta(days=5)).isoformat()
+            c.execute(
+                "INSERT OR REPLACE INTO pf_events (symbol, data, fetched) VALUES (?,?,?)",
+                ("TEST", json.dumps({"version": 3, "earnings": [future_d], "results": []}), time.time()),
+            )
+            c.commit()
+            c.close()
+            with srv._ecal_lock:
+                srv._ecal_cache.clear()
+            with patch.object(earnings_cal, "_batch_prices", side_effect=AssertionError("lite mode must skip _batch_prices")):
+                code, raw = _asgi("/api/earnings-calendar?scope=all&lite=1")
+                ec = json.loads(raw)
+                assert code == 200 and len(ec["companies"]) == 1 and ec["companies"][0]["next"]["date"] == future_d, ec
+
+            # 7. /api/watchlists/{id}/rows?live=0 serves screener rows without calling _build_company_snapshot
+            c = db.connect(with_raw=False)
+            lid = watchlist.create(c, "Test List")
+            watchlist.add(c, lid, "TEST", 50.0)
+            c.close()
+            with patch.object(srv, "_build_company_snapshot", side_effect=AssertionError("must use screener rows")):
+                code, raw = _asgi(f"/api/watchlists/{lid}/rows?live=0")
+                wlr = json.loads(raw)
+                assert code == 200 and len(wlr["rows"]) == 1 and wlr["rows"][0]["ticker"] == "TEST", wlr
+                assert wlr["rows"][0]["low_52w"] == 40.0 and wlr["rows"][0]["high_52w"] == 60.0, wlr["rows"][0]
+
+            # 8. heatmap.members() caches per data_version
+            with heatmap._mem_lock:
+                heatmap._mem_cache.update(stamp=None, data=None)
+            m1 = heatmap.members()
+            with patch.object(db, "read_conn", side_effect=AssertionError("heatmap.members must hit cache")):
+                m2 = heatmap.members()
+                assert m1 == m2
+
+            # 9. auth session RAM cache serves repeats and invalidates on delete_session
+            old_udb = auth.USERS_DB_PATH
+            try:
+                auth.USERS_DB_PATH = Path(td) / "users.db"
+                auth.clear_session_cache()
+                u = auth.ensure_user("cache@example.com", name="Cache User", path=auth.USERS_DB_PATH)
+                raw_tok = auth.create_session(u["id"], "selftest", path=auth.USERS_DB_PATH)
+                u1 = auth.get_session_user(raw_tok, path=auth.USERS_DB_PATH)
+                assert u1 and u1["email"] == "cache@example.com"
+                hit, u2 = auth.get_session_user_cached(raw_tok, path=auth.USERS_DB_PATH)
+                assert hit and u2 and u2["id"] == u["id"]
+                with patch.object(auth, "connect", side_effect=AssertionError("session lookup must hit RAM cache")):
+                    assert auth.get_session_user(raw_tok, path=auth.USERS_DB_PATH)["id"] == u["id"]
+                auth.delete_session(raw_tok, path=auth.USERS_DB_PATH)
+                hit_after, u_after = auth.get_session_user_cached(raw_tok, path=auth.USERS_DB_PATH)
+                assert not hit_after and u_after is None
+                assert auth.get_session_user(raw_tok, path=auth.USERS_DB_PATH) is None
+            finally:
+                auth.clear_session_cache()
+                auth.USERS_DB_PATH = old_udb
+
+            # 10. quote.get_quotes() deduplicates wait_events under a single deadline
+            quote._cache.clear()
+            quote._inflight.clear()
+            quote._health.update(ok=time.time(), fail=0.0)
+            import threading
+
+            class _CountingEv:
+                def __init__(self):
+                    self.waits = []
+                    self._ev = threading.Event()
+                    self._ev.set()
+
+                def wait(self, timeout=None):
+                    self.waits.append(timeout)
+                    return self._ev.wait(timeout=timeout)
+
+            cev = _CountingEv()
+            quote._inflight[("AAA", True)] = cev
+            quote._inflight[("BBB", True)] = cev
+            try:
+                quote.get_quotes(["AAA", "BBB"], regular_only=False)
+                assert len(cev.waits) == 1 and cev.waits[0] <= 15.0, cev.waits
+            finally:
+                quote._inflight.clear()
 
             db.close_read_conns()
     finally:
@@ -2997,6 +3117,8 @@ def cold_load_perf():
         quote._health.update(old_health)
         market._cache.clear()
         market._cache.update(old_mkt_cache)
+        with market._stored_lock:
+            market._stored_cache.update(stamp=None, data={})
         srv.DB_PATH = old_db_path
         db.DB_PATH = old_db_mod
         if old_mode is None:
@@ -3004,12 +3126,15 @@ def cold_load_perf():
         else:
             os.environ["STOCKTERMINAL_MODE"] = old_mode
         db.close_read_conns()
+        screener.invalidate()
         with srv._fresh_lock:
             srv._fresh.update(stamp=None, prices=None, filings=None)
         with srv._companies_lock:
             srv._companies_cache.update(stamp=None, rows=None)
+        with srv._ecal_lock:
+            srv._ecal_cache.clear()
 
-    return "regular_only quote skip, closed TTL, stored-first /api/market, /api/auth/me settings & data_version caches ok"
+    return "snapshot reload, bulk bump SWR, lite ecal, fast watchlist, session cache, quote deadline & heatmap cache ok"
 
 
 def main():

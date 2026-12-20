@@ -2,6 +2,17 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.1.3 (2026-12-20)
+
+### Fixed
+- **Eliminated post-daily-update cold-load stalls (~60s loads after 24 hours):** `screener.rows()` now reloads the fresh `screener_snapshot` already written by the 07:00 daily update instead of triggering a full database rebuild; bulk version bumps no longer wipe `company_snapshot` (stale-while-revalidate stays warm); `/api/data/status` caches the latest SEC filing date in `data_meta` instead of scanning the entire `filings` table.
+- **Prevented event-loop blocking & database write storms:** Added a 60-second in-memory session cache and coalesced 24-hour session-expiry updates in `auth.py`, skipped session lookups for static assets, and memoized SQLite schema/migration checks so requests stop re-running DDL and migrations on every call.
+- **Bounded quote wait times:** Deduplicated coalesced in-flight waits under a single shared 15-second deadline in `quote.get_quotes()`, locked Yahoo client initialization, and added an explicit 8-second timeout to market index chart downloads.
+
+### Improved
+- **Faster Home & Watchlist endpoints:** Built `/api/companies` and `/api/watchlists/{id}/rows` directly from the in-memory Screener table (avoiding full `financials` scans and per-ticker snapshot rebuilds), cached `heatmap.members()` and `/api/market` stored index closes per `data_version`, added a lightweight `/api/earnings-calendar?scope=all&lite=1` mode for Home's Earnings this week card (skipping 2-year price-reaction scans), cached the git commit in `/api/about`, and kept a quiet background cache warmer watching `data_version`.
+- **Leaner frontend boot:** Bundled `etf_count` into `/api/auth/me`, reused `useAuth()` for AI status and ETF count instead of extra startup fetches, shared the Topbar alert query cache on Home, skipped `/api/about` in cloud mode inside the Sidebar, and deferred live Yahoo upgrades until stored data renders.
+
 ## 2.1.2 (2026-12-17)
 
 ### Improved

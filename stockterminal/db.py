@@ -820,6 +820,11 @@ _pool_all: set[sqlite3.Connection] = set()
 _pool_ident: tuple | None = None
 _POOL_MAX = 4
 
+_init_lock = threading.Lock()
+_inited_main: set[tuple] = set()
+_inited_raw: set[tuple] = set()
+_inited_personal: set[tuple] = set()
+
 
 def _db_identity(path: Path):
     """(resolved_str, st_dev, st_ino) so a swapped or recreated database file opens a fresh handle."""
@@ -828,6 +833,28 @@ def _db_identity(path: Path):
         return (str(path.resolve()), st.st_dev, st.st_ino)
     except OSError:
         return (str(path), None, None)
+
+
+def _is_inited(cache: set[tuple], path: Path) -> tuple[bool, tuple]:
+    """Return (already_initialized, identity). Never treats missing or empty (0-byte) files as initialized."""
+    try:
+        st = path.stat()
+        ident = (str(path.resolve()), st.st_dev, st.st_ino)
+        if st.st_size <= 0:
+            return False, ident
+    except OSError:
+        return False, (str(path), None, None)
+    with _init_lock:
+        return ident in cache, ident
+
+
+def _mark_inited(cache: set[tuple], path: Path) -> None:
+    ident = _db_identity(path)
+    if ident[2] is not None:
+        with _init_lock:
+            if len(cache) > 256:
+                cache.clear()
+            cache.add(ident)
 
 
 def _open_read_conn(p: Path) -> sqlite3.Connection:
@@ -918,6 +945,10 @@ def close_read_conns() -> None:
         _pool_conns.clear()
         _pool_all.clear()
         _pool_ident = None
+    with _init_lock:
+        _inited_main.clear()
+        _inited_raw.clear()
+        _inited_personal.clear()
     for c in conns:
         try:
             c.close()
@@ -925,15 +956,33 @@ def close_read_conns() -> None:
             pass
 
 
-def _meta_int(key: str, conn: sqlite3.Connection | None = None, path: Path | None = None) -> int:
+def get_meta(key: str, conn: sqlite3.Connection | None = None, path: Path | None = None) -> str | None:
+    """Read a string value from `data_meta` (or None when missing)."""
     try:
         if conn is not None:
             row = conn.execute("SELECT value FROM data_meta WHERE key=?", (key,)).fetchone()
         else:
             with _PooledConn(path) as c:
                 row = c.execute("SELECT value FROM data_meta WHERE key=?", (key,)).fetchone()
-        return int(row[0]) if row and row[0] is not None else 0
-    except (sqlite3.OperationalError, ValueError, TypeError):
+        return str(row[0]) if row and row[0] is not None else None
+    except sqlite3.OperationalError:
+        return None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str | None) -> None:
+    """Write or delete a string value in `data_meta`."""
+    if value is None:
+        conn.execute("DELETE FROM data_meta WHERE key=?", (key,))
+    else:
+        conn.execute("INSERT OR REPLACE INTO data_meta (key, value) VALUES (?, ?)", (key, str(value)))
+    conn.commit()
+
+
+def _meta_int(key: str, conn: sqlite3.Connection | None = None, path: Path | None = None) -> int:
+    raw = get_meta(key, conn=conn, path=path)
+    try:
+        return int(raw) if raw is not None else 0
+    except (ValueError, TypeError):
         return 0
 
 
@@ -949,18 +998,17 @@ def screener_version(conn: sqlite3.Connection | None = None, path: Path | None =
 
 
 def bump_data_version(conn: sqlite3.Connection, tickers=None, bump_screener: bool = False) -> int:
-    """Increment data_version after company/market data changes and drop stale company_snapshot rows.
+    """Increment data_version after company/market data changes.
     Passing `tickers` drops ONLY those tickers' company snapshots and leaves `screener_version` untouched
-    unless `bump_screener=True` (used by daily update / bulk recalc / ratios upgrade)."""
+    unless `bump_screener=True`. For bulk updates (`tickers=None`), existing `company_snapshot` rows are
+    preserved so readers can serve them immediately via stale-while-revalidate while refreshing in background."""
     cur = data_version(conn)
     nxt = cur + 1
     conn.execute("INSERT OR REPLACE INTO data_meta (key, value) VALUES ('data_version', ?)", (str(nxt),))
     if tickers is None or bump_screener:
         s_nxt = screener_version(conn) + 1
         conn.execute("INSERT OR REPLACE INTO data_meta (key, value) VALUES ('screener_version', ?)", (str(s_nxt),))
-    if tickers is None:
-        conn.execute("DELETE FROM company_snapshot")
-    else:
+    if tickers is not None:
         ts = sorted({t.upper() for t in tickers if t})
         if ts:
             ph = ",".join("?" * len(ts))
@@ -1020,9 +1068,12 @@ def attach_raw(conn: sqlite3.Connection, raw_path: Path | None = None, readonly:
             conn.execute("ATTACH DATABASE ? AS raw", (str(rp),))
         return True
     rp.parent.mkdir(parents=True, exist_ok=True)
+    raw_ready, _ = _is_inited(_inited_raw, rp)
     conn.execute("ATTACH DATABASE ? AS raw", (str(rp),))
-    conn.execute("PRAGMA raw.journal_mode=WAL")
-    conn.executescript(raw_schema("raw"))
+    if not raw_ready:
+        conn.execute("PRAGMA raw.journal_mode=WAL")
+        conn.executescript(raw_schema("raw"))
+        _mark_inited(_inited_raw, rp)
     return True
 
 
@@ -1031,14 +1082,18 @@ def connect(with_raw: bool = True) -> sqlite3.Connection:
         from . import starter
         starter.import_if_needed()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    main_ready, _ = _is_inited(_inited_main, DB_PATH)
     # wait up to a minute when another process (app, daily update, batch load) is writing
     conn = sqlite3.connect(DB_PATH, timeout=60)
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=60000")
     conn.execute("PRAGMA foreign_keys=ON")
-    conn.executescript(SERVING_SCHEMA)
+    if not main_ready:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(SERVING_SCHEMA)
+        _migrate(conn)
+        _mark_inited(_inited_main, DB_PATH)
     if with_raw:
         attach_raw(conn, raw_path=RAW_DB_PATH, readonly=False)
-    _migrate(conn)
     return conn
 
 
@@ -1075,20 +1130,23 @@ def user_conn(user_id: str, users_dir: Path | None = None, market_path: Path | N
         finally:
             mc.close()
 
+    pers_ready, _ = _is_inited(_inited_personal, personal_path)
     conn = sqlite3.connect(personal_path, timeout=60)
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=60000")
-    conn.executescript(PERSONAL_SCHEMA)
-    # Ensure migrated older personal DBs have pf_alerts.ticker
-    have = {r[1] for r in conn.execute("PRAGMA table_info(pf_alerts)")}
-    if "ticker" not in have:
-        conn.execute("ALTER TABLE pf_alerts ADD COLUMN ticker TEXT")
-        conn.commit()
-    try:
-        os.chmod(personal_path, 0o600)
-    except OSError:
-        pass
+    if not pers_ready:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(PERSONAL_SCHEMA)
+        # Ensure migrated older personal DBs have pf_alerts.ticker
+        have = {r[1] for r in conn.execute("PRAGMA table_info(pf_alerts)")}
+        if "ticker" not in have:
+            conn.execute("ALTER TABLE pf_alerts ADD COLUMN ticker TEXT")
+            conn.commit()
+        try:
+            os.chmod(personal_path, 0o600)
+        except OSError:
+            pass
+        _mark_inited(_inited_personal, personal_path)
     conn.execute("ATTACH DATABASE ? AS market", (str(mp),))
     return conn
 

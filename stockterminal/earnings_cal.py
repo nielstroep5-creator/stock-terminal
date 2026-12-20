@@ -73,20 +73,42 @@ def load(conn, syms, refresh, info=None, refresh_syms=None):
 
 def _times(conn, tickers):
     """{ticker: (New York date, 'before' | 'after' | 'during')} from the newest stored Yahoo summary, only when
-    Yahoo says the date is not an estimate and gives a real time."""
+    Yahoo says the date is not an estimate and gives a real time.
+    Uses `ix_ae_snapshot(snapshot_date, section)` to scan only the latest 21 days of snapshots instead of full history."""
     from .earnings_watch import NY
     out = {}
-    uniq = list(dict.fromkeys(tickers))
-    if not uniq:
+    want = set(tickers)
+    if not want:
         return out
     snap = {}
     try:
-        for i in range(0, len(uniq), 500):
-            chunk = uniq[i:i + 500]
-            marks = ",".join("?" * len(chunk))
-            rows = conn.execute(f"""SELECT ticker, snapshot_date, field, value, text FROM analyst_estimates
-                                    WHERE section='summary' AND field IN ('earningsTimestamp','isEarningsDateEstimate')
-                                    AND ticker IN ({marks}) ORDER BY snapshot_date""", chunk).fetchall()
+        mx = conn.execute("SELECT MAX(snapshot_date) FROM analyst_estimates WHERE section='summary'").fetchone()[0]
+        if mx:
+            since = (events._day(mx) - dt.timedelta(days=21)).isoformat()
+            rows = conn.execute(
+                """SELECT ticker, snapshot_date, field, value, text FROM analyst_estimates
+                   WHERE snapshot_date >= ? AND section='summary'
+                     AND field IN ('earningsTimestamp','isEarningsDateEstimate')
+                   ORDER BY snapshot_date""",
+                (since,),
+            ).fetchall()
+            for t, d, field, v, txt in rows:
+                if t not in want:
+                    continue
+                cur = snap.get(t)
+                if not cur or cur[0] != d:
+                    snap[t] = cur = (d, {})
+                cur[1][field] = v if v is not None else txt
+        # Fallback for small explicit scopes whose summary rows may be older than 21 days
+        missing = [t for t in want if t not in snap]
+        if missing and len(want) <= 25:
+            marks = ",".join("?" * len(missing))
+            rows = conn.execute(
+                f"""SELECT ticker, snapshot_date, field, value, text FROM analyst_estimates
+                    WHERE section='summary' AND field IN ('earningsTimestamp','isEarningsDateEstimate')
+                      AND ticker IN ({marks}) ORDER BY snapshot_date""",
+                missing,
+            ).fetchall()
             for t, d, field, v, txt in rows:
                 cur = snap.get(t)
                 if not cur or cur[0] != d:
@@ -176,8 +198,10 @@ def _reaction(conn, ticker, symbol, day):
     return None
 
 
-def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_price_map=None):
-    """One company's next results and its last RESULTS reported results (newest first)."""
+def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_price_map=None, include_results=True):
+    """One company's next results and its last RESULTS reported results (newest first).
+    When include_results=False (lite mode for Home's Earnings this week), still computes `next` (including
+    expected rhythm from past report dates) while skipping price reaction lookups and returning results=[]."""
     tday = today.isoformat()
     day = events._day
     results = []
@@ -198,15 +222,16 @@ def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_p
                                 surprise=_surprise(w.get("eps_est"), w.get("eps")), quarter_end=False, preliminary=True, **extra))
     results.sort(key=lambda r: r["date"], reverse=True)
     results = results[:RESULTS]
-    for r in results:
-        if not r["quarter_end"]:
-            if price_map is not None:
-                rx = _reaction_from_series(price_map.get(ticker), r["date"])
-                if rx is None and pf_price_map is not None:
-                    rx = _reaction_from_series(pf_price_map.get(symbol), r["date"])
-                r["reaction"] = rx
-            else:
-                r["reaction"] = _reaction(conn, ticker, symbol, r["date"])
+    if include_results:
+        for r in results:
+            if not r["quarter_end"]:
+                if price_map is not None:
+                    rx = _reaction_from_series(price_map.get(ticker), r["date"])
+                    if rx is None and pf_price_map is not None:
+                        rx = _reaction_from_series(pf_price_map.get(symbol), r["date"])
+                    r["reaction"] = rx
+                else:
+                    r["reaction"] = _reaction(conn, ticker, symbol, r["date"])
     reported = [day(r["date"]) for r in results if not r["quarter_end"]]
 
     def gone(d):                                            # a date that is already out (reported today, say)
@@ -235,6 +260,8 @@ def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_p
                    rating=events.rate_expectation(e) if fresh else None)
         tm = times.get(ticker)
         nxt["time"] = tm[1] if tm and tm[0] == nxt["date"] and nxt["confirmed"] else None
+    if not include_results:
+        return dict(next=nxt, results=[], beats=0, counted=0, avg_surprise=None)
     done = [r for r in results if r["eps_est"] is not None and r["eps_act"] is not None]
     last4 = done[:4]
     return dict(next=nxt, results=results,
@@ -245,32 +272,36 @@ def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_p
 
 def _from_stored_bulk(conn, tickers):
     """Batched fallback for tickers without pf_events: reads latest calendar snapshot from analyst_estimates
-    and past surprises from earnings_surprises in 2 SQL queries per chunk instead of N+1."""
+    (indexed via `ix_ae_snapshot` over the last 21 days) and past surprises from earnings_surprises."""
     out = {}
     uniq = list(dict.fromkeys(tickers))
+    want = set(uniq)
     if not uniq:
         return out
     cal_by_t = {}
+    cal_snap = {}
     res_by_t = {}
+    try:
+        mx_cal = conn.execute("SELECT MAX(snapshot_date) FROM analyst_estimates WHERE section='calendar'").fetchone()[0]
+        if mx_cal:
+            since = (events._day(mx_cal) - dt.timedelta(days=21)).isoformat()
+            for t, snap, field, v, txt in conn.execute(
+                """SELECT ticker, snapshot_date, field, value, text FROM analyst_estimates
+                   WHERE snapshot_date >= ? AND section='calendar'
+                   ORDER BY snapshot_date""",
+                (since,),
+            ):
+                if t not in want:
+                    continue
+                if cal_snap.get(t) != snap:
+                    cal_snap[t] = snap
+                    cal_by_t[t] = {}
+                cal_by_t[t][field] = (v, txt)
+    except Exception:  # noqa: BLE001
+        pass
     for i in range(0, len(uniq), 500):
         chunk = uniq[i:i + 500]
         ph = ",".join("?" * len(chunk))
-        try:
-            for t, snap, field, v, txt in conn.execute(
-                f"""SELECT a.ticker, a.snapshot_date, a.field, a.value, a.text
-                    FROM analyst_estimates a
-                    JOIN (
-                        SELECT ticker, MAX(snapshot_date) AS mx
-                        FROM analyst_estimates
-                        WHERE section='calendar' AND ticker IN ({ph})
-                        GROUP BY ticker
-                    ) m ON m.ticker=a.ticker AND m.mx=a.snapshot_date
-                    WHERE a.section='calendar'""",
-                chunk,
-            ):
-                cal_by_t.setdefault(t, {})[field] = (v, txt)
-        except Exception:  # noqa: BLE001
-            pass
         try:
             for t, q, e, a in conn.execute(
                 f"""SELECT ticker, quarter_end, eps_estimate, eps_actual
@@ -297,8 +328,9 @@ def _from_stored_bulk(conn, tickers):
     return out
 
 
-def build(conn, tickers, refresh=False, today=None, refresh_tickers=None):
-    """{today, companies: {ticker: company(...)}, missing: [tickers without calendar data]} for stock tickers."""
+def build(conn, tickers, refresh=False, today=None, refresh_tickers=None, include_results=True):
+    """{today, companies: {ticker: company(...)}, missing: [tickers without calendar data]} for stock tickers.
+    Set include_results=False for lightweight upcoming-only views (skips 2-year price reaction reads)."""
     from .quote import yahoo_symbol
     today = today or dt.date.today()
     syms = {t: yahoo_symbol(t) for t in tickers}
@@ -311,30 +343,33 @@ def build(conn, tickers, refresh=False, today=None, refresh_tickers=None):
     fallback = _from_stored_bulk(conn, need_fallback) if need_fallback else {}
 
     # Batch-load price series once for all tickers with reported results so we don't run N+1 queries per quarter.
-    tday = today.isoformat()
-    rx_tickers, rx_syms, min_d, max_d = [], [], None, None
-    for t in tickers:
-        e = data.get(syms[t]) or fallback.get(t)
-        if not e:
-            continue
-        ds = [r["date"] for r in (e.get("results") or [])
-              if r.get("date") and r["date"] <= tday and r.get("eps_act") is not None and not r.get("quarter_end")]
-        ds += [w["date"] for w in watched.get(t, []) if w.get("date") and w["date"] <= tday]
-        if ds:
-            ds.sort(reverse=True)
-            ds = ds[:RESULTS]
-            rx_tickers.append(t)
-            rx_syms.append(syms[t])
-            lo_t, hi_t = ds[-1], ds[0]
-            if min_d is None or lo_t < min_d:
-                min_d = lo_t
-            if max_d is None or hi_t > max_d:
-                max_d = hi_t
-    if rx_tickers and min_d and max_d:
-        lo = (events._day(min_d) - dt.timedelta(days=14)).isoformat()
-        hi = (events._day(max_d) + dt.timedelta(days=14)).isoformat()
-        price_map = _batch_prices(conn, "prices", "ticker", rx_tickers, lo, hi)
-        pf_price_map = _batch_prices(conn, "pf_prices", "symbol", rx_syms, lo, hi)
+    if include_results:
+        tday = today.isoformat()
+        rx_tickers, rx_syms, min_d, max_d = [], [], None, None
+        for t in tickers:
+            e = data.get(syms[t]) or fallback.get(t)
+            if not e:
+                continue
+            ds = [r["date"] for r in (e.get("results") or [])
+                  if r.get("date") and r["date"] <= tday and r.get("eps_act") is not None and not r.get("quarter_end")]
+            ds += [w["date"] for w in watched.get(t, []) if w.get("date") and w["date"] <= tday]
+            if ds:
+                ds.sort(reverse=True)
+                ds = ds[:RESULTS]
+                rx_tickers.append(t)
+                rx_syms.append(syms[t])
+                lo_t, hi_t = ds[-1], ds[0]
+                if min_d is None or lo_t < min_d:
+                    min_d = lo_t
+                if max_d is None or hi_t > max_d:
+                    max_d = hi_t
+        if rx_tickers and min_d and max_d:
+            lo = (events._day(min_d) - dt.timedelta(days=14)).isoformat()
+            hi = (events._day(max_d) + dt.timedelta(days=14)).isoformat()
+            price_map = _batch_prices(conn, "prices", "ticker", rx_tickers, lo, hi)
+            pf_price_map = _batch_prices(conn, "pf_prices", "symbol", rx_syms, lo, hi)
+        else:
+            price_map, pf_price_map = {}, {}
     else:
         price_map, pf_price_map = {}, {}
 
@@ -344,7 +379,8 @@ def build(conn, tickers, refresh=False, today=None, refresh_tickers=None):
         if not e:
             missing.append(t)
             continue
-        out[t] = company(conn, t, syms[t], e, today, times, watched, price_map=price_map, pf_price_map=pf_price_map)
+        out[t] = company(conn, t, syms[t], e, today, times, watched, price_map=price_map,
+                         pf_price_map=pf_price_map, include_results=include_results)
     # stale: how many are older than CACHE_HOURS (or unknown), so the page only asks again with refresh=1 when
     # that can change something (it asked twice on every open)
     return dict(today=today.isoformat(), companies=out, missing=missing, stale=0 if refresh else info["stale"])
