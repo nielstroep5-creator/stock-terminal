@@ -1,7 +1,7 @@
 import { compareHref } from '@/pages/compare/state'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, ArrowRight, ChartColumn, ChartLine, Copy, Download, Hash, ImageDown, SlidersHorizontal, X } from 'lucide-react'
-import { Fragment, useMemo, useRef, useState } from 'react'
+import { ArrowLeftRight, ArrowRight, ChartColumn, ChartLine, Copy, Download, ExternalLink, Hash, ImageDown, Percent, SlidersHorizontal, X } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChartExportDialog } from '@/components/app/ChartExport'
 import type { ExportSpec } from '@/components/app/ChartExport'
@@ -121,10 +121,31 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
   const kind = pref('ui2', `${mode}_chart`, fin ? 'bar' : 'line') as 'bar' | 'line'
   const labels = pref('ui2', `${mode}_labels`, false)
   const extra = fin && pref('ui2', 'fin_growth_rows', true)
+  const commonSizePref = fin && pref('ui2', 'fin_common_size', false)
+  const showSpark = pref('ui2', `${mode}_sparklines`, true)
+  const sparkCol = showSpark && !phone
   const chartedPref = pref<string>('ui2', `${mode}_rows_${statement}`, '')
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const toast = useToast()
   const [exp, setExp] = useState<ExportSpec | null>(null)
+  const [pinned, setPinned] = useState<{ tip: Tip; x: number; y: number } | null>(null)
+  const pinnedRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!pinned) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPinned(null) }
+    const onDown = (e: MouseEvent) => {
+      if (pinnedRef.current?.contains(e.target as Node)) return
+      if ((e.target as HTMLElement)?.closest?.('td[data-r]')) return
+      setPinned(null)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+    }
+  }, [pinned])
 
   const q = useQuery({ queryKey: ['company', t, fin ? 'statements' : 'metrics', period], queryFn: () => api.get<Statements>(`/api/${fin ? 'statements' : 'metrics'}/${t}?period=${period}`), placeholderData: (prev) => prev })
   const data = q.data
@@ -142,6 +163,10 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
     })
   }, [data, statement, fin])
   const revenue = useMemo(() => data?.rows.find((r) => r.key === 'revenue'), [data])
+  const totalAssets = useMemo(() => data?.rows.find((r) => r.key === 'total_assets'), [data])
+  const baseRow = fin ? (statement === 'balance' ? totalAssets : revenue) : undefined
+  const baseLabel = statement === 'balance' ? 'total assets' : 'revenue'
+  const commonSize = !!(commonSizePref && baseRow)
   const periods = useMemo(() => {
     if (!data) return []
     const n = span === 'all' ? data.periods.length : +span * (period === 'FY' ? 1 : 4)
@@ -213,10 +238,38 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
     if (tip?.row !== row || tip.p !== p) setTip({ row, cell, p, g: growth(data.periods, row, p) })
   }
 
+  const ratioVal = (row: Row, p: Period): number | null => {
+    if (!baseRow) return null
+    const n = val(row.values[p.key])
+    const d = val(baseRow.values[p.key])
+    return n !== null && d !== null && d > 0 ? n / d : null
+  }
+  const cellText = (row: Row, p: Period): string => {
+    if (commonSize && row.fmt === 'usd') return fmt(ratioVal(row, p), 'pct')
+    return fmt(val(row.values[p.key]), row.fmt, { unit })
+  }
+  const cellExport = (row: Row, p: Period): string | number => {
+    if (commonSize && row.fmt === 'usd') {
+      const rv = ratioVal(row, p)
+      return rv === null ? '' : `${(rv * 100).toFixed(2)}%`
+    }
+    const v = val(row.values[p.key])
+    if (v === null) return ''
+    if (row.fmt === 'usd' || row.fmt === 'shares') {
+      if (unit === 'K') return +(v / 1e3).toFixed(2)
+      if (unit === 'M') return +(v / 1e6).toFixed(2)
+      if (unit === 'B') return +(v / 1e9).toFixed(4)
+    }
+    return v
+  }
+  const unitTag = commonSize
+    ? `% of ${baseLabel}`
+    : unit === 'K' ? 'USD Thousands' : unit === 'M' ? 'USD Millions' : unit === 'B' ? 'USD Billions' : 'USD'
+
   const copyTable = async () => {
     if (!data) return
     const cols = newest ? [...periods].reverse() : periods
-    const ok = await copyRows([[`${name} (${t}), USD`, ...cols.map((p) => p.label)], ...rows.map((r) => [r.label, ...cols.map((p) => val(r.values[p.key]) ?? '')])])
+    const ok = await copyRows([[`${name} (${t}), ${unitTag}`, ...cols.map((p) => p.label)], ...rows.map((r) => [r.label, ...cols.map((p) => cellExport(r, p))])])
     toast(ok ? 'Table copied: paste it into a spreadsheet' : 'Could not copy to the clipboard')
   }
   const csvExport = useCsvExport()
@@ -224,20 +277,35 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
     if (!data) return
     const cols = newest ? [...periods].reverse() : periods
     const title = fin ? data.statements[statement] : 'Ratios'
-    await csvExport(`${t} ${title} ${period}`, [`${name} (${t}), ${title}, USD`, ...cols.map((p) => p.label)], rows.map((r) => [r.label, ...cols.map((p) => val(r.values[p.key]))]))
+    await csvExport(`${t} ${title} ${period}`, [`${name} (${t}), ${title}, ${unitTag}`, ...cols.map((p) => p.label)], rows.map((r) => [r.label, ...cols.map((p) => cellExport(r, p))]))
   }
   const flowView = fin && statement === 'income' && pref<string>('ui2', 'fin_income_view', 'table') === 'flow'
 
+  const clickCell = (e: React.MouseEvent) => {
+    const td = (e.target as HTMLElement).closest<HTMLElement>('td[data-r]')
+    if (!td || !data) return
+    const row = rows.find((r) => r.key === td.dataset.r)
+    const p = data.periods.find((x) => x.key === td.dataset.p)
+    const cell = row && p ? row.values[p.key] : null
+    if (!row || !p || !cell || val(cell) === null) return
+    const x = Math.min(e.clientX + 10, window.innerWidth - 310)
+    const y = Math.min(e.clientY + 12, window.innerHeight - 230)
+    setTip(null)
+    setPinned({ tip: { row, cell, p, g: growth(data.periods, row, p) }, x: Math.max(10, x), y: Math.max(10, y) })
+  }
+
   if (!data) return <div className="text-muted-foreground">{q.isError ? 'Could not load these numbers.' : 'Loading…'}</div>
   const cols = newest ? [...periods].reverse() : periods
-  const unitWord = unit === 'B' ? 'billions' : 'millions'
+  const unitWord = unit === 'K' ? 'thousands' : unit === 'M' ? 'millions' : unit === 'B' ? 'billions' : 'auto-scaled'
   const cur = data.currency && data.currency !== 'USD' ? data.currency : '$'
+  const spanCols = cols.length + (sparkCol ? 3 : 2)
 
   // growth and margin lines: signs only, never green / red (blueprint §4.2: statements are colour-neutral)
   const subRow = (key: string, label: string, cells: (number | null)[], signedPct: boolean) => (
     <tr key={key} className="derived text-muted-foreground">
       <td className="max-w-[40vw] pl-6! text-xs sm:max-w-none sm:pl-8!"><div className="truncate" title={label}>{label}</div></td>
       <td />
+      {sparkCol && <td />}
       {cells.map((g, i) => (
         <td key={i} className="text-xs">
           {g === null ? '–' : signedPct ? pctSigned(g, 1) : fmt(g, 'pct')}
@@ -246,7 +314,12 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
     </tr>
   )
   const fyEnd = fiscalYearEnd(data.periods)
-  const caption = [cur === '$' ? 'USD' : cur, fin ? `${unitWord[0].toUpperCase()}${unitWord.slice(1)} (except per share)` : `Ratios; amounts in ${unitWord}`, period === 'TTM' ? 'Trailing 12 months' : period === 'Q' ? 'Quarters' : 'Fiscal years', fyEnd && `Fiscal year ends ${fyEnd}`].filter(Boolean).join(' · ')
+  const caption = [
+    commonSize ? `Common-size (% of ${baseLabel})` : cur === '$' ? 'USD' : cur,
+    commonSize ? '' : fin ? `${unitWord[0].toUpperCase()}${unitWord.slice(1)} (except per share)` : `Ratios; amounts in ${unitWord}`,
+    period === 'TTM' ? 'Trailing 12 months' : period === 'Q' ? 'Quarters' : 'Fiscal years',
+    fyEnd && `Fiscal year ends ${fyEnd}`,
+  ].filter(Boolean).join(' · ')
   const shownCharted = charted.filter((r) => !hidden.has(r.key))
 
   return (
@@ -259,6 +332,11 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         <div className="grow" />
         {!flowView && <>
         <Segmented label="Period" value={period} onChange={(v) => setPref('ui2', `${mode}_period`, v)} options={[{ value: 'FY', label: 'Annual' }, { value: 'Q', label: 'Quarterly' }, { value: 'TTM', label: 'TTM' }]} />
+        {fin && baseRow && (
+          <IconToggle on={commonSize} onChange={(v) => setPref('ui2', 'fin_common_size', v)} label={`Show common-size (% of ${baseLabel})`} text="%" className="max-sm:hidden">
+            <Percent />
+          </IconToggle>
+        )}
         <Hint label={newest ? 'Newest period on the left. Click for oldest on the left.' : 'Oldest period on the left. Click for newest on the left.'}>
           <Button size="icon" aria-label="Swap the order of the columns" aria-pressed={newest} onClick={() => setPref('ui2', `${mode}_newest_first`, !newest)}>
             <ArrowLeftRight />
@@ -278,7 +356,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
             </div>
             <div className="space-y-1">
               <div className="text-xs font-medium text-muted-foreground">Numbers in</div>
-              <Segmented label="Numbers in" value={unit} onChange={(v) => setPref('ui2', `${mode}_unit`, v)} options={[{ value: 'M', label: 'Millions' }, { value: 'B', label: 'Billions' }]} />
+              <Segmented label="Numbers in" value={unit} onChange={(v) => setPref('ui2', `${mode}_unit`, v)} options={[{ value: 'K', label: 'K' }, { value: 'M', label: 'M' }, { value: 'B', label: 'B' }, { value: 'auto', label: 'Auto' }]} />
             </div>
             <div className="space-y-1">
               <div className="text-xs font-medium text-muted-foreground">Chart</div>
@@ -289,6 +367,16 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                 </IconToggle>
               </div>
             </div>
+            {fin && baseRow && (
+              <label className="flex items-center justify-between gap-3 text-[13px]">
+                Common-size (% of {baseLabel})
+                <Switch checked={commonSize} onCheckedChange={(v) => setPref('ui2', 'fin_common_size', v)} aria-label={`Common-size (% of ${baseLabel})`} />
+              </label>
+            )}
+            <label className="flex items-center justify-between gap-3 text-[13px]">
+              Row sparklines
+              <Switch checked={showSpark} onCheckedChange={(v) => setPref('ui2', `${mode}_sparklines`, v)} aria-label="Show inline trend sparklines" />
+            </label>
             {fin && (
               <label className="flex items-center justify-between gap-3 text-[13px]">
                 Growth and margin rows
@@ -304,9 +392,14 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                 <Download /> CSV
               </Button>
             </div>
-            <Link to={compareHref([t])} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
-              Open in Compare <ArrowRight className="size-3.5" />
-            </Link>
+            <div className="flex items-center justify-between gap-2 border-t pt-2">
+              <Link to={compareHref([t])} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline">
+                Open in Compare <ArrowRight className="size-3.5" />
+              </Link>
+              <Link to={`/stock/${t}/filings`} className="inline-flex items-center gap-1 text-[13px] font-medium text-muted-foreground hover:text-foreground hover:underline">
+                SEC filings <ArrowRight className="size-3.5" />
+              </Link>
+            </div>
           </PopoverContent>
         </Popover>
         <Hint label="Copy this table to paste into Excel or another spreadsheet">
@@ -380,13 +473,14 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
           <span className="sm:hidden">← Swipe for older periods</span>
           {charted.length === 0 && <span className="max-sm:hidden">Click the chart button of a row to draw it.</span>}
         </div>
-        <div ref={newest ? undefined : scrollToNewest} className="max-h-[calc(100vh-9rem)] overflow-auto border-t outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Table (scrolls sideways and down)" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)}>
+        <div ref={newest ? undefined : scrollToNewest} className="max-h-[calc(100vh-9rem)] overflow-auto border-t outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" tabIndex={0} role="region" aria-label="Table (scrolls sideways and down)" onMouseOver={overCell} onMouseMove={moveTip} onMouseLeave={() => setTip(null)} onClick={clickCell}>
           <h2 className="sr-only">{fin ? (data.statements[statement] ?? 'Financial statements') : 'Ratios'}, {period === 'FY' ? 'per year' : 'per quarter'}</h2>
           <table className="tbl fin sticky-first sticky-head edge">
             <thead>
               <tr>
                 <th className="max-w-[40vw] sm:max-w-none sm:min-w-56">{period === 'FY' ? 'Fiscal year' : period === 'TTM' ? '12 months to' : 'Fiscal quarter'}</th>
                 <th className="w-8 px-0! sm:w-9" />
+                {sparkCol && <th className="w-16 text-center! text-[11px] font-normal text-muted-foreground">Trend</th>}
                 {cols.map((p) => (
                   <th key={p.key} className="font-semibold text-foreground">{p.label}</th>
                 ))}
@@ -394,6 +488,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
               <tr className="ends">
                 <th className="max-w-[40vw] font-normal sm:max-w-none">Period ending</th>
                 <th className="px-0!" />
+                {sparkCol && <th className="px-1!" />}
                 {cols.map((p) => (
                   <th key={p.key} className="font-normal">{shortDay(p.end)}</th>
                 ))}
@@ -402,19 +497,19 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
             <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e, (row) => row.dataset.row && toggleRow(row.dataset.row))}>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={cols.length + 2} className="text-muted-foreground">
+                  <td colSpan={spanCols} className="text-muted-foreground">
                     No numbers for this statement.
                   </td>
                 </tr>
               )}
               {rows.map((r, ri) => {
                 const on = charted.some((x) => x.key === r.key)
-                const margin = statement !== 'balance' && MARGIN_OF[r.key] && revenue
+                const margin = !commonSize && statement !== 'balance' && MARGIN_OF[r.key] && revenue
                 return (
                   <Fragment key={r.key}>
                     {!fin && r.group && r.group !== rows[ri - 1]?.group && (
                       <tr>
-                        <td colSpan={cols.length + 2} className="bg-panel pt-3! text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                        <td colSpan={spanCols} className="bg-panel pt-3! text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
                           {r.group}
                         </td>
                       </tr>
@@ -435,13 +530,18 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                           <ChartColumn className="size-3.5" />
                         </button>
                       </td>
+                      {sparkCol && (
+                        <td className="px-1.5! py-0!">
+                          <RowSpark values={periods.map((p) => (commonSize && r.fmt === 'usd' ? ratioVal(r, p) : val(r.values[p.key])))} color={on ? colorOf(r.key) : undefined} />
+                        </td>
+                      )}
                       {cols.map((p) => {
                         const cell = r.values[p.key]
                         const v = val(cell)
                         const derived = cell?.m && cell.m !== 'reported' && cell.m !== 'ttm'
                         return (
-                          <td key={p.key} data-r={r.key} data-p={p.key} className={cn(v === null ? 'text-muted-foreground' : derived && 'text-muted-foreground')}>
-                            {fmt(v, r.fmt, { unit })}
+                          <td key={p.key} data-r={r.key} data-p={p.key} className={cn('cursor-pointer hover:bg-secondary/60', v === null ? 'text-muted-foreground' : derived && 'text-muted-foreground')}>
+                            {cellText(r, p)}
                             {cell?.flag && <span className="ml-1 inline-block size-1.5 rounded-full bg-flag align-middle" />}
                           </td>
                         )
@@ -460,7 +560,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
       {!flowView && <p className="text-xs text-muted-foreground">
         {fin ? (
           <>
-            Bold lines are totals. ↑ / ↓ move between rows, Enter draws a row in the chart. Hover a number to see where it comes from. Grey numbers are calculated (for example Q4 = full year minus 9 months).{' '}
+            Bold lines are totals. ↑ / ↓ move between rows, Enter draws a row in the chart. Hover a number to see its source, or click it to open the SEC filing and copy the XBRL tag. Grey numbers are calculated (for example Q4 = full year minus 9 months).{' '}
             <span className="inline-block size-1.5 rounded-full bg-flag align-middle" /> marks a value that did not pass a consistency check.
           </>
         ) : (
@@ -468,7 +568,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         )}
       </p>}
 
-      <div ref={tipBox} className={cn('pointer-events-none fixed z-50 max-w-xs rounded-lg border bg-popover px-3 py-2 text-xs shadow-lg', !tip && 'hidden')}>
+      <div ref={tipBox} className={cn('pointer-events-none fixed z-50 max-w-xs rounded-lg border bg-popover px-3 py-2 text-xs shadow-lg', (!tip || pinned) && 'hidden')}>
         {tip && (
           <>
             <div className="font-semibold">
@@ -480,9 +580,72 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
             {tip.cell?.m && <div className="text-muted-foreground">{METHOD_TEXT[tip.cell.m.split('+')[0]] ?? tip.cell.m}</div>}
             {tip.cell?.orig !== undefined && <div className="text-muted-foreground">Originally reported: {fmt(tip.cell.orig, tip.row.fmt)} (restated later)</div>}
             {tip.cell?.filed && <div className="text-muted-foreground">Filed {tip.cell.filed}</div>}
+            {(tip.cell?.accn || tip.cell?.src) && <div className="mt-1 text-[11px] text-primary">Click cell for SEC filing &amp; tag</div>}
           </>
         )}
       </div>
+
+      {pinned && (() => {
+        const pt = pinned.tip
+        const ref = pt.cell?.accn ? data.filings?.[pt.cell.accn] : undefined
+        const filingUrl = ref?.url
+        return (
+          <div
+            ref={pinnedRef}
+            role="dialog"
+            aria-label={`${pt.row.label} ${pt.p.label} source details`}
+            className="fixed z-50 w-76 max-w-[calc(100vw-20px)] rounded-xl border bg-popover p-3 text-xs shadow-xl"
+            style={{ left: pinned.x, top: pinned.y }}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="font-semibold">{pt.row.label} · {pt.p.label}</div>
+                <div className="text-muted-foreground">Period ending {day(pt.p.end)} · {fmt(val(pt.cell), pt.row.fmt, { unit })}</div>
+              </div>
+              <button type="button" aria-label="Close source details" onClick={() => setPinned(null)} className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground">
+                <X className="size-3.5" />
+              </button>
+            </div>
+            {pt.cell?.flag && <div className="mt-1.5 text-flag">{pt.cell.flag}</div>}
+            {pt.g !== null && <div className="mt-1.5">{pctSigned(pt.g, 1)} vs. a year earlier</div>}
+            {pt.cell?.src && (
+              <div className="mt-2 rounded-md bg-secondary/70 px-2 py-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] break-all">{pt.cell.src}</span>
+                  <button
+                    type="button"
+                    aria-label="Copy XBRL tag"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(pt.cell!.src!)
+                        toast('XBRL tag copied')
+                      } catch {
+                        toast('Could not copy tag')
+                      }
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-card"
+                  >
+                    <Copy className="size-3" /> Copy
+                  </button>
+                </div>
+              </div>
+            )}
+            {pt.cell?.m && <div className="mt-1.5 text-muted-foreground">{METHOD_TEXT[pt.cell.m.split('+')[0]] ?? pt.cell.m}</div>}
+            {pt.cell?.orig !== undefined && <div className="mt-1 text-muted-foreground">Originally reported: {fmt(pt.cell.orig, pt.row.fmt)} (restated later)</div>}
+            {(pt.cell?.filed || ref?.filed) && <div className="mt-1 text-muted-foreground">Filed {day(pt.cell?.filed || ref?.filed)}</div>}
+            {filingUrl && (
+              <a
+                href={filingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+              >
+                Open in SEC filing{ref?.form ? ` (${ref.form})` : ''} <ExternalLink className="size-3.5" />
+              </a>
+            )}
+          </div>
+        )
+      })()}
     </>
   )
 }
@@ -505,6 +668,30 @@ export function fiscalYearEnd(periods: Period[]) {
   if (dd <= 7) return `late ${MONTH_LONG[(m + 11) % 12]}`
   return `${dd >= 21 ? 'late' : dd >= 11 ? 'mid' : 'early'} ${MONTH_LONG[m]}`
 }
+function RowSpark({ values, color }: { values: (number | null)[]; color?: string }) {
+  const pts = values.map((v, i) => ({ v, i })).filter((x): x is { v: number; i: number } => x.v !== null && Number.isFinite(x.v))
+  if (pts.length < 2) return <span className="inline-block h-[18px] w-14" aria-hidden />
+  const W = 56
+  const H = 18
+  const pad = 2
+  const min = Math.min(...pts.map((p) => p.v))
+  const max = Math.max(...pts.map((p) => p.v))
+  const span = max - min || 1
+  const n = Math.max(1, values.length - 1)
+  const xOf = (i: number) => pad + (i / n) * (W - pad * 2)
+  const yOf = (v: number) => H - pad - ((v - min) / span) * (H - pad * 2)
+  const d = pts.map((p, k) => `${k === 0 ? 'M' : 'L'}${xOf(p.i).toFixed(1)},${yOf(p.v).toFixed(1)}`).join(' ')
+  const zeroY = min < 0 && max > 0 ? yOf(0) : null
+  const last = pts[pts.length - 1]
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden className={cn('inline-block align-middle', !color && 'text-primary/75')}>
+      {zeroY !== null && <line x1={pad} x2={W - pad} y1={zeroY} y2={zeroY} stroke="currentColor" strokeOpacity={0.25} strokeDasharray="2 2" strokeWidth={1} />}
+      <path d={d} fill="none" stroke={color ?? 'currentColor'} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={xOf(last.i)} cy={yOf(last.v)} r={1.8} fill={color ?? 'currentColor'} />
+    </svg>
+  )
+}
+
 /** The legend's growth figure for a charted row: CAGR over the shown span (a margin or ratio: the change in points). */
 function cagr(r: Row, periods: Period[], period: string): { text: string } | null {
   const vs = periods.map((p) => val(r.values[p.key]))

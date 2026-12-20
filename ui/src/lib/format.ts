@@ -1,6 +1,6 @@
 // How numbers are written, the same on every page (the same rules as the old screen).
 export type Fmt = 'pct' | 'pct2' | 'x' | 'usdps' | 'usd' | 'shares' | 'num' | 'idx'
-export type Unit = 'M' | 'B'
+export type Unit = 'K' | 'M' | 'B' | 'auto'
 
 const DASH = '–'
 const MINUS = '−' // a real minus sign: as wide as a plus, and it doesn't break a line like a hyphen can
@@ -36,6 +36,7 @@ export function fmt(v: number | null | undefined, f: Fmt | string = 'num', opts:
       return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     case 'shares':
     case 'usd':
+      if (opts.unit === 'K') return (v / 1e3).toLocaleString('en-US', { maximumFractionDigits: 0 })
       // millions: whole numbers, one fixed decimal below 100M (45.0, never 45 next to 45.3); no ".00" on millions
       if (opts.unit === 'M') {
         const d = a < 1e8 ? 1 : 0

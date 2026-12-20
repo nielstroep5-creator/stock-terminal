@@ -19,6 +19,7 @@ import { Bone, TableSkeleton } from '@/components/app/Skeleton'
 const AlertsPage = lazy(() => import('@/pages/Alerts').then((m) => ({ default: m.AlertsPage })))
 const ComparePage = lazy(() => import('@/pages/compare/ComparePage').then((m) => ({ default: m.ComparePage })))
 const DataHealthPage = lazy(() => import('@/pages/DataHealth').then((m) => ({ default: m.DataHealthPage })))
+const DividendsCalendarPage = lazy(() => import('@/pages/DividendsCalendar').then((m) => ({ default: m.DividendsCalendarPage })))
 const EarningsPage = lazy(() => import('@/pages/Earnings').then((m) => ({ default: m.EarningsPage })))
 const EtfPage = lazy(() => import('@/pages/Etf').then((m) => ({ default: m.EtfPage })))
 const HeatmapPage = lazy(() => import('@/pages/Heatmap').then((m) => ({ default: m.HeatmapPage })))
@@ -117,6 +118,7 @@ export default function App() {
           <Route path="/tax/:year?" element={<TaxPage />} />
           <Route path="/watchlist/:id?" element={<WatchlistPage />} />
           <Route path="/earnings/:scope?" element={<EarningsPage />} />
+          <Route path="/dividends/:scope?" element={<DividendsCalendarPage />} />
           <Route path="/companies" element={<Navigate to="/screener" replace />} />
           <Route path="/screener" element={<ScreenerPage />} />
           <Route path="/heatmap" element={<HeatmapPage />} />

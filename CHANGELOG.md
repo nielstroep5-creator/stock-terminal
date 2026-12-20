@@ -2,6 +2,16 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.2.0 (2026-12-20)
+
+### Highlights
+- **Financials power-up:** Click any reported figure on Income Statement, Balance Sheet, or Cash Flow to copy its XBRL tag and open the exact SEC filing (`10-K` / `10-Q`) in a new tab; browse every stored filing in the new **Filings** tab with form filters and search; scan trends instantly with **inline row sparklines**; flip statements into **common-size %** (`% of revenue` / `% of total assets`) and choose `K / M / B / Auto` units that carry into Copy and CSV exports.
+- **Screener `Map` view, richer Heatmap & Watchlist presets:** Visualize any filtered Screener result set directly as an interactive sector treemap (**Map** tab); colour Heatmaps by 12 metrics across Performance, Valuation, and Growth & Quality (`Forward P/E`, `EV/EBITDA`, `P/FCF`, `FCF yield`, `Revenue growth`, `Gross/Operating margin`, `ROE`, `ROIC`); toggle **company logos** on map tiles; switch Watchlist columns in one click with **Overview · Valuation · Performance · Fundamentals · Dividends** preset tabs.
+- **Income & Dividends suite:** Forecast your next 12 months of dividend cash flow on the new **Portfolio → Income** tab (annual total, monthly average, portfolio yield, yield on cost, monthly bar chart, and holding breakdown); simulate compounding on any dividend stock with the interactive **Dividend & DRIP calculator**; browse upcoming and recent payouts across stocks and ETFs on the new **Dividend calendar** page (`/dividends`).
+
+### Improved
+- **Dividend yield history chart:** Added a `5Y / 10Y / All` range toggle and a summary line showing the current yield versus its period average and range.
+
 ## 2.1.4 (2026-12-20)
 
 ### Fixed

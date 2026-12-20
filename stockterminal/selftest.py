@@ -3150,6 +3150,171 @@ def cold_load_perf():
     return "snapshot reload, bulk bump SWR, lite ecal, fast watchlist, session cache, quote deadline & heatmap cache ok"
 
 
+def v22_features():
+    """Offline tests for v2.2.0: SEC filing links & /api/filings, heatmap metrics, pf_income, and div_cal."""
+    import asyncio
+    import datetime as dt
+    import json
+    import sqlite3
+    import tempfile
+    from unittest.mock import patch
+
+    from . import db, div_cal, heatmap, pf_income, portfolio, screener
+    from .app import server as srv
+
+    old_db_path, old_db_mod = srv.DB_PATH, db.DB_PATH
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            tdb = Path(td) / "terminal.db"
+            conn = sqlite3.connect(tdb)
+            conn.executescript(db.SCHEMA)
+            db._migrate(conn)
+            conn.execute(
+                "INSERT INTO companies (cik, ticker, name, display_name, sector, industry) VALUES (?,?,?,?,?,?)",
+                (320193, "TEST", "TEST CORP", "Test Corp", "Technology", "Software"),
+            )
+            conn.execute(
+                "INSERT INTO filings (cik, accn, form, filing_date, report_date, primary_doc) VALUES (?,?,?,?,?,?)",
+                (320193, "0000320193-26-000010", "10-K", "2026-02-01", "2025-12-31", "test-20251231.htm"),
+            )
+            conn.execute(
+                "INSERT INTO financials (cik, item, period_type, fiscal_year, fiscal_quarter, calendar_quarter, "
+                "end_date, value, unit, source, method, is_derived, filed, accn) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (320193, "revenue", "FY", 2025, None, "2025Q4", "2025-12-31", 1_000_000_000.0, "USD",
+                 "us-gaap:Revenues", "reported", 0, "2026-02-01", "0000320193-26-000010"),
+            )
+            today = dt.date.today()
+            conn.executemany(
+                "INSERT INTO dividends (ticker, date, amount) VALUES (?,?,?)",
+                [
+                    ("TEST", (today - dt.timedelta(days=280)).isoformat(), 0.25),
+                    ("TEST", (today - dt.timedelta(days=190)).isoformat(), 0.25),
+                    ("TEST", (today - dt.timedelta(days=100)).isoformat(), 0.25),
+                    ("TEST", (today - dt.timedelta(days=10)).isoformat(), 0.25),
+                ],
+            )
+            conn.execute(
+                "INSERT INTO etfs (ticker, name, category, total_assets, yield_, nav) VALUES (?,?,?,?,?,?)",
+                ("TETF", "Test Income ETF", "High Dividend", 2e9, 0.045, 50.0),
+            )
+            ex_d = (today + dt.timedelta(days=12)).isoformat()
+            pay_d = (today + dt.timedelta(days=25)).isoformat()
+            conn.execute(
+                "INSERT INTO pf_events (symbol, data, fetched) VALUES (?,?,?)",
+                ("TETF", json.dumps({"version": 3, "ex_dividend": ex_d, "dividend_date": pay_d,
+                                     "last_dividend": 0.5, "dividends_per_year": 4}), 1e9),
+            )
+            conn.commit()
+
+            # 1. /api/statements/{t} includes accn + filings EDGAR URL map; /api/filings/{t} lists filings
+            srv.DB_PATH = db.DB_PATH = tdb
+            db.close_read_conns()
+
+            async def _call(path):
+                route, _, qs = path.partition("?")
+                status, body = 500, bytearray()
+                scope = {"type": "http", "asgi": {"version": "3.0"}, "method": "GET", "path": route,
+                         "raw_path": route.encode(), "query_string": qs.encode(), "headers": [],
+                         "scheme": "http", "server": ("test", 80), "client": ("127.0.0.1", 12345)}
+
+                async def receive():
+                    return {"type": "http.request", "body": b"", "more_body": False}
+
+                async def send(msg):
+                    nonlocal status
+                    if msg["type"] == "http.response.start":
+                        status = msg["status"]
+                    elif msg["type"] == "http.response.body":
+                        body.extend(msg.get("body") or b"")
+
+                await srv.app(scope, receive, send)
+                return status, bytes(body)
+
+            code, raw = asyncio.run(_call("/api/statements/TEST?period=FY"))
+            stmt = json.loads(raw)
+            assert code == 200 and stmt["rows"][0]["values"]["2025-12-31"]["accn"] == "0000320193-26-000010", stmt
+            fref = stmt["filings"]["0000320193-26-000010"]
+            assert fref["form"] == "10-K" and "320193/000032019326000010/test-20251231.htm" in fref["url"], fref
+
+            code, raw = asyncio.run(_call("/api/filings/TEST"))
+            fl = json.loads(raw)
+            assert code == 200 and len(fl["filings"]) == 1 and fl["filings"][0]["form"] == "10-K", fl
+            assert "CIK=0000320193" in fl["edgar_browse_url"], fl
+
+            # 2. heatmap.build keeps all new colour-by metric keys
+            sample_row = {
+                "ticker": "TEST", "name": "Test Corp", "sector": "Technology", "industry": "Software",
+                "market_cap": 10e9, "price": 100.0, "change": 0.01, "pe": 20.0, "fwd_pe": 18.0,
+                "ev_ebitda": 14.0, "pfcf": 22.0, "fcf_yield": 0.045, "div_yield": 0.01,
+                "revenue_yoy": 0.15, "gross_margin": 0.72, "operating_margin": 0.30, "roe": 0.25, "roic": 0.20,
+            }
+            hm = heatmap.build([sample_row], universe="all")
+            got = hm["rows"][0]
+            for k in ("fwd_pe", "ev_ebitda", "pfcf", "fcf_yield", "revenue_yoy", "gross_margin", "operating_margin", "roe", "roic"):
+                assert got[k] == sample_row[k], (k, got)
+
+            # 3. div_cal.build returns stock rhythm-projected ex-date + ETF announced ex/pay dates offline
+            with patch.object(screener, "rows", return_value=[sample_row]):
+                dc = div_cal.build(conn, ["TEST", "TETF"], etfs={"TETF"}, held={"TEST"},
+                                   lists=[{"id": 1, "name": "Income", "tickers": ["TETF"]}], scope="all", today=today)
+            assert any(e["ticker"] == "TEST" and e["kind"] == "ex" and e["expected"] and e["held"] for e in dc["events"]), dc["events"]
+            assert any(e["ticker"] == "TETF" and e["kind"] == "ex" and e["date"] == ex_d and e["etf"] and e["watched"] and e["div_yield"] == 0.045 for e in dc["events"]), dc["events"]
+            assert any(e["ticker"] == "TETF" and e["kind"] == "pay" and e["date"] == pay_d for e in dc["events"]), dc["events"]
+            assert abs(pf_income._fx_to_account({}, "USD", "EUR", {"pair": "EUR/USD", "rate": 1.1}) - (1.0 / 1.1)) < 1e-9
+
+            # 4. pf_income.build computes 12 monthly buckets, annual total, YoC, and GBX->GBP conversion
+            fake_page = {
+                "account_currency": "GBP",
+                "other_currency": None,
+                "fx": None,
+                "positions": [
+                    {
+                        "t212_ticker": "TSTl_EQ", "ticker": "TST.L", "name": "UK Co", "currency": "GBX",
+                        "quantity": 100.0, "current_price": 1000.0, "value": 1000.0, "cost": 800.0, "yahoo": "TST.L",
+                    },
+                    {
+                        "t212_ticker": "TEST_US_EQ", "ticker": "TEST", "name": "Test Corp", "currency": "USD",
+                        "quantity": 10.0, "current_price": 100.0, "value": 800.0, "cost": 500.0, "yahoo": "TEST",
+                    },
+                ],
+            }
+            conn.execute(
+                "INSERT OR REPLACE INTO pf_events (symbol, data, fetched) VALUES (?,?,?)",
+                ("TST.L", json.dumps({
+                    "version": 3, "last_dividend": 25.0, "dividends_per_year": 2,
+                    "last_dividend_date": (today - dt.timedelta(days=30)).isoformat(),
+                    "dividend_history": [
+                        [(today - dt.timedelta(days=210)).isoformat(), 25.0],
+                        [(today - dt.timedelta(days=30)).isoformat(), 25.0],
+                    ],
+                }), 1e9),
+            )
+            conn.commit()
+            conn.close()
+
+            def _pconn():
+                c = sqlite3.connect(tdb)
+                return c
+
+            with patch.object(portfolio, "build", return_value=fake_page), \
+                 patch.object(portfolio, "hidden", return_value=set()), \
+                 patch.object(db, "personal_conn", side_effect=_pconn):
+                inc = pf_income.build(refresh=False)
+            assert not inc["empty"] and len(inc["months"]) == 12, inc
+            # UK Co: 25 GBX = 0.25 GBP * 2/yr * 100 = 50.00 GBP; Test Corp: $1.00 * 10 * (800/1000) = 8.00 GBP
+            assert abs(inc["annual_total"] - 58.0) < 0.05, inc
+            assert abs(inc["monthly_avg"] - (58.0 / 12)) < 0.05, inc
+            assert abs(inc["yield_on_cost"] - (58.0 / 1300.0)) < 0.001, inc
+            db.close_read_conns()
+    finally:
+        srv.DB_PATH = old_db_path
+        db.DB_PATH = old_db_mod
+        db.close_read_conns()
+
+    return "SEC filing links, heatmap metrics, pf_income forecast & div_cal ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -3185,6 +3350,7 @@ def main():
     check("Wave 1 API fixes (dotted aliases, negative fwd_pe, AI enabled)", wave1_api_fixes)
     check("Wave 3 data rules & API caching (offline)", wave3_data_and_perf)
     check("cold-load performance & caching (offline)", cold_load_perf)
+    check("v2.2.0 features (filings, heatmap, income, div calendar)", v22_features)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

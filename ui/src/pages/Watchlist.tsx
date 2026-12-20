@@ -92,6 +92,13 @@ const COLS: Col[] = [
   { k: 'note', label: 'Note', cell: () => null, sort: (r) => (r.note || '~').toLowerCase(), tip: 'Your own note. Click to write one.', left: true },
 ]
 const DEFAULT_COLS = COLS.filter((c) => c.def).map((c) => c.k).join(',')
+const WL_PRESETS: { id: string; label: string; cols: string[] }[] = [
+  { id: 'overview', label: 'Overview', cols: COLS.filter((c) => c.def).map((c) => c.k) },
+  { id: 'valuation', label: 'Valuation', cols: ['price', 'market_cap', 'pe', 'fwd_pe', 'ps', 'pfcf', 'pocf', 'ev_ebitda', 'fcf_yield'] },
+  { id: 'performance', label: 'Performance', cols: ['spark', 'price', 'change', 'r_1w', 'r_1m', 'r_3m', 'r_6m', 'r_ytd', 'r_1y', 'from_high'] },
+  { id: 'fundamentals', label: 'Fundamentals', cols: ['price', 'market_cap', 'rev_growth', 'eps_growth', 'net_margin', 'target_upside', 'rating', 'earnings_date'] },
+  { id: 'dividends', label: 'Dividends', cols: ['price', 'change', 'market_cap', 'div_yield', 'pe', 'payout_ratio', 'expense_ratio', 'since_added', 'buy_below'].filter((k) => COLS.some((c) => c.k === k)) },
+]
 const ASC_FIRST = new Set(['earnings_date', 'buy_below'])
 
 /** A small window that asks for the name of a list (new list, rename). */
@@ -292,10 +299,14 @@ function WatchlistBody() {
 
   const phone = usePhone()
   const [sk, sd] = pref<string>('ui2', 'wl_sort', '').split(':')
+  const storedCols = pref<string>('ui2', 'wl_cols', DEFAULT_COLS)
+  const storedView = pref<string>('ui2', 'wl_view', '')
+  const activeView = storedView || (storedCols !== DEFAULT_COLS ? 'custom' : 'overview')
   const picked = useMemo(() => {
-    const on = pref<string>('ui2', 'wl_cols', DEFAULT_COLS).split(',')
+    const preset = WL_PRESETS.find((p) => p.id === activeView)
+    const on = preset ? preset.cols : storedCols.split(',')
     return COLS.filter((c) => on.includes(c.k))
-  }, [pref])
+  }, [activeView, storedCols])
   // phones: ticker, price and today's change fit without sideways scrolling (blueprint §6.10), plus the column you sort by
   const cols = useMemo(() => (phone ? COLS.filter((c) => c.k === 'price' || c.k === 'change' || (c.k === sk && c.k !== 'note' && c.k !== 'spark')) : picked), [phone, picked, sk])
   const sorted = useMemo(() => {
@@ -378,6 +389,7 @@ function WatchlistBody() {
     const on = new Set(picked.map((c) => c.k))
     if (on.has(k)) on.delete(k)
     else on.add(k)
+    setPref('ui2', 'wl_view', 'custom')
     setPref('ui2', 'wl_cols', COLS.map((c) => c.k).filter((x) => on.has(x)).join(',') || 'price')
   }
   const doExport = () => act(async () => {
@@ -457,7 +469,7 @@ function WatchlistBody() {
                 </button>
               )
             })}
-            <div className="mt-1.5 border-t pt-2"><Button size="sm" className="w-full" onClick={() => setPref('ui2', 'wl_cols', DEFAULT_COLS)}>Default columns</Button></div>
+            <div className="mt-1.5 border-t pt-2"><Button size="sm" className="w-full" onClick={() => { setPref('ui2', 'wl_view', 'overview'); setPref('ui2', 'wl_cols', DEFAULT_COLS) }}>Default columns</Button></div>
           </PopoverContent>
         </Popover>
         <Popover open={menu} onOpenChange={setMenu}>
@@ -481,7 +493,32 @@ function WatchlistBody() {
       )}
       {stored.isError && <Card className="p-card text-down">Could not load the list: {stored.error.message}</Card>}
 
-      <Card className="relative min-w-0 overflow-x-auto">
+      <Card className="min-w-0 overflow-hidden">
+        {sorted.length > 0 && !phone && (
+          <div role="tablist" aria-label="Column presets" className="flex items-center gap-0.5 overflow-x-auto border-b px-3 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {WL_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="tab"
+                aria-selected={activeView === p.id}
+                onClick={() => setPref('ui2', 'wl_view', p.id)}
+                className={cn(
+                  'h-7 shrink-0 rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+                  activeView === p.id && 'bg-secondary text-foreground',
+                )}
+              >
+                {p.label}
+              </button>
+            ))}
+            {activeView === 'custom' && (
+              <span className="ml-0.5 inline-flex h-7 shrink-0 items-center rounded-md bg-secondary px-2.5 text-[13px] font-medium text-foreground">
+                Custom
+              </span>
+            )}
+          </div>
+        )}
+        <div className="relative overflow-x-auto">
         {sorted.length > 0 ? (
           <table className="tbl tight sticky-first edge">
             <thead>
@@ -578,6 +615,7 @@ function WatchlistBody() {
             This list is empty. Add a ticker with the box above, or with the star on a stock page.
           </div>
         )}
+        </div>
       </Card>
       <p className="text-xs text-muted-foreground">
         {hits.length > 0 && <><b className="text-up">{hits.map((r) => r.ticker).join(', ')}</b> {hits.length === 1 ? 'is' : 'are'} at or under your buy-below price. </>}

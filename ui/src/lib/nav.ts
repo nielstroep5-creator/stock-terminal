@@ -1,4 +1,4 @@
-import { Bell, Briefcase, CalendarDays, ChartLine, HeartPulse, Home, LayoutGrid, Layers, ListFilter, Receipt, Shapes, Star } from 'lucide-react'
+import { Bell, Briefcase, CalendarDays, ChartLine, HandCoins, HeartPulse, Home, LayoutGrid, Layers, ListFilter, Receipt, Shapes, Star } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 export type NavGroup = 'home' | 'markets' | 'research' | 'mine'
@@ -28,6 +28,7 @@ export const NAV: NavItem[] = [
   { to: '/heatmap', label: 'Heatmap', icon: LayoutGrid, group: 'markets', words: 'heat map treemap market map s&p 500 nasdaq 100 sectors movers today performance' },
   { to: '/sectors', label: 'Sectors & industries', icon: Shapes, group: 'markets', words: 'sector industry industries median margins valuation rank peers groups' },
   { to: '/earnings', label: 'Earnings calendar', icon: CalendarDays, group: 'markets', words: 'earnings calendar results dates surprises beat miss estimates reporting' },
+  { to: '/dividends', label: 'Dividend calendar', icon: HandCoins, group: 'markets', words: 'dividend calendar ex-dividend pay date yield income payout upcoming' },
   // the Screener is also the list of all companies (the old Companies page)
   { to: '/screener', label: 'Screener', icon: ListFilter, group: 'research', also: ['/load', '/companies'], words: 'find filter screen all companies p/e pe ratio valuation cheap dividend yield growth margin roic return export' },
   { to: '/compare', label: 'Compare', icon: ChartLine, group: 'research', words: 'chart side by side companies metrics revenue growth versus vs' },

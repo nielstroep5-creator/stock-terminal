@@ -20,6 +20,7 @@ import { fromList } from '@/lib/stocklist'
 import { useToast } from '@/lib/toast'
 import { cn, copyRows, MOD } from '@/lib/utils'
 import { ChartsView } from './screener/Charts'
+import { ScreenerMapView } from './screener/MapView'
 import { ColumnPicker } from './screener/ColumnPicker'
 import { AddFilter, FilterRow, FilterSearch, groupLabel, itemCls, UniverseChips } from './screener/Filters'
 import { active, EMPTY, filterRows, has, LOW_FIRST, PRESETS, presetScreen, short, sortRows, VIEW_COLS, VIEWS } from './screener/model'
@@ -92,12 +93,12 @@ export function ScreenerPage() {
   const cols = useMemo(() => {
     let keys: string[]
     if (view === 'filtered') keys = [...new Set(screen.f.map((c) => c.k))]
-    else if (view === 'charts') keys = []
+    else if (view === 'charts' || view === 'map') keys = []
     else keys = st.customCols ?? VIEW_COLS[view]
     keys = keys.filter((k) => byKey[k])
-    if (view !== 'charts' && byKey[sortKey] && !keys.includes(sortKey)) keys = [...keys, sortKey]
+    if (view !== 'charts' && view !== 'map' && byKey[sortKey] && !keys.includes(sortKey)) keys = [...keys, sortKey]
     // phones: the first filtered number and today's move come right after the ticker (blueprint §6.5)
-    if (phone && view !== 'filtered' && view !== 'charts') {
+    if (phone && view !== 'filtered' && view !== 'charts' && view !== 'map') {
       const first = screen.f.find((c) => byKey[c.k])?.k
       keys = [...new Set([...(first ? [first] : []), ...(byKey.change ? ['change'] : []), ...keys])]
     }
@@ -132,7 +133,7 @@ export function ScreenerPage() {
     if (k === sortKey) set({ sortDir: sortDir === 'asc' ? 'desc' : 'asc' })
     else set({ sortKey: k, sortDir: k === 'ticker' || k === 'name' || LOW_FIRST(k, byKey[k]) ? 'asc' : 'desc' })
   }
-  const setView = (v: View) => set({ view: v, customCols: v === 'filtered' || v === 'charts' ? null : savedCols(v) }, true)
+  const setView = (v: View) => set({ view: v, customCols: v === 'filtered' || v === 'charts' || v === 'map' ? null : savedCols(v) }, true)
   const applyPreset = (p: (typeof PRESETS)[number]) => set({ screen: presetScreen(p), name: p[0] }, true)
 
   // /screener?sort=pe (from search: "p/e"): sorted by that number, cheapest first for a multiple
@@ -181,7 +182,7 @@ export function ScreenerPage() {
       toast('Could not copy the link. Copy it from the address bar.')
     }
   }
-  const tableCols = view === 'charts' ? [byKey.change, ...(byKey[sortKey] && sortKey !== 'change' ? [byKey[sortKey]] : [])].filter(Boolean) as Field[] : cols
+  const tableCols = view === 'charts' || view === 'map' ? [byKey.change, ...(byKey[sortKey] && sortKey !== 'change' ? [byKey[sortKey]] : [])].filter(Boolean) as Field[] : cols
   const cell = (f: Field, v: unknown) => (f.fmt === 'text' ? String(v ?? '') : !has(v) ? '' : f.fmt === 'pct' ? +(v * 100).toFixed(4) : +v.toFixed(4))
   const head = () => ['Ticker', 'Company', ...tableCols.map((c) => c.label + (c.fmt === 'pct' ? ' (%)' : ''))]
   const copyTable = async () => {
@@ -378,7 +379,7 @@ export function ScreenerPage() {
           </div>
           {phone && count}
           <div className="grow" />
-          {view !== 'charts' && view !== 'filtered' && (
+          {view !== 'charts' && view !== 'filtered' && view !== 'map' && (
             <ColumnPicker fields={fields} cols={st.customCols ?? VIEW_COLS[view]} viewLabel={VIEWS.find(([k]) => k === view)![1]} custom={!!st.customCols} onChange={(c) => set({ customCols: c })} onReset={() => set({ customCols: null })} />
           )}
           <Hint label="Copy the results to paste into a spreadsheet"><Button size="icon" aria-label="Copy" disabled={!hits.length} onClick={() => void copyTable()}><Copy /></Button></Hint>
@@ -403,6 +404,8 @@ export function ScreenerPage() {
           <div className="px-4 py-10 text-center text-[13px] text-muted-foreground">No company matches all filters. Loosen or remove one of them, or <button type="button" className="font-medium text-primary hover:underline" onClick={reset}>reset the screen</button>.</div>
         ) : view === 'charts' ? (
           <ChartsView rows={hits} sortField={byKey[sortKey]} onOpen={open} />
+        ) : view === 'map' ? (
+          <ScreenerMapView rows={hits} phone={phone} onOpen={(ticker) => { fromList(hits.map((h) => h.ticker), 'Screener', 'Back to screen'); nav(`/stock/${ticker}`) }} />
         ) : view === 'filtered' && !cols.length ? (
           <div className="px-4 py-10 text-center text-[13px] text-muted-foreground">Add a filter: this view shows one column for each.</div>
         ) : (

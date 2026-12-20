@@ -28,6 +28,7 @@ import { StockSkeleton, TableSkeleton } from '@/components/app/Skeleton'
 const Dividends = lazy(() => import('@/pages/stock/Dividends').then((m) => ({ default: m.Dividends })))
 const EarningsHistory = lazy(() => import('@/pages/stock/EarningsHistory').then((m) => ({ default: m.EarningsHistory })))
 const Estimates = lazy(() => import('@/pages/stock/Estimates').then((m) => ({ default: m.Estimates })))
+const Filings = lazy(() => import('@/pages/stock/Filings').then((m) => ({ default: m.Filings })))
 const Financials = lazy(() => import('@/pages/stock/Financials').then((m) => ({ default: m.Financials })))
 const Ratios = lazy(() => import('@/pages/stock/Financials').then((m) => ({ default: m.Ratios })))
 const Ownership = lazy(() => import('@/pages/stock/Ownership').then((m) => ({ default: m.Ownership })))
@@ -51,6 +52,7 @@ const TABS = [
   ['earnings', 'Earnings'],
   ['dividends', 'Dividends'],
   ['ownership', 'Ownership'],
+  ['filings', 'Filings'],
 ] as const
 type TabKey = (typeof TABS)[number][0]
 
@@ -64,7 +66,7 @@ function hasTab(info: CompanyInfo, k: TabKey) {
   if (k === 'estimates') return !!info.analyst
   if (k === 'earnings') return !!info.analyst && !info.is_etf
   if (k === 'dividends') return info.has_dividends
-  if (k === 'ownership') return !!info.company?.cik && !info.is_etf
+  if (k === 'ownership' || k === 'filings') return !!info.company?.cik && !info.is_etf
   return info.has_financials && (k !== 'segments' || info.has_segments)
 }
 
@@ -163,14 +165,19 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
   const { ref: priceRef, stuck } = useScrolledPast()
   const navigate = useNavigate()
   const finStatement = pref<string>('ui2', 'fin_statement', 'income')
-  const finMenu = ([['income', 'Income statement'], ['balance', 'Balance sheet'], ['cashflow', 'Cash flow']] as const).map(([k, l]) => ({
-    label: l,
-    current: tab === 'financials' && finStatement === k,
-    onSelect: () => {
-      setPref('ui2', 'fin_statement', k)
-      navigate(`/stock/${t}/financials`)
-    },
-  }))
+  const finMenu = [
+    ...([['income', 'Income statement'], ['balance', 'Balance sheet'], ['cashflow', 'Cash flow']] as const).map(([k, l]) => ({
+      label: l,
+      current: tab === 'financials' && finStatement === k,
+      onSelect: () => {
+        setPref('ui2', 'fin_statement', k)
+        navigate(`/stock/${t}/financials`)
+      },
+    })),
+    ...(info?.company?.cik && !info.is_etf
+      ? [{ label: 'SEC filings', current: tab === 'filings', onSelect: () => navigate(`/stock/${t}/filings`) }]
+      : []),
+  ]
   useEffect(() => {
     if (tab && TABS.some(([k]) => k === tab)) {
       setPref('ui2', 'stock_tab', tab)
@@ -373,6 +380,7 @@ export function StockPage({ onSearch }: { onSearch?: () => void }) {
           {tab === 'earnings' && <EarningsHistory t={t} />}
           {tab === 'dividends' && <Dividends t={t} />}
           {tab === 'ownership' && <Ownership t={t} />}
+          {tab === 'filings' && <Filings t={t} name={name} />}
         </Suspense>
       )}
     </main>

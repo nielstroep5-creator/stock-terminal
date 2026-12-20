@@ -2019,6 +2019,17 @@ def companies(live: int = 0):
 
 
 # --------------------------------------------------------------------------- statements & metrics
+def _edgar_url(cik, accn, primary_doc=None):
+    """Direct SEC EDGAR URL for a filing (document if known, else its index page)."""
+    clean = str(accn or "").strip()
+    nodash = clean.replace("-", "")
+    if not nodash or cik is None:
+        return None
+    if primary_doc:
+        return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{nodash}/{primary_doc}"
+    return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{nodash}/{clean}-index.htm"
+
+
 def _table(rows, key_col, ptype, flags):
     periods = {}
     for r in rows:
@@ -2030,6 +2041,8 @@ def _table(rows, key_col, ptype, flags):
         cell = dict(v=r["value"])
         if "source" in r:
             cell.update(src=r["source"], m=r["method"], filed=r["filed"])
+            if r.get("accn"):
+                cell["accn"] = r["accn"]
             if r["original_value"] is not None and r["value"] and \
                     abs(r["original_value"] - r["value"]) > 1e-6 * max(1, abs(r["value"])):
                 cell["orig"] = r["original_value"]
@@ -2083,6 +2096,19 @@ def statements(ticker: str, period: str = "FY"):
     cik = cik_of(t)
     rows = q("SELECT * FROM financials WHERE cik=? AND period_type=?", (cik, period))
     periods, values = _table(rows, "item", period, flags_for(cik, t))
+    used_accns = {c["accn"] for by_p in values.values() for c in by_p.values() if c.get("accn")}
+    filings_map = {}
+    if used_accns:
+        frows = q("SELECT accn, form, filing_date, report_date, primary_doc FROM filings WHERE cik=?", (cik,))
+        by_accn = {fr["accn"]: fr for fr in frows}
+        for accn in used_accns:
+            fr = by_accn.get(accn)
+            filings_map[accn] = dict(
+                form=fr["form"] if fr else None,
+                filed=fr["filing_date"] if fr else None,
+                report_date=fr["report_date"] if fr else None,
+                url=_edgar_url(cik, accn, fr["primary_doc"] if fr else None),
+            )
     out = []
     for i in ITEMS:
         if i["key"] in values:
@@ -2090,7 +2116,7 @@ def statements(ticker: str, period: str = "FY"):
                             fmt=KIND_FMT[i["kind"]], bold=i["key"] in BOLD,
                             derived=not i["tags"], values=values[i["key"]]))
     return dict(periods=periods, rows=out, statements=STATEMENT_NAMES, currency=reporting_currency(cik),
-                converted_from=converted_from(cik), annual_only=annual_only(cik))
+                converted_from=converted_from(cik), annual_only=annual_only(cik), filings=filings_map)
 
 
 @app.get("/api/metrics/{ticker}")
@@ -2101,6 +2127,31 @@ def metrics(ticker: str, period: str = "FY"):
     out = [dict(key=k, label=l, group=g, fmt=f, values=values[k]) for k, l, g, f in METRICS if k in values]
     return dict(periods=periods, rows=out, currency=reporting_currency(cik),
                 converted_from=converted_from(cik), annual_only=annual_only(cik))
+
+
+@app.get("/api/filings/{ticker}")
+def company_filings(ticker: str):
+    """Stored SEC filings for one company, newest first, with direct SEC EDGAR document links."""
+    t = _resolve_ticker(ticker)
+    cik = cik_of(t)
+    rows = q("SELECT accn, form, filing_date, report_date, primary_doc FROM filings WHERE cik=? "
+             "ORDER BY filing_date DESC, accn DESC", (cik,))
+    return dict(
+        cik=cik,
+        ticker=t,
+        edgar_browse_url=f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={int(cik):010d}&owner=exclude&count=40",
+        filings=[
+            dict(
+                accn=r["accn"],
+                form=r["form"],
+                filing_date=r["filing_date"],
+                report_date=r["report_date"],
+                primary_doc=r["primary_doc"],
+                url=_edgar_url(cik, r["accn"], r["primary_doc"]),
+            )
+            for r in rows
+        ],
+    )
 
 
 @app.get("/api/segments/{ticker}")
@@ -3102,6 +3153,13 @@ def portfolio_calendar(refresh: int = 0, _user: dict | None = Depends(_require_u
     return events.portfolio_calendar(refresh=bool(refresh))
 
 
+@app.get("/api/portfolio/income")
+def portfolio_income(refresh: int = 0, _user: dict | None = Depends(_require_user)):
+    """Projected 12-month dividend income by month and holding (Trading 212 or manual trades)."""
+    from .. import pf_income
+    return pf_income.build(refresh=bool(refresh))
+
+
 @app.get("/api/portfolio/costs")
 def portfolio_costs(refresh: int = 0, _user: dict | None = Depends(_require_user)):
     """Trade costs from Trading 212 (by kind, year and holding) and the yearly cost (TER) of your ETFs."""
@@ -3995,6 +4053,57 @@ def earnings_calendar(request: Request, scope: str = "all", refresh: int = 0, li
         total_companies=len(db_stocks),
         lists=[dict(id=x["id"], name=x["name"], count=len(x["tickers"])) for x in lists],
     )
+    return out
+
+
+_dcal_lock = threading.Lock()
+_dcal_cache: dict[tuple, dict] = {}
+
+
+@app.get("/api/dividend-calendar")
+def dividend_calendar(request: Request, scope: str = "all"):
+    """Market-wide Dividend Calendar (stockterminal/div_cal.py): upcoming and recent ex-dividend and pay dates
+    across all loaded stocks and ETFs, filterable to all | watch | held | <list_id>."""
+    from .. import div_cal
+    user = _current_user(request)
+    has_personal = (not config.is_cloud()) or bool(user)
+    lists = _wl(watchlist.lists) if has_personal else []
+    held = set(_held_tickers()) if has_personal else set()
+
+    etf_all = {r["ticker"] for r in q("SELECT ticker FROM etfs")}
+    db_stocks = [r["ticker"] for r in q("SELECT ticker FROM companies WHERE ticker IS NOT NULL ORDER BY ticker")
+                 if r["ticker"] not in etf_all]
+
+    if scope == "held":
+        ts = sorted(held)
+    elif scope == "watch":
+        ts = [t for x in lists for t in x["tickers"]]
+    elif scope.isdigit():
+        ts = next((x["tickers"] for x in lists if x["id"] == int(scope)), None)
+        if ts is None:
+            if not has_personal:
+                scope = "all"
+                ts = db_stocks + sorted(etf_all)
+            else:
+                raise HTTPException(404, "That watchlist no longer exists")
+    else:
+        scope = "all"
+        ts = db_stocks + sorted(etf_all) + [t for x in lists for t in x["tickers"]] + sorted(held)
+
+    ts = list(dict.fromkeys(ts))
+    ver = db.data_version(path=DB_PATH)
+    today_s = time.strftime("%Y-%m-%d")
+    cache_key = (str(DB_PATH), ver, today_s, scope, (user or {}).get("id") if config.is_cloud() else "local")
+    with _dcal_lock:
+        hit = _dcal_cache.get(cache_key)
+    if hit is not None:
+        return hit
+    with db.read_conn(DB_PATH) as conn:
+        out = div_cal.build(conn, ts, etfs=etf_all, held=held, lists=lists, scope=scope)
+    with _dcal_lock:
+        if len(_dcal_cache) >= 8:
+            _dcal_cache.clear()
+        _dcal_cache[cache_key] = out
     return out
 
 

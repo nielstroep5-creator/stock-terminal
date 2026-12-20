@@ -8,7 +8,7 @@ export type Op = '>' | '<' | 'between' | '='
 export type Cond = { k: string; op: Op; a: number | null; b: number | null }
 export type Screen = { f: Cond[]; sec: string[]; q: string; /** industries (a drill-down from Sectors) */ ind?: string[] }
 export type Saved = { name: string; s: Screen }
-export type View = 'general' | 'filtered' | 'valuation' | 'technical' | 'dividends' | 'performance' | 'charts'
+export type View = 'general' | 'filtered' | 'valuation' | 'technical' | 'dividends' | 'performance' | 'charts' | 'map'
 
 export const EMPTY: Screen = { f: [], sec: [], q: '' }
 export const DEFAULT_SORT = 'market_cap:desc'
@@ -31,14 +31,14 @@ export const PRESETS: [string, string, [string, Op, number, number?][]][] = [
 export const presetScreen = (p: (typeof PRESETS)[number]): Screen => ({ f: p[2].map((c) => ({ k: c[0], op: c[1], a: c[2], b: c[3] ?? null })), sec: [], q: '' })
 
 /** The columns of each view. General is yours to change (the old screen's scrCols); the others start from these. */
-export const VIEW_COLS: Record<Exclude<View, 'filtered' | 'charts'>, string[]> = {
+export const VIEW_COLS: Record<Exclude<View, 'filtered' | 'charts' | 'map'>, string[]> = {
   general: ['market_cap', 'price', 'change', 'pe', 'revenue_yoy', 'operating_margin', 'roic', 'div_yield', 'r_1y'],
   valuation: ['market_cap', 'pe', 'fwd_pe', 'ps', 'pfcf', 'pb', 'ev_ebitda', 'peg', 'fcf_yield'],
   technical: ['price', 'change', 'from_high', 'from_low', 'r_1m', 'r_3m', 'r_6m', 'beta'],
   dividends: ['div_yield', 'div_yield_ttm', 'payout_ratio', 'div_cagr_5y', 'div_years_growth', 'div_years_paid', 'price'],
   performance: ['change', 'r_1w', 'r_1m', 'r_3m', 'r_6m', 'r_ytd', 'r_1y', 'r_3y', 'r_5y'],
 }
-export const VIEWS: [View, string][] = [['general', 'General'], ['filtered', 'Filtered on'], ['valuation', 'Valuation'], ['technical', 'Technical'], ['dividends', 'Dividends'], ['performance', 'Performance'], ['charts', 'Charts']]
+export const VIEWS: [View, string][] = [['general', 'General'], ['filtered', 'Filtered on'], ['valuation', 'Valuation'], ['technical', 'Technical'], ['dividends', 'Dividends'], ['performance', 'Performance'], ['charts', 'Charts'], ['map', 'Map']]
 
 export const SIGNED = new Set(['change', 'r_1w', 'r_1m', 'r_3m', 'r_6m', 'r_ytd', 'r_1y', 'r_3y', 'r_5y', 'from_high', 'from_low', 'target_upside'])
 /** Smaller is the "good" end: sorting by these starts with the lowest. */

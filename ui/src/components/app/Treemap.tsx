@@ -7,6 +7,7 @@ import { arrow, big, fmt, niceName, pctSigned, shownZero, tone } from '@/lib/for
 import { basket } from '@/lib/heat'
 import type { Scale } from '@/lib/heat'
 import { cn } from '@/lib/utils'
+import { Logo } from '@/components/app/Logo'
 import { TickerHover, useCanHover } from '@/components/app/TickerHover'
 
 export type HeatRow = {
@@ -118,7 +119,7 @@ function layout(rows: HeatRow[], W: number, H: number, zoom: { sector?: string; 
   return { tiles, heads }
 }
 
-export function Treemap({ rows, zoom = {}, scale, changeKey, height, compact = false, onZoom, onOpen, label }: {
+export function Treemap({ rows, zoom = {}, scale, changeKey, height, compact = false, showLogos = false, onZoom, onOpen, label }: {
   rows: HeatRow[]
   zoom?: { sector?: string; industry?: string }
   scale: Scale
@@ -126,6 +127,7 @@ export function Treemap({ rows, zoom = {}, scale, changeKey, height, compact = f
   changeKey: string
   height: number
   compact?: boolean
+  showLogos?: boolean
   onZoom?: (sector: string, industry?: string) => void
   onOpen: (ticker: string) => void
   label: string
@@ -220,8 +222,11 @@ export function Treemap({ rows, zoom = {}, scale, changeKey, height, compact = f
           >
             {show && (
               <>
+                {showLogos && b.w >= 68 && b.h >= 56 && (
+                  <Logo t={b.row.ticker} size={bigTile ? 22 : 16} fallback={<span className="hidden" />} className="mb-0.5 shadow-xs" />
+                )}
                 <span className={cn('font-semibold', bigTile ? 'text-[15px]' : b.w >= 64 ? 'text-[12px]' : 'text-[10.5px]')}>{b.row.ticker}</span>
-                <span className={cn('num', bigTile ? 'text-[13px]' : 'text-[10.5px]', 'opacity-90')}>{scale.key === 'pe' || scale.key === 'div_yield' || shownZero(scale.text(v)) ? scale.text(v) : b.w < 60 ? pctSigned(v as number, 1) : `${arrow(v)}${scale.text(v)}`}</span>
+                <span className={cn('num', bigTile ? 'text-[13px]' : 'text-[10.5px]', 'opacity-90')}>{scale.kind !== 'diverging' || shownZero(scale.text(v)) ? scale.text(v) : b.w < 60 ? pctSigned(v as number, 1) : `${arrow(v)}${scale.text(v)}`}</span>
               </>
             )}
           </button>
@@ -240,8 +245,8 @@ export function Treemap({ rows, zoom = {}, scale, changeKey, height, compact = f
           <div className="num mt-1 grid grid-cols-2 gap-x-3">
             <span className="text-muted-foreground">Market cap</span><span className="text-right">{big(t.row.market_cap)}</span>
             <span className="text-muted-foreground">Price</span><span className="text-right">{fmt(t.row.price, 'usdps')}</span>
-            <span className="text-muted-foreground">{scale.key === 'pe' ? 'P/E' : scale.key === 'div_yield' ? 'Dividend yield' : 'Change'}</span>
-            <span className={cn('text-right font-semibold', scale.key !== 'pe' && scale.key !== 'div_yield' && !shownZero(scale.text(t.row[scale.key] as number)) && tone(t.row[scale.key] as number))}>{scale.text(t.row[scale.key] as number)}</span>
+            <span className="text-muted-foreground">{scale.label}</span>
+            <span className={cn('text-right font-semibold', scale.kind === 'diverging' && !shownZero(scale.text(t.row[scale.key] as number)) && tone(t.row[scale.key] as number))}>{scale.text(t.row[scale.key] as number)}</span>
           </div>
         </div>
       )}

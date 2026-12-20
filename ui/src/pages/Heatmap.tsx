@@ -3,7 +3,7 @@
 // (industries), an industry header zooms in again. Everything you choose is in the address, so a link shows the same map:
 //   /heatmap?u=ndx&p=1M&c=change&s=Technology&i=Semiconductors&v=table
 // The choices (universe, period, colour, table) are also remembered (prefs ui2: heat_u, heat_p, heat_c, heat_table).
-import { ChevronDown, ChevronRight, LayoutGrid, Table2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Image, LayoutGrid, Table2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Ago } from '@/components/app/Ago'
@@ -15,9 +15,10 @@ import type { HeatRow } from '@/components/app/Treemap'
 import { Bone } from '@/components/app/Skeleton'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Segmented } from '@/components/ui/segmented'
+import { IconToggle } from '@/components/ui/toggle'
 import { big, fmt, niceName, signed, tone } from '@/lib/format'
 import { basket, COLOUR_BY, colourOf, PERIODS, periodInfo, periodOf, useHeat, useScale } from '@/lib/heat'
-import type { ColourBy, Period } from '@/lib/heat'
+import type { ColourBy, ColourGroup, Period } from '@/lib/heat'
 import { usePhone } from '@/lib/phone'
 import { useSettings } from '@/lib/settings'
 import { fromList } from '@/lib/stocklist'
@@ -34,6 +35,7 @@ export function HeatmapPage() {
   const p = periodOf(params.get('p') || pref<string>('ui2', 'heat_p', '1D'))
   const c = colourOf(params.get('c') || pref<string>('ui2', 'heat_c', 'change'))
   const table = (params.get('v') ?? (pref('ui2', 'heat_table', false) ? 'table' : 'map')) === 'table'
+  const showLogos = pref<boolean>('ui2', 'heat_logos', true)
   const sector = params.get('s') || undefined
   const industry = (sector && params.get('i')) || undefined
   const zoom = useMemo(() => ({ sector, industry }), [sector, industry])
@@ -69,6 +71,7 @@ export function HeatmapPage() {
     nav(`/stock/${t}`)
   }
 
+  const colourGroups: ColourGroup[] = ['Performance', 'Valuation', 'Growth & Quality']
   const colourMenu = (
     <Popover>
       <PopoverTrigger asChild>
@@ -76,12 +79,17 @@ export function HeatmapPage() {
           <span className="text-muted-foreground">Colour:</span> {COLOUR_BY.find((x) => x.value === c)!.label} <ChevronDown className="size-3.5" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-52 p-1">
-        {COLOUR_BY.map((x) => (
-          <button key={x.value} type="button" role="menuitemradio" aria-checked={c === x.value} onClick={() => setC(x.value)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none hover:bg-secondary focus-visible:bg-secondary', c === x.value && 'font-semibold')}>
-            <span className={cn('size-1.5 rounded-full', c === x.value ? 'bg-primary' : 'bg-transparent')} />
-            {x.label}
-          </button>
+      <PopoverContent align="start" className="w-56 p-1">
+        {colourGroups.map((grp, gi) => (
+          <div key={grp} className={gi > 0 ? 'mt-1 border-t pt-1' : undefined}>
+            <div className="px-2 py-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{grp}</div>
+            {COLOUR_BY.filter((x) => x.group === grp).map((x) => (
+              <button key={x.value} type="button" role="menuitemradio" aria-checked={c === x.value} onClick={() => setC(x.value)} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] outline-none hover:bg-secondary focus-visible:bg-secondary', c === x.value && 'font-semibold')}>
+                <span className={cn('size-1.5 rounded-full', c === x.value ? 'bg-primary' : 'bg-transparent')} />
+                {x.label}
+              </button>
+            ))}
+          </div>
         ))}
       </PopoverContent>
     </Popover>
@@ -95,6 +103,11 @@ export function HeatmapPage() {
           <div className="max-sm:w-full"><Segmented label="Period" value={p} onChange={setP} options={PERIODS.map((x) => ({ value: x.value, label: x.value }))} /></div>
           {d && <Segmented label="Which companies" value={d.universes.some((x) => x.key === u) ? u : d.universe} onChange={setU} options={d.universes.map((x) => ({ value: x.key, label: x.label }))} />}
           {colourMenu}
+          {!table && (
+            <IconToggle on={showLogos} onChange={(v) => setPref('ui2', 'heat_logos', v)} label="Show company logos on tiles" text="Logos">
+              <Image />
+            </IconToggle>
+          )}
           <Segmented
             label="Map or table"
             value={table ? 'table' : 'map'}
@@ -132,7 +145,7 @@ export function HeatmapPage() {
       ) : !rows.length ? (
         <Card><Empty>No companies with a market cap here yet.</Empty></Card>
       ) : table ? (
-        <HeatTable rows={rows} period={p} open={open} zoom={zoomTo} sector={sector} industry={industry} />
+        <HeatTable rows={rows} period={p} colour={c} scale={scale} open={open} zoom={zoomTo} sector={sector} industry={industry} />
       ) : (
         <Treemap
           rows={rows}
@@ -141,6 +154,7 @@ export function HeatmapPage() {
           changeKey={info.key}
           height={height}
           compact={phone}
+          showLogos={showLogos}
           onZoom={(s, i) => zoomTo(s, i)}
           onOpen={open}
           label={`Heatmap of ${industry ?? sector ?? uLabel}: ${scale.caption}. Arrow keys move between companies, Enter opens one.`}
@@ -154,9 +168,10 @@ export function HeatmapPage() {
 }
 
 /** The same companies as a table (biggest first): for reading exact numbers and for screen readers. */
-function HeatTable({ rows, period, open, zoom, sector, industry }: { rows: HeatRow[]; period: Period; open: (t: string) => void; zoom: (s?: string, i?: string) => void; sector?: string; industry?: string }) {
+function HeatTable({ rows, period, colour, scale, open, zoom, sector, industry }: { rows: HeatRow[]; period: Period; colour: ColourBy; scale: ReturnType<typeof useScale>; open: (t: string) => void; zoom: (s?: string, i?: string) => void; sector?: string; industry?: string }) {
   const key = periodInfo(period).key
   const sorted = [...rows].sort((a, b) => (b.market_cap || 0) - (a.market_cap || 0))
+  const extraCol = colour !== 'change' && colour !== 'pe' && colour !== 'div_yield'
   return (
     <Card className="min-w-0 overflow-x-auto">
       <table className="tbl sticky-first">
@@ -167,6 +182,7 @@ function HeatTable({ rows, period, open, zoom, sector, industry }: { rows: HeatR
             <th>Market cap</th>
             <th className="max-sm:hidden">Price</th>
             <th>{period}</th>
+            {extraCol && <th>{scale.label}</th>}
             <th className="max-sm:hidden">P/E</th>
             <th className="max-sm:hidden">Div. yield</th>
           </tr>
@@ -192,6 +208,7 @@ function HeatTable({ rows, period, open, zoom, sector, industry }: { rows: HeatR
                 <td>{big(r.market_cap)}</td>
                 <td className="max-sm:hidden">{fmt(r.price, 'usdps')}</td>
                 <td className={tone(v)}>{signed(v, 'pct')}</td>
+                {extraCol && <td className={scale.kind === 'diverging' ? tone(r[scale.key] as number | null) : undefined}>{scale.text(r[scale.key] as number | null)}</td>}
                 <td className="max-sm:hidden">{fmt(r.pe as number | null, 'x')}</td>
                 <td className="max-sm:hidden">{fmt(r.div_yield as number | null, 'pct')}</td>
               </tr>

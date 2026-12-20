@@ -21,6 +21,7 @@ import { OwnTrades } from './OwnTrades'
 import { TradesTab } from './Trades'
 import { Performance } from './Performance'
 import { AllocationTab, AnalysisTab, CalendarTab, CostsTab, XrayTab } from './Tabs'
+import { IncomeTab } from './IncomeTab'
 import { Logo } from '@/components/app/Logo'
 import { TickerHover } from '@/components/app/TickerHover'
 import { TableSkeleton } from '@/components/app/Skeleton'
@@ -30,6 +31,7 @@ const TABS = [
   { id: 'holdings', old: 'holdings', label: 'Holdings' },
   { id: 'allocation', old: 'alloc', label: 'Allocation' },
   { id: 'xray', old: 'xray', label: 'X-ray' },
+  { id: 'income', old: 'income', label: 'Income' },
   { id: 'calendar', old: 'cal', label: 'Calendar' },
   { id: 'analysis', old: 'analysis', label: 'Analysis' },
   { id: 'costs', old: 'costs', label: 'Costs' },
@@ -40,7 +42,7 @@ const TABS = [
 // Reserved portfolio sub-route slugs that must never fall through to HoldingPage (/portfolio/:ticker).
 const RESERVED_SUB_ROUTES: Record<string, string> = {
   performance: 'holdings',
-  dividends: 'calendar',
+  dividends: 'income',
   transactions: 'trades',
   allocation: 'allocation',
 }
@@ -106,6 +108,7 @@ function PortfolioPage({ tab }: { tab: string }) {
       {tab === 'holdings' && <Holdings d={d} />}
       {tab === 'allocation' && <AllocationTab />}
       {tab === 'xray' && <XrayTab />}
+      {tab === 'income' && <IncomeTab />}
       {tab === 'calendar' && <CalendarTab />}
       {tab === 'analysis' && <AnalysisTab />}
       {tab === 'costs' && <CostsTab />}

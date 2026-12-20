@@ -16,6 +16,7 @@ import { api } from '@/lib/api'
 import { big, day, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
+import { DripCalc } from './DripCalc'
 
 type Next = { ex_date: string; pay_date?: string | null }
 type Year = { year: number; rate: number | null; amount: number; special: number; payments: number; growth?: number | null; partial?: boolean }
@@ -140,6 +141,7 @@ export function Dividends({ t }: { t: string }) {
   const d = stored.data
   const top = live.data?.has_dividends ? live.data : d
   const years = pref<string>('ui2', 'div_years', '20')
+  const yieldSpan = pref<string>('ui2', 'div_yield_years', '10')
   const all = pref('ui2', 'div_all', false)
   const [exp, setExp] = useState<ExportSpec | null>(null)
   const hs = useSortPref('div_hist_sort', 'date:desc', ['type'])
@@ -173,33 +175,47 @@ export function Dividends({ t }: { t: string }) {
     }
   }, [d, years, c])
 
-  const yieldOption = useMemo(() => {
+  const yieldMeta = useMemo(() => {
     if (!d?.has_dividends || d.yield_history.length < 2) return null
-    const h = d.yield_history
-    const vals = h.map((p) => p[1])
-    const span = +h[h.length - 1][0].slice(0, 4) - +h[0][0].slice(0, 4)
-    const step = [1, 2, 5, 10].find((n) => span / n <= 12) ?? 20
+    const raw = d.yield_history
+    const endYear = +raw[raw.length - 1][0].slice(0, 4)
+    const h = yieldSpan === 'all' ? raw : raw.filter((p) => +p[0].slice(0, 4) >= endYear - +yieldSpan)
+    const use = h.length >= 2 ? h : raw
+    const vals = use.map((p) => p[1])
     const avg = vals.reduce((a, b) => a + b, 0) / vals.length
+    const min = Math.min(...vals)
+    const max = Math.max(...vals)
+    const now = vals[vals.length - 1]
+    const span = +use[use.length - 1][0].slice(0, 4) - +use[0][0].slice(0, 4)
+    const step = [1, 2, 5, 10].find((n) => span / n <= 12) ?? 20
     const o = baseOption(c)
     return {
-      ...o,
-      grid: { ...o.grid, top: 18 },
-      xAxis: {
-        ...o.xAxis, type: 'category', data: h.map((p) => p[0]), boundaryGap: false,
-        // one label per year, on the first point of that year
-        axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, formatter: (v: string) => v.slice(0, 4), interval: (i: number) => { const y = +h[i][0].slice(0, 4); return i > 0 && y % step === 0 && y !== +h[i - 1][0].slice(0, 4) } },
-      },
-      // from 0: a yield axis that starts at 1% cuts off the years below it, which looks like missing data
-      yAxis: { ...o.yAxis, scale: false, min: 0, axisLabel: { ...o.yAxis.axisLabel, formatter: (x: number) => (x * 100).toFixed(Math.max(...vals) < 0.01 ? 2 : 1) + '%' } },
-      tooltip: { ...o.tooltip, valueFormatter: (x: number) => pct(x) },
-      series: [
-        {
-          name: 'Dividend yield', type: 'line', data: vals, showSymbol: false, lineStyle: { width: 1.7, color: c.primary }, itemStyle: { color: c.primary }, areaStyle: { color: c.primary + '14' },
-          markLine: { symbol: 'none', silent: true, lineStyle: { type: 'dashed', color: c.muted }, z: 5, precision: 6, data: [{ yAxis: avg }], label: { formatter: `avg ${pct(avg)}`, position: 'insideEndTop', color: c.muted, fontSize: 11.5, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 4, padding: [2, 6] } },
+      rows: use,
+      avg,
+      min,
+      max,
+      now,
+      option: {
+        ...o,
+        grid: { ...o.grid, top: 18 },
+        xAxis: {
+          ...o.xAxis, type: 'category', data: use.map((p) => p[0]), boundaryGap: false,
+          // one label per year, on the first point of that year
+          axisLabel: { ...o.xAxis.axisLabel, hideOverlap: true, formatter: (v: string) => v.slice(0, 4), interval: (i: number) => { const y = +use[i][0].slice(0, 4); return i > 0 && y % step === 0 && y !== +use[i - 1][0].slice(0, 4) } },
         },
-      ],
+        // from 0: a yield axis that starts at 1% cuts off the years below it, which looks like missing data
+        yAxis: { ...o.yAxis, scale: false, min: 0, axisLabel: { ...o.yAxis.axisLabel, formatter: (x: number) => (x * 100).toFixed(Math.max(...vals) < 0.01 ? 2 : 1) + '%' } },
+        tooltip: { ...o.tooltip, valueFormatter: (x: number) => pct(x) },
+        series: [
+          {
+            name: 'Dividend yield', type: 'line', data: vals, showSymbol: false, lineStyle: { width: 1.7, color: c.primary }, itemStyle: { color: c.primary }, areaStyle: { color: c.primary + '14' },
+            markLine: { symbol: 'none', silent: true, lineStyle: { type: 'dashed', color: c.muted }, z: 5, precision: 6, data: [{ yAxis: avg }], label: { formatter: `avg ${pct(avg)}`, position: 'insideEndTop', color: c.muted, fontSize: 11.5, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 4, padding: [2, 6] } },
+          },
+        ],
+      },
     }
-  }, [d, c])
+  }, [d, yieldSpan, c])
+  const yieldOption = yieldMeta?.option ?? null
 
   const payout = useMemo(() => {
     const py = (d?.payout_years ?? []).slice(-12)
@@ -319,17 +335,22 @@ export function Dividends({ t }: { t: string }) {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card className="min-w-0">
           <Head title="Dividend yield">
-            <span className="text-xs text-muted-foreground">annual dividend / price</span>
+            <Segmented label="Yield history range" value={yieldSpan} onChange={(v) => setPref('ui2', 'div_yield_years', v)} options={[{ value: '5', label: '5Y' }, { value: '10', label: '10Y' }, { value: 'all', label: 'All' }]} />
             <Hint label="Export the chart as a picture (preview, title, theme, size)">
               <Button size="icon" variant="ghost" aria-label="Export chart" disabled={!yieldOption} onClick={() => setExp({
                 title: `${t} · Dividend yield`, subtitle: 'Trailing 12-month regular dividends divided by price', name: `${t} Dividend yield`,
                 legend: [{ name: 'Dividend yield', color: c.primary }], echarts: () => yieldOption, source: 'Data: Yahoo Finance dividends & prices',
-                csv: () => [['Date', 'Dividend yield'], ...d.yield_history.map(([dt, v]) => [dt, (v * 100).toFixed(2) + '%'])].map((r) => r.join(',')).join('\r\n'),
+                csv: () => [['Date', 'Dividend yield'], ...(yieldMeta?.rows ?? d.yield_history).map(([dt, v]) => [dt, (v * 100).toFixed(2) + '%'])].map((r) => r.join(',')).join('\r\n'),
               })}>
                 <ImageDown />
               </Button>
             </Hint>
           </Head>
+          {yieldMeta && (
+            <div className="num px-4 pt-1 text-xs text-muted-foreground">
+              Now {pct(yieldMeta.now)} · {yieldSpan === 'all' ? 'All-time' : `${yieldSpan}Y`} avg {pct(yieldMeta.avg)} (range {pct(yieldMeta.min)}–{pct(yieldMeta.max)})
+            </div>
+          )}
           <div className="px-4 pt-1 pb-3">{yieldOption ? <EChart option={yieldOption} className="h-[240px]" /> : <div className="py-8 text-muted-foreground">No yield history.</div>}</div>
         </Card>
         <Card className="min-w-0">
@@ -353,6 +374,9 @@ export function Dividends({ t }: { t: string }) {
           <div className="px-4 pt-1 pb-3">{payout ? <EChart option={payout.option} hoverTip focusPeriod={payout.names.length === 1} className="h-[240px]" /> : <div className="py-8 text-muted-foreground">No payout data in the SEC filings.</div>}</div>
         </Card>
       </div>
+      {!d.stopped && top.annual && top.annual > 0 && top.price && top.price > 0 && (
+        <DripCalc t={t} price={top.price} annualDiv={top.annual} defaultDivGrowth={g['5y'] ?? g['3y'] ?? g['1y']} />
+      )}
       <Card className="min-w-0">
         <div className="flex items-center gap-3 border-b px-4 py-3">
           <h2 className="text-[15px] font-semibold">Dividend history</h2>

@@ -92,9 +92,10 @@ export type CompanyInfo = {
 }
 
 export type Period = { key: string; end: string; fy: number; fq: number | null; cq: string; label: string }
-export type Cell = { v: number | null; src?: string; m?: string; filed?: string; orig?: number; flag?: string } | null
+export type FilingRef = { form?: string | null; filed?: string | null; report_date?: string | null; url: string }
+export type Cell = { v: number | null; src?: string; m?: string; filed?: string; orig?: number; flag?: string; accn?: string | null } | null
 export type Row = { key: string; label: string; statement?: string; group?: string; fmt: string; bold?: boolean; values: Record<string, Cell> }
-export type Statements = { periods: Period[]; rows: Row[]; statements: Record<string, string>; currency?: string; converted_from?: string | null; annual_only?: boolean }
+export type Statements = { periods: Period[]; rows: Row[]; statements: Record<string, string>; currency?: string; converted_from?: string | null; annual_only?: boolean; filings?: Record<string, FilingRef> }
 
 export type Prices = { dates: string[]; close: number[]; volume?: (number | null)[]; open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[] }
 export type ChartEvents = {

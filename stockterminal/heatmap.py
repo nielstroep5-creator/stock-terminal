@@ -11,8 +11,13 @@ import threading
 from . import db
 
 UNIVERSES = [("sp500", "S&P 500", "SPY"), ("ndx", "Nasdaq 100", "QQQ"), ("all", "All US", None)]
-KEEP = ("ticker", "name", "sector", "industry", "market_cap", "price", "change", "r_1w", "r_1m", "r_3m", "r_ytd",
-        "r_1y", "r_5y", "pe", "div_yield", "as_of", "live")
+KEEP = (
+    "ticker", "name", "sector", "industry", "market_cap", "price", "change",
+    "r_1w", "r_1m", "r_3m", "r_ytd", "r_1y", "r_5y",
+    "pe", "fwd_pe", "ev_ebitda", "pfcf", "fcf_yield", "div_yield",
+    "revenue_yoy", "gross_margin", "operating_margin", "roe", "roic",
+    "as_of", "live",
+)
 
 _mem_lock = threading.Lock()
 _mem_cache: dict = {"stamp": None, "data": None}
