@@ -9,4 +9,5 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
+- Niels: deep cold-load & 24h performance optimizations (db.py, screener.py, auth.py, quote.py, market.py, heatmap.py, earnings_cal.py, daily.py, server.py, ui/) - since 2026-12-20
 
