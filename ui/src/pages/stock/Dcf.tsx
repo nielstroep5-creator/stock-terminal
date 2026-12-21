@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Landmark, Minus, Plus, RotateCcw } from 'lucide-react'
+import { Calculator, Landmark, Minus, Plus, RotateCcw } from 'lucide-react'
 import { Bone } from '@/components/app/Skeleton'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -8,6 +8,7 @@ import { Empty, H2, Kv, Stat } from '@/components/app/bits'
 import { BAR_FIT, BAR_TIP, EChart, FOCUS_SELF, STRIPES, baseOption, useChartColors } from '@/components/chart/EChart'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Segmented } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
 import { Hint } from '@/components/ui/tooltip'
@@ -25,6 +26,7 @@ export type DcfData = {
   reason?: string
   kind?: 'bank' | 'insurer' | null
   price?: N
+  beta?: N
   price_date?: string | null
   market_cap?: N
   shares?: N
@@ -438,6 +440,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
             min={0.03}
             max={0.25}
             onChange={(v) => setPref('ui2', 'dcf_rate', v)}
+            note={<WaccHelper beta={d.beta} debt={d.debt} mcap={d.market_cap} onApply={(v) => setPref('ui2', 'dcf_rate', Math.min(0.25, Math.max(0.03, Math.round(v * 200) / 200)))} />}
           />
           {r <= gt && <p className="text-xs text-flag">The discount rate has to be above the long-term growth.</p>}
         </Card>
@@ -455,6 +458,20 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
           </div>
         </Card>
       </div>
+
+      {m && base > 0 && (
+        <ScenariosCard
+          x={x}
+          netDebt={netDebt}
+          shares={shares}
+          price={price}
+          onApply={(s) => {
+            save({ g1: r1(s.g1), g2: r1(s.g2) })
+            setPref('ui2', 'dcf_rate', r1(s.r))
+            setPref('ui2', 'dcf_terminal', r1(s.gt))
+          }}
+        />
+      )}
 
       {m && base > 0 && (
         <div className="grid gap-5 lg:grid-cols-2">
@@ -511,5 +528,102 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         discount rate and long-term growth are the same for every stock. A model, not advice: small changes in the assumptions move the result a lot.
       </p>
     </>
+  )
+}
+
+function WaccHelper({ beta, debt, mcap, onApply }: { beta?: N; debt: number; mcap?: N; onApply: (v: number) => void }) {
+  const [rf, setRf] = useState(4.2)
+  const [b, setB] = useState(typeof beta === 'number' && Number.isFinite(beta) && beta > 0 ? +beta.toFixed(2) : 1.0)
+  const [erp, setErp] = useState(5.0)
+  const [kd, setKd] = useState(5.5)
+  const [tax, setTax] = useState(21)
+  const [open, setOpen] = useState(false)
+  const ke = (rf + b * erp) / 100
+  const hasCap = typeof mcap === 'number' && mcap > 0 && debt > 0
+  const totalCap = hasCap ? (mcap as number) + debt : 1
+  const wE = hasCap ? (mcap as number) / totalCap : 1
+  const wD = hasCap ? debt / totalCap : 0
+  const wacc = wE * ke + wD * (kd / 100) * (1 - tax / 100)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+          <Calculator className="size-3" /> Estimate WACC ({(wacc * 100).toFixed(1)}%)
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 space-y-2.5 p-3 text-xs">
+        <div className="text-[13px] font-semibold">WACC builder</div>
+        <p className="text-muted-foreground">Cost of equity = Risk-free + Beta × ERP{hasCap ? ', weighted with after-tax cost of debt.' : '.'}</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-0.5 text-muted-foreground">
+            Risk-free (%)
+            <Input type="number" step={0.1} value={rf} onChange={(e) => setRf(Number(e.target.value) || 0)} className="h-7 num text-foreground" />
+          </label>
+          <label className="flex flex-col gap-0.5 text-muted-foreground">
+            Beta
+            <Input type="number" step={0.05} value={b} onChange={(e) => setB(Number(e.target.value) || 0)} className="h-7 num text-foreground" />
+          </label>
+          <label className="flex flex-col gap-0.5 text-muted-foreground">
+            Equity risk prem. (%)
+            <Input type="number" step={0.1} value={erp} onChange={(e) => setErp(Number(e.target.value) || 0)} className="h-7 num text-foreground" />
+          </label>
+          {hasCap && (
+            <>
+              <label className="flex flex-col gap-0.5 text-muted-foreground">
+                Cost of debt (%)
+                <Input type="number" step={0.1} value={kd} onChange={(e) => setKd(Number(e.target.value) || 0)} className="h-7 num text-foreground" />
+              </label>
+              <label className="flex flex-col gap-0.5 text-muted-foreground">
+                Tax rate (%)
+                <Input type="number" step={1} value={tax} onChange={(e) => setTax(Math.max(0, Math.min(50, Number(e.target.value) || 0)))} className="h-7 num text-foreground" />
+              </label>
+            </>
+          )}
+        </div>
+        <div className="flex items-center justify-between border-t pt-2">
+          <div>
+            <div className="text-muted-foreground">Ke {(ke * 100).toFixed(2)}%{hasCap ? ` · E/V ${(wE * 100).toFixed(0)}%` : ''}</div>
+            <div className="num text-[14px] font-bold">WACC {(wacc * 100).toFixed(2)}%</div>
+          </div>
+          <Button size="sm" variant="default" onClick={() => { onApply(wacc); setOpen(false) }}>Use rate</Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function ScenariosCard({ x, netDebt, shares, price, onApply }: { x: Inputs; netDebt: number; shares: number; price: N; onApply: (s: { g1: number; g2: number; r: number; gt: number }) => void }) {
+  const list = [
+    { id: 'bear', label: 'Bear', desc: '−3% / −2% growth, +1% discount rate', g1: Math.max(-0.2, x.g1 - 0.03), g2: Math.max(-0.1, x.g2 - 0.02), r: Math.min(0.25, x.r + 0.01), gt: Math.max(0.01, x.gt - 0.005) },
+    { id: 'base', label: 'Base', desc: 'Your current assumptions', g1: x.g1, g2: x.g2, r: x.r, gt: x.gt },
+    { id: 'bull', label: 'Bull', desc: '+3% / +2% growth, −1% discount rate', g1: Math.min(0.5, x.g1 + 0.03), g2: Math.min(0.3, x.g2 + 0.02), r: Math.max(Math.min(0.04, x.gt + 0.005) + 0.01, x.r - 0.01), gt: Math.min(0.04, x.gt + 0.005) },
+  ]
+  return (
+    <Card className="p-card">
+      <H2 side={<span className="text-xs text-muted-foreground">side-by-side sensitivity presets</span>}>Bull / Base / Bear scenarios</H2>
+      <div className="grid gap-3 md:grid-cols-3">
+        {list.map((s) => {
+          const valid = s.r > s.gt
+          const fv = valid ? run({ ...x, g1: s.g1, g2: s.g2, r: s.r, gt: s.gt }, netDebt, shares).perShare : null
+          const up = fv !== null && price ? fv / price - 1 : null
+          const isBase = s.id === 'base'
+          return (
+            <div key={s.id} className={cn('flex flex-col gap-1.5 rounded-xl border p-3.5', isBase && 'border-primary bg-panel/60')}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold">{s.label}</span>
+                {!isBase && (
+                  <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => onApply(s)}>Apply</Button>
+                )}
+              </div>
+              <div className="num text-[20px] font-bold tracking-tight">{fv !== null ? money(fv) : '–'}</div>
+              <div className={cn('num text-xs font-medium', tone(up))}>{up !== null ? `${pctSigned(up, 1)} vs price` : '–'}</div>
+              <div className="mt-1 text-[11px] text-muted-foreground">
+                Y1–5 {fmt(s.g1, 'pct')} · Y6–10 {fmt(s.g2, 'pct')} · r {fmt(s.r, 'pct')} · g∞ {fmt(s.gt, 'pct')}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </Card>
   )
 }

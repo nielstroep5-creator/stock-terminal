@@ -2,6 +2,22 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.3.0 (2026-12-21)
+
+### Highlights
+- **ETF bond exposure, NAV freshness & holdings overlap:** Added bond profile & credit-quality exposure cards (`bond_info` duration, maturity, yield, rating mix) for fixed-income ETFs, added `NAV as of <date>` freshness timestamps, added an interactive **Holdings overlap** tool comparing any two loaded ETFs (e.g. `SPY` vs `QQQ`), and added `python -m stockterminal.etf --core` for pre-loading core equity, dividend, bond, and international ETFs (`VOO`, `SCHD`, `BND`, `TLT`, `VXUS`).
+- **REIT FFO & AFFO reconciliation, FCF ex-SBC & formula audit trail:** Added a NAREIT-style **FFO & estimated AFFO** bridge below REIT income statements, added an **FCF ex-SBC** toggle on Cash Flow and Ratios (including charting, sparklines, and CSV export), and upgraded the Financials cell popover to show step-by-step formula breakdowns (`TTM`, `operating_cf − capex`, `fcf − sbc`, etc.) for calculated rows.
+- **Unified Watchlist / Portfolio Catalyst Timeline:** Added `/api/catalysts` and a unified chronological timeline combining upcoming earnings and ex-dividend/pay dates across portfolio holdings and all watchlists (available in **Portfolio → Calendar** and **Watchlist**).
+- **DCF WACC builder & Bull / Base / Bear scenarios:** Added an interactive **WACC** estimator (`Risk-free + Beta × ERP`, weighted with debt/tax when applicable) next to the discount rate and side-by-side **Bear / Base / Bull** scenario cards with one-click Apply.
+
+### Improved
+- **DRIP calculator enhancements:** Added `Annual / Monthly` contribution frequency, `Start / End of year` contribution timing, and side-by-side **After-tax & Pre-tax Yield on Cost** readouts (plus pre-tax YoC in the schedule table and CSV export).
+- **Insider trades filtering:** Split the insider filter into **All market**, **Buys only**, **Sells only**, **Non-10b5-1** (discretionary trades), and **All**.
+- **Compare Studio outlier trimming & pill spacing:** Added a **Trim outliers** toggle (`p10–p90` y-axis bounds with a one-click prompt when spikes compress the chart) and improved end-of-series pill collision avoidance.
+- **Heatmap percentile scales:** Added **Fixed / Percentile** color scaling for Valuation and Growth overlays so extreme outliers stop saturating peer colors.
+- **Screener NM cap & multi-select Compare:** Added an **NM cap** toggle (`>150x` or `≤ 0` multiples marked `NM` and sorted last) plus row checkboxes to send up to 5 stocks straight into Compare Studio.
+- **CSV export parity & Sector clarity:** Added CSV exports on **Earnings** and **Sectors** (both sector medians and industry peer tables) and explicit Screener links alongside industry peer-rank navigation.
+
 ## 2.2.2 (2026-12-21)
 
 ### Fixed

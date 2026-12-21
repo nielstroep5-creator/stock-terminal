@@ -1,6 +1,6 @@
 import { compareHref } from '@/pages/compare/state'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, ChartLine, ChevronRight, Hash, LayoutGrid, ListFilter } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartLine, ChevronRight, Download, Hash, LayoutGrid, ListFilter } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { Ago } from '@/components/app/Ago'
@@ -21,6 +21,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { IconToggle } from '@/components/ui/toggle'
 import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import { useCsvExport } from '@/lib/csv'
 import { big, fmt, niceName, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { fromList } from '@/lib/stocklist'
@@ -93,8 +94,8 @@ function Th({ id, label, tip, s, left }: { id: string; label: string; tip?: stri
 const groupValue = (r: Summary, key: string): unknown => (key === 'name' || key === 'count' || key === 'market_cap' || key === 'industries' ? r[key as keyof Summary] : r.med[key])
 
 /** The table of sectors (on /sectors) or of the industries of one sector. */
-function GroupTable({ rows, cols, all, allLabel, open, s, industries }: {
-  rows: Summary[]; cols: Metric[]; all?: Med; allLabel?: string; open: (name: string) => void; s: ReturnType<typeof useSort>; industries?: boolean
+function GroupTable({ rows, cols, all, allLabel, open, s, industries, parentSector }: {
+  rows: Summary[]; cols: Metric[]; all?: Med; allLabel?: string; open: (name: string) => void; s: ReturnType<typeof useSort>; industries?: boolean; parentSector?: string
 }) {
   const sorted = s.sort(rows, groupValue)
   return (
@@ -107,11 +108,12 @@ function GroupTable({ rows, cols, all, allLabel, open, s, industries }: {
             {!industries && <Th id="industries" label="Industries" s={s} />}
             <Th id="market_cap" label="Market cap" tip="All its companies together" s={s} />
             {cols.map((c) => <Th key={c.key} id={c.key} label={c.label} tip={`Median ${c.label} (${c.better === 'high' ? 'higher' : 'lower'} is better)`} s={s} />)}
+            <th className="w-8"><span className="sr-only">Open in Screener</span></th>
           </tr>
         </thead>
         <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
           {sorted.map((r) => (
-            <tr key={r.name} tabIndex={0} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => open(r.name)}>
+            <tr key={r.name} tabIndex={0} title={industries ? 'View peer ranks in this industry' : 'View industries in this sector'} className="cursor-pointer outline-none focus-visible:bg-panel" onClick={() => open(r.name)}>
               <td>
                 <span className="inline-flex items-center gap-1.5 font-semibold">
                   {r.name}
@@ -122,6 +124,18 @@ function GroupTable({ rows, cols, all, allLabel, open, s, industries }: {
               {!industries && <td>{r.industries ?? '–'}</td>}
               <td>{big(r.market_cap)}</td>
               {cols.map((c) => <td key={c.key} className={SIGNED.has(c.key) ? tone(r.med[c.key]) : undefined}>{metricText(c, r.med[c.key])}</td>)}
+              <td>
+                <Hint label={`Open ${r.name} in the Screener`}>
+                  <Link
+                    aria-label={`Open ${r.name} in the Screener`}
+                    to={screenerHref(industries ? (parentSector ?? null) : r.name, industries ? r.name : null, '1D')}
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  >
+                    <ListFilter className="size-3.5" />
+                  </Link>
+                </Hint>
+              </td>
             </tr>
           ))}
           {all && (
@@ -131,6 +145,7 @@ function GroupTable({ rows, cols, all, allLabel, open, s, industries }: {
               {!industries && <td />}
               <td />
               {cols.map((c) => <td key={c.key}>{metricText(c, all[c.key])}</td>)}
+              <td />
             </tr>
           )}
         </tbody>
@@ -210,11 +225,17 @@ function SectorsOverview() {
   const nav = useNavigate()
   const [view, setView] = useView()
   const s = useSort('sectors_sort', 'market_cap:desc')
+  const csvExport = useCsvExport()
   const q = useQuery({ queryKey: ['sectors'], queryFn: () => api.get<Overview>('/api/sectors') })
   const d = q.data
   if (!d?.sectors.length) return <Page title="Sectors"><Loading q={q} what="The sectors" /></Page>
   const cols = d.metrics.filter((m) => m.group === view)
   const total = d.sectors.reduce((a, x) => a + (x.market_cap || 0), 0) || 1
+  const exportSectors = () => void csvExport(
+    `Sectors ${view}`,
+    ['Sector', 'Companies', 'Industries', 'Market cap', ...cols.map((c) => c.label)],
+    d.sectors.map((r) => [r.name, r.count, r.industries ?? '', r.market_cap ?? '', ...cols.map((c) => metricText(c, r.med[c.key]))]),
+  )
   return (
     <Page title="Sectors" actions={<Button asChild><Link to="/heatmap"><LayoutGrid /> Heatmap</Link></Button>}>
       <PerformanceCard />
@@ -243,7 +264,11 @@ function SectorsOverview() {
         </div>
       </Card>
       <Card className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3"><H2 className="mb-0 grow" side={<span className="text-xs text-muted-foreground max-md:hidden">{TIPS[view]}</span>}>{view} by sector</H2><ViewSwitch view={view} onChange={setView} /></div>
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+          <H2 className="mb-0 grow" side={<span className="text-xs text-muted-foreground max-md:hidden">{TIPS[view]}</span>}>{view} by sector</H2>
+          <ViewSwitch view={view} onChange={setView} />
+          <Hint label="Download sector medians as CSV"><Button size="sm" onClick={exportSectors}><Download /> <span className="max-sm:sr-only">CSV</span></Button></Hint>
+        </div>
         <GroupTable rows={d.sectors} cols={cols} all={d.med} allLabel={`All ${d.count} companies`} open={(n) => nav(sectorPath(n))} s={s} />
       </Card>
       <p className="text-xs text-muted-foreground">
@@ -319,6 +344,7 @@ function GroupPage({ sector, industry }: { sector: string; industry?: string }) 
   const [view, setView] = useView()
   const ranks = pref('ui2', 'sectors_ranks', true)
   const s = useSort('sectors_sort', 'market_cap:desc')
+  const csvExport = useCsvExport()
   const params = new URLSearchParams({ sector, ...(industry ? { industry } : {}) })
   const q = useQuery({ queryKey: ['sectors', sector, industry ?? ''], queryFn: () => api.get<Group>(`/api/sectors/group?${params}`), retry: false })
   const g = q.data
@@ -370,8 +396,8 @@ function GroupPage({ sector, industry }: { sector: string; industry?: string }) 
       {!industry && g.industries && g.industries.length > 1 && <PerformanceCard sector={sector} />}
       {g.industries && g.industries.length > 1 && (
         <Card className="min-w-0">
-          <div className="border-b px-4 py-3"><H2 className="mb-0" side={<span className="text-xs text-muted-foreground">{TIPS[view]}</span>}>Industries in {g.name}</H2></div>
-          <GroupTable rows={g.industries} cols={cols} all={g.med} allLabel={`Whole sector (${g.count})`} open={(n) => nav(sectorPath(sector, n))} s={s} industries />
+          <div className="border-b px-4 py-3"><H2 className="mb-0" side={<span className="text-xs text-muted-foreground">Click an industry for peer ranks · {TIPS[view]}</span>}>Industries in {g.name}</H2></div>
+          <GroupTable rows={g.industries} cols={cols} all={g.med} allLabel={`Whole sector (${g.count})`} open={(n) => nav(sectorPath(sector, n))} s={s} industries parentSector={sector} />
         </Card>
       )}
       {g.siblings && g.siblings.length > 1 && (
@@ -383,8 +409,26 @@ function GroupPage({ sector, industry }: { sector: string; industry?: string }) 
         </div>
       )}
       <Card className="min-w-0">
-        <div className="border-b px-4 py-3">
-          <H2 className="mb-0" side={<span className="text-xs text-muted-foreground">{ranks ? 'Rank: 1 = best in this group; green = top quarter, red = bottom quarter' : TIPS[view]}</span>}>Companies</H2>
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+          <H2 className="mb-0 grow" side={<span className="text-xs text-muted-foreground">{ranks ? 'Rank: 1 = best in this group; green = top quarter, red = bottom quarter' : TIPS[view]}</span>}>Companies</H2>
+          <Hint label="Download companies table as CSV">
+            <Button
+              size="sm"
+              onClick={() => void csvExport(
+                `${g.name} ${view}`,
+                ['Ticker', 'Company', ...(!g.industry ? ['Industry'] : []), 'Market cap', ...cols.flatMap((c) => [c.label, `${c.label} rank`])],
+                g.companies.map((r) => [
+                  r.ticker,
+                  niceName(r.name),
+                  ...(!g.industry ? [r.industry ?? ''] : []),
+                  r.market_cap ?? '',
+                  ...cols.flatMap((c) => [metricText(c, num(r[c.key])), r.ranks[c.key] ? `${r.ranks[c.key][0]}/${r.ranks[c.key][1]}` : '']),
+                ]),
+              )}
+            >
+              <Download /> <span className="max-sm:sr-only">CSV</span>
+            </Button>
+          </Hint>
         </div>
         <CompaniesTable g={g} cols={cols} ranks={ranks} />
       </Card>

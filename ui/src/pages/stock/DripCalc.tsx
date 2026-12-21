@@ -30,6 +30,8 @@ type SimRow = {
   costBasis: number
   yocDrip: number
   yocNoDrip: number
+  yocDripGross: number
+  yocNoDripGross: number
   cumDivDrip: number
   cumDivNoDrip: number
 }
@@ -40,11 +42,12 @@ function simulate(opts: {
   annualDiv0: number
   years: number
   annualContrib: number
+  timing: 'start' | 'end'
   divGrowth: number
   priceGrowth: number
   taxRate: number
 }): SimRow[] {
-  const { startAmount, price0, annualDiv0, years, annualContrib, divGrowth, priceGrowth, taxRate } = opts
+  const { startAmount, price0, annualDiv0, years, annualContrib, timing, divGrowth, priceGrowth, taxRate } = opts
   const afterTax = Math.max(0, 1 - taxRate)
   let sharesDrip = price0 > 0 ? startAmount / price0 : 0
   let sharesNoDrip = sharesDrip
@@ -55,14 +58,12 @@ function simulate(opts: {
 
   for (let y = 1; y <= years; y++) {
     const divPerShare = annualDiv0 * (1 + divGrowth) ** (y - 1)
+    const startPrice = price0 * (1 + priceGrowth) ** (y - 1)
     const price = price0 * (1 + priceGrowth) ** y
-    if (annualContrib > 0) {
-      const midPrice = price0 * (1 + priceGrowth) ** (y - 1)
-      if (midPrice > 0) {
-        sharesDrip += annualContrib / midPrice
-        sharesNoDrip += annualContrib / midPrice
-        costBasis += annualContrib
-      }
+    if (annualContrib > 0 && timing === 'start' && startPrice > 0) {
+      sharesDrip += annualContrib / startPrice
+      sharesNoDrip += annualContrib / startPrice
+      costBasis += annualContrib
     }
     const grossDrip = sharesDrip * divPerShare
     const netDrip = grossDrip * afterTax
@@ -72,6 +73,11 @@ function simulate(opts: {
     cumDivNoDrip += netNoDrip
     if (price > 0) {
       sharesDrip += netDrip / price
+    }
+    if (annualContrib > 0 && timing === 'end' && price > 0) {
+      sharesDrip += annualContrib / price
+      sharesNoDrip += annualContrib / price
+      costBasis += annualContrib
     }
     const valueDrip = sharesDrip * price
     const valueNoDrip = sharesNoDrip * price + cumDivNoDrip
@@ -88,6 +94,8 @@ function simulate(opts: {
       costBasis,
       yocDrip: costBasis > 0 ? netDrip / costBasis : 0,
       yocNoDrip: costBasis > 0 ? netNoDrip / costBasis : 0,
+      yocDripGross: costBasis > 0 ? grossDrip / costBasis : 0,
+      yocNoDripGross: costBasis > 0 ? grossNoDrip / costBasis : 0,
       cumDivDrip,
       cumDivNoDrip,
     })
@@ -105,7 +113,10 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
 
   const startAmount = Math.max(0, Number(pref<number>('ui2', 'drip_amount', 10000)) || 0)
   const years = YEAR_OPTIONS.includes(pref<number>('ui2', 'drip_years', 10)) ? pref<number>('ui2', 'drip_years', 10) : 10
-  const annualContrib = Math.max(0, Number(pref<number>('ui2', 'drip_contrib', 0)) || 0)
+  const contribInput = Math.max(0, Number(pref<number>('ui2', 'drip_contrib', 0)) || 0)
+  const contribFreq = pref<'annual' | 'monthly'>('ui2', 'drip_freq', 'annual')
+  const contribTiming = pref<'start' | 'end'>('ui2', 'drip_timing', 'start')
+  const annualContrib = contribFreq === 'monthly' ? contribInput * 12 : contribInput
   const taxPct = Math.max(0, Math.min(60, Number(pref<number>('ui2', 'drip_tax', 15)) || 0))
   const dripOn = pref<boolean>('ui2', 'drip_on', true)
   const chartMode = pref<'income' | 'value'>('ui2', 'drip_chart', 'income')
@@ -128,11 +139,12 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
         annualDiv0: annualDiv,
         years,
         annualContrib,
+        timing: contribTiming,
         divGrowth: divGrowthPct / 100,
         priceGrowth: priceGrowthPct / 100,
         taxRate: taxPct / 100,
       }),
-    [startAmount, price, annualDiv, years, annualContrib, divGrowthPct, priceGrowthPct, taxPct],
+    [startAmount, price, annualDiv, years, annualContrib, contribTiming, divGrowthPct, priceGrowthPct, taxPct],
   )
   const last = rows[rows.length - 1]
 
@@ -171,6 +183,8 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
     setPref('ui2', 'drip_amount', 10000)
     setPref('ui2', 'drip_years', 10)
     setPref('ui2', 'drip_contrib', 0)
+    setPref('ui2', 'drip_freq', 'annual')
+    setPref('ui2', 'drip_timing', 'start')
     setPref('ui2', 'drip_tax', 15)
     setPref('ui2', 'drip_on', true)
     setDivGrowthPct(clampedGrowth)
@@ -179,6 +193,7 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
 
   const endIncome = last ? (dripOn ? last.incomeDrip : last.incomeNoDrip) : 0
   const endYoc = last ? (dripOn ? last.yocDrip : last.yocNoDrip) : 0
+  const endYocGross = last ? (dripOn ? last.yocDripGross : last.yocNoDripGross) : 0
   const endVal = last ? (dripOn ? last.valueDrip : last.valueNoDrip) : 0
   const endCum = last ? (dripOn ? last.cumDivDrip : last.cumDivNoDrip) : 0
   const dripBonus = last ? last.valueDrip - last.valueNoDrip : 0
@@ -233,15 +248,34 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
           </span>
         </label>
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-          Annual contribution ($)
+          <span className="flex items-center justify-between gap-1">
+            <span>{contribFreq === 'monthly' ? 'Monthly contrib. ($)' : 'Annual contrib. ($)'}</span>
+            <Segmented
+              label="Contribution frequency"
+              value={contribFreq}
+              onChange={(v) => setPref('ui2', 'drip_freq', v)}
+              options={[{ value: 'annual', label: 'Yr' }, { value: 'monthly', label: 'Mo' }]}
+              itemClassName="h-5 px-1.5 text-[10.5px]"
+            />
+          </span>
           <Input
             type="number"
             min={0}
-            step={250}
-            value={annualContrib}
+            step={contribFreq === 'monthly' ? 50 : 250}
+            value={contribInput}
             onChange={(e) => setPref('ui2', 'drip_contrib', Math.max(0, Number(e.target.value) || 0))}
             className="h-8 num text-foreground"
           />
+          <span className="flex items-center justify-between gap-1 pt-0.5 text-[10.5px]">
+            <span>Timing:</span>
+            <button
+              type="button"
+              onClick={() => setPref('ui2', 'drip_timing', contribTiming === 'start' ? 'end' : 'start')}
+              className="rounded border px-1.5 py-0.5 font-medium text-foreground hover:bg-secondary"
+            >
+              {contribTiming === 'start' ? 'Start of yr' : 'End of yr'}
+            </button>
+          </span>
         </label>
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">
           Horizon (years)
@@ -294,9 +328,9 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
         <Stat label={`Year ${years} annual income`} value={money(endIncome)} sub={`${money(endIncome / 12)} / month`} />
         <Stat
           label={`Year ${years} yield on cost`}
-          tip="After-tax annual dividend divided by total cost basis, compared to today's yield on the same tax basis."
+          tip="After-tax and pre-tax annual dividend divided by total cost basis, compared to today's yield."
           value={`${(endYoc * 100).toFixed(2)}%`}
-          sub={`vs ${(curYieldNet * 100).toFixed(2)}% today${taxPct > 0 ? ' (after tax)' : ''}`}
+          sub={`Pre-tax ${(endYocGross * 100).toFixed(2)}% · vs ${(curYield * 100).toFixed(2)}%${taxPct > 0 ? ` (${(curYieldNet * 100).toFixed(2)}% net)` : ''} today`}
         />
         <Stat
           label={`Year ${years} ending value`}
@@ -343,7 +377,7 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
                 source: `Simulation from ${t} current price & dividend`,
                 csv: () =>
                   [
-                    ['Year', 'Shares (DRIP)', 'Div/share', 'Annual income (DRIP)', 'Annual income (no DRIP)', 'Value (DRIP)', 'Value (no DRIP)', 'YoC (DRIP) %'],
+                    ['Year', 'Shares (DRIP)', 'Div/share', 'Annual income (DRIP)', 'Annual income (no DRIP)', 'Value (DRIP)', 'Value (no DRIP)', 'YoC after-tax (DRIP) %', 'YoC pre-tax (DRIP) %'],
                     ...rows.map((r) => [
                       r.year,
                       r.sharesDrip.toFixed(4),
@@ -353,6 +387,7 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
                       r.valueDrip.toFixed(2),
                       r.valueNoDrip.toFixed(2),
                       (r.yocDrip * 100).toFixed(2),
+                      (r.yocDripGross * 100).toFixed(2),
                     ]),
                   ]
                     .map((row) => row.join(','))
@@ -383,7 +418,8 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
                 <th>Shares</th>
                 <th>Div / share</th>
                 <th>Annual income</th>
-                <th>Yield on cost</th>
+                <th>YoC (after tax)</th>
+                <th>YoC (pre-tax)</th>
                 <th>Ending value</th>
               </tr>
             </thead>
@@ -395,6 +431,7 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
                   <td>${r.divPerShare.toFixed(4)}</td>
                   <td className="font-semibold">{money(dripOn ? r.incomeDrip : r.incomeNoDrip)}</td>
                   <td>{((dripOn ? r.yocDrip : r.yocNoDrip) * 100).toFixed(2)}%</td>
+                  <td className="text-muted-foreground">{((dripOn ? r.yocDripGross : r.yocNoDripGross) * 100).toFixed(2)}%</td>
                   <td>{money(dripOn ? r.valueDrip : r.valueNoDrip)}</td>
                 </tr>
               ))}

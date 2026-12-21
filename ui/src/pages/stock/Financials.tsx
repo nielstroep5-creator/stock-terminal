@@ -122,6 +122,7 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
   const labels = pref('ui2', `${mode}_labels`, false)
   const extra = fin && pref('ui2', 'fin_growth_rows', true)
   const commonSizePref = fin && pref('ui2', 'fin_common_size', false)
+  const fcfExSbc = pref('ui2', 'fin_fcf_ex_sbc', false)
   const showSpark = pref('ui2', `${mode}_sparklines`, true)
   const sparkCol = showSpark && !phone
   const chartedPref = pref<string>('ui2', `${mode}_rows_${statement}`, '')
@@ -152,16 +153,57 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
 
   // a line found in only a few old years (American Tower's gross profit, 2009 to 2011) is left out: it reads as
   // missing data more than as information. Lines with any of the latest three periods always stay.
+  const canFcfExSbc = useMemo(() => {
+    if (!data) return false
+    const ks = new Set(data.rows.map((r) => r.key))
+    return (fin && ks.has('fcf') && ks.has('sbc')) || (!fin && ks.has('fcf_margin') && ks.has('sbc_to_revenue'))
+  }, [data, fin])
+  const allRows = useMemo(() => {
+    if (!data) return []
+    const list = [...data.rows]
+    if (fcfExSbc && fin) {
+      const fcfRow = list.find((r) => r.key === 'fcf')
+      const sbcRow = list.find((r) => r.key === 'sbc')
+      if (fcfRow && sbcRow) {
+        const vals: Record<string, Cell> = {}
+        for (const p of data.periods) {
+          const fv = val(fcfRow.values[p.key])
+          const sv = val(sbcRow.values[p.key])
+          if (fv !== null && sv !== null) {
+            vals[p.key] = { v: fv - sv, m: 'derived', src: 'fcf - sbc' }
+          }
+        }
+        const idx = list.indexOf(fcfRow)
+        list.splice(idx + 1, 0, { key: 'fcf_ex_sbc', label: 'Free Cash Flow (ex-SBC)', statement: 'cashflow', fmt: 'usd', bold: true, values: vals })
+      }
+    } else if (fcfExSbc && !fin) {
+      const fm = list.find((r) => r.key === 'fcf_margin')
+      const sr = list.find((r) => r.key === 'sbc_to_revenue')
+      if (fm && sr) {
+        const vals: Record<string, Cell> = {}
+        for (const p of data.periods) {
+          const fv = val(fm.values[p.key])
+          const sv = val(sr.values[p.key])
+          if (fv !== null && sv !== null) {
+            vals[p.key] = { v: fv - sv, m: 'derived', src: 'fcf_margin - sbc_to_revenue' }
+          }
+        }
+        const idx = list.indexOf(fm)
+        list.splice(idx + 1, 0, { key: 'fcf_ex_sbc_margin', label: 'FCF ex-SBC Margin', group: fm.group, fmt: 'pct', bold: false, values: vals })
+      }
+    }
+    return list
+  }, [data, fcfExSbc, fin])
   const rows = useMemo(() => {
     if (!data) return []
     const recent = data.periods.slice(-3).map((p) => p.key)
-    return data.rows.filter((r) => {
+    return allRows.filter((r) => {
       if (fin && r.statement !== statement) return false
       const n = data.periods.filter((p) => val(r.values[p.key]) !== null).length
       if (!n) return false
       return !fin || recent.some((k) => val(r.values[k]) !== null) || n >= data.periods.length / 4
     })
-  }, [data, statement, fin])
+  }, [data, allRows, statement, fin])
   const revenue = useMemo(() => data?.rows.find((r) => r.key === 'revenue'), [data])
   const totalAssets = useMemo(() => data?.rows.find((r) => r.key === 'total_assets'), [data])
   const baseRow = fin ? (statement === 'balance' ? totalAssets : revenue) : undefined
@@ -333,6 +375,11 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         <div className="grow" />
         {!flowView && <>
         <Segmented label="Period" value={period} onChange={(v) => setPref('ui2', `${mode}_period`, v)} options={[{ value: 'FY', label: 'Annual' }, { value: 'Q', label: 'Quarterly' }, { value: 'TTM', label: 'TTM' }]} />
+        {fin && statement === 'cashflow' && canFcfExSbc && (
+          <IconToggle on={fcfExSbc} onChange={(v) => setPref('ui2', 'fin_fcf_ex_sbc', v)} label="Show Free Cash Flow minus stock-based compensation" text="ex-SBC" className="max-sm:hidden">
+            <Hash />
+          </IconToggle>
+        )}
         {fin && baseRow && (
           <IconToggle on={commonSize} onChange={(v) => setPref('ui2', 'fin_common_size', v)} label={`Show common-size (% of ${baseLabel})`} text="%" className="max-sm:hidden">
             <Percent />
@@ -368,10 +415,21 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                 </IconToggle>
               </div>
             </div>
-            {fin && baseRow && (
+            {fin && statement === 'cashflow' && canFcfExSbc && (
+          <IconToggle on={fcfExSbc} onChange={(v) => setPref('ui2', 'fin_fcf_ex_sbc', v)} label="Show Free Cash Flow minus stock-based compensation" text="ex-SBC" className="max-sm:hidden">
+            <Hash />
+          </IconToggle>
+        )}
+        {fin && baseRow && (
               <label className="flex items-center justify-between gap-3 text-[13px]">
                 Common-size (% of {baseLabel})
                 <Switch checked={commonSize} onCheckedChange={(v) => setPref('ui2', 'fin_common_size', v)} aria-label={`Common-size (% of ${baseLabel})`} />
+              </label>
+            )}
+            {canFcfExSbc && (
+              <label className="flex items-center justify-between gap-3 text-[13px]">
+                FCF ex-SBC
+                <Switch checked={fcfExSbc} onCheckedChange={(v) => setPref('ui2', 'fin_fcf_ex_sbc', v)} aria-label="Show Free Cash Flow minus stock-based compensation" />
               </label>
             )}
             <label className="flex items-center justify-between gap-3 text-[13px]">
@@ -558,6 +616,10 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
         </div>
       </Card>}
 
+      {!flowView && fin && statement === 'income' && allRows.some((r) => r.key === 'ffo') && (
+        <ReitBridge allRows={allRows} periods={cols.slice(-5)} unit={unit} />
+      )}
+
       {!flowView && <p className="text-xs text-muted-foreground">
         {fin ? (
           <>
@@ -581,7 +643,11 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
             {tip.cell?.m && <div className="text-muted-foreground">{METHOD_TEXT[tip.cell.m.split('+')[0]] ?? tip.cell.m}</div>}
             {tip.cell?.orig !== undefined && <div className="text-muted-foreground">Originally reported: {fmt(tip.cell.orig, tip.row.fmt)} (restated later)</div>}
             {tip.cell?.filed && <div className="text-muted-foreground">Filed {tip.cell.filed}</div>}
-            {(tip.cell?.accn || tip.cell?.src) && <div className="mt-1 text-[11px] text-primary">Click cell for SEC filing &amp; tag</div>}
+            {(tip.cell?.accn || tip.cell?.src) && (
+              <div className="mt-1 text-[11px] text-primary">
+                {tip.cell?.m && tip.cell.m !== 'reported' ? 'Click cell for formula breakdown' : 'Click cell for SEC filing & tag'}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -615,13 +681,13 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                   <span className="font-mono text-[11px] break-all">{pt.cell.src}</span>
                   <button
                     type="button"
-                    aria-label="Copy XBRL tag"
+                    aria-label={pt.cell?.m && pt.cell.m !== 'reported' ? 'Copy formula' : 'Copy XBRL tag'}
                     onClick={async () => {
                       try {
                         await navigator.clipboard.writeText(pt.cell!.src!)
-                        toast('XBRL tag copied')
+                        toast(pt.cell?.m && pt.cell.m !== 'reported' ? 'Formula copied' : 'XBRL tag copied')
                       } catch {
-                        toast('Could not copy tag')
+                        toast('Could not copy')
                       }
                     }}
                     className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-card"
@@ -631,6 +697,25 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
                 </div>
               </div>
             )}
+            {(() => {
+              const trail = buildAuditTrail(pt.row, pt.cell, pt.p, allRows, data.periods, unit)
+              if (!trail.length) return null
+              return (
+                <div className="mt-2 space-y-1 rounded-md border bg-panel/60 px-2.5 py-2 text-[11.5px]">
+                  <div className="text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">How it&apos;s calculated</div>
+                  {trail.map((ln, idx) => (
+                    <div key={idx} className="flex items-baseline justify-between gap-3">
+                      <span className="truncate text-muted-foreground">{ln.op ? `${ln.op} ` : ''}{ln.label}</span>
+                      <span className="num shrink-0 font-medium">{ln.val}</span>
+                    </div>
+                  ))}
+                  <div className="flex items-baseline justify-between gap-3 border-t pt-1 font-semibold">
+                    <span>= {pt.row.label}</span>
+                    <span className="num">{fmt(val(pt.cell), pt.row.fmt, { unit })}</span>
+                  </div>
+                </div>
+              )
+            })()}
             {pt.cell?.m && <div className="mt-1.5 text-muted-foreground">{METHOD_TEXT[pt.cell.m.split('+')[0]] ?? pt.cell.m}</div>}
             {pt.cell?.orig !== undefined && <div className="mt-1 text-muted-foreground">Originally reported: {fmt(pt.cell.orig, pt.row.fmt)} (restated later)</div>}
             {(pt.cell?.filed || ref?.filed) && <div className="mt-1 text-muted-foreground">Filed {day(pt.cell?.filed || ref?.filed)}</div>}
@@ -708,4 +793,117 @@ function cagr(r: Row, periods: Period[], period: string): { text: string } | nul
   if (a <= 0 || b <= 0) return null
   const g = (b / a) ** (1 / years) - 1
   return { text: `CAGR ${pctSigned(g, 1)} ${span}` }
+}
+
+type AuditLine = { op: string; label: string; val: string }
+
+/** Build a human-readable formula breakdown for derived statement / ratio cells. */
+function buildAuditTrail(row: Row, cell: Cell, p: Period, allRows: Row[], allPeriods: Period[], unit: Unit): AuditLine[] {
+  if (!cell) return []
+  const m = (cell.m || '').split('+')[0]
+  if (m === 'reported' || !m) return []
+  const byKey = new Map(allRows.map((r) => [r.key, r]))
+  const out: AuditLine[] = []
+  // Period derivation: TTM = sum of last 4 quarters, or Q4 = FY - (Q1+Q2+Q3)
+  if (m === 'ttm' && row.fmt !== 'pct') {
+    const idx = allPeriods.findIndex((x) => x.key === p.key)
+    if (idx >= 3) {
+      const qs = allPeriods.slice(idx - 3, idx + 1)
+      const qVals = qs.map((q) => val(row.values[q.key]))
+      if (qVals.every((x) => x !== null)) {
+        return qs.map((q, i) => ({ op: i === 0 ? '' : '+', label: q.label, val: fmt(qVals[i], row.fmt, { unit }) }))
+      }
+    }
+    return []
+  }
+  if (m === 'derived' && cell.src) {
+    const expr = cell.src.replace(/\s*\([^)]*\)\s*$/, '').trim()
+    // Match terms separated by +, -, or /
+    const tokens = expr.match(/(?:^|[+\-/])\s*[a-z0-9_]+\??/gi)
+    if (tokens && tokens.length >= 2) {
+      for (const raw of tokens) {
+        const tm = raw.trim().match(/^([+\-/]?)\s*([a-z0-9_]+)\??$/i)
+        if (!tm) continue
+        const op = tm[1] === '-' ? '−' : tm[1] === '/' ? '÷' : tm[1]
+        const key = tm[2]
+        const refRow = byKey.get(key)
+        const v = refRow ? val(refRow.values[p.key]) : null
+        if (refRow && v !== null) {
+          out.push({ op: out.length === 0 && op === '+' ? '' : op, label: refRow.label, val: fmt(v, refRow.fmt, { unit }) })
+        }
+      }
+    }
+  }
+  return out
+}
+
+/** Explicit REIT FFO & estimated AFFO reconciliation bridge. */
+function ReitBridge({ allRows, periods, unit }: { allRows: Row[]; periods: Period[]; unit: Unit }) {
+  const byKey = useMemo(() => new Map(allRows.map((r) => [r.key, r])), [allRows])
+  const vAt = (k: string, pk: string) => val(byKey.get(k)?.values[pk])
+  if (!periods.length) return null
+  const upkeep = (pk: string) => {
+    const ci = vAt('capital_improvements', pk)
+    const ti = vAt('tenant_improvements', pk)
+    if (ci !== null || ti !== null) return (ci ?? 0) + (ti ?? 0)
+    return vAt('capex', pk)
+  }
+  const ffoVal = (pk: string) => vAt('ffo', pk)
+  const affoVal = (pk: string) => {
+    const f = ffoVal(pk)
+    const c = upkeep(pk)
+    return f === null ? null : c === null ? f : f - c
+  }
+  const moneyRow = (label: string, fn: (pk: string) => number | null, bold?: boolean, signPrefix?: string) => (
+    <tr className={cn(bold && 'subtotal font-semibold')}>
+      <td className={cn(!bold && 'pl-5! text-muted-foreground')}>{label}</td>
+      {periods.map((p) => {
+        const x = fn(p.key)
+        return <td key={p.key}>{x === null ? '–' : `${signPrefix && x > 0 ? signPrefix : ''}${fmt(x, 'usd', { unit })}`}</td>
+      })}
+    </tr>
+  )
+  return (
+    <Card className="min-w-0 overflow-hidden">
+      <div className="border-b px-4 py-2.5">
+        <h2 className="text-[15px] font-semibold">REIT FFO &amp; AFFO reconciliation</h2>
+        <p className="text-xs text-muted-foreground">NAREIT-style bridge from GAAP Net Income to Funds from Operations (FFO) and estimated Adjusted FFO (less recurring upkeep CapEx).</p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="tbl fin sticky-first">
+          <thead>
+            <tr>
+              <th className="sm:min-w-56">Line item</th>
+              {periods.map((p) => <th key={p.key}>{p.label}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {moneyRow('Net Income', (pk) => vAt('net_income', pk))}
+            {moneyRow('+ Depreciation & Amortization', (pk) => vAt('d_and_a', pk))}
+            {moneyRow('− Gains on Sale of Real Estate', (pk) => (vAt('real_estate_gains', pk) === null ? null : -(vAt('real_estate_gains', pk) as number)))}
+            {moneyRow('+ Real Estate Impairments', (pk) => vAt('real_estate_impairment', pk))}
+            {moneyRow('= FFO', ffoVal, true)}
+            {moneyRow('− Recurring Upkeep CapEx', (pk) => (upkeep(pk) === null ? null : -(upkeep(pk) as number)))}
+            {moneyRow('= Estimated AFFO', affoVal, true)}
+            <tr>
+              <td className="pl-5! text-muted-foreground">AFFO / diluted share</td>
+              {periods.map((p) => {
+                const a = affoVal(p.key)
+                const sh = vAt('shares_diluted', p.key)
+                return <td key={p.key}>{a !== null && sh && sh > 0 ? fmt(a / sh, 'usdps') : '–'}</td>
+              })}
+            </tr>
+            <tr>
+              <td className="pl-5! text-muted-foreground">Dividends / AFFO payout</td>
+              {periods.map((p) => {
+                const a = affoVal(p.key)
+                const dv = vAt('dividends_paid', p.key)
+                return <td key={p.key}>{a !== null && a > 0 && dv !== null ? fmt(dv / a, 'pct') : '–'}</td>
+              })}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  )
 }

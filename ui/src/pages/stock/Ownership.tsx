@@ -124,7 +124,14 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
   const show = pref<string>('ui2', 'own_ins_show', 'market')
   const [more, setMore] = useState(false)
   const [exp, setExp] = useState<ExportSpec | null>(null)
-  const trades = useMemo(() => (d?.trades ?? []).filter((g) => show === 'all' || g.code === 'P' || g.code === 'S'), [d, show])
+  const trades = useMemo(() => {
+    const all = d?.trades ?? []
+    if (show === 'all') return all
+    if (show === 'buys') return all.filter((g) => g.code === 'P')
+    if (show === 'sells') return all.filter((g) => g.code === 'S')
+    if (show === 'non10b51') return all.filter((g) => (g.code === 'P' || g.code === 'S') && !g.plan)
+    return all.filter((g) => g.code === 'P' || g.code === 'S')
+  }, [d, show])
 
   const option = useMemo(() => {
     const ms = d?.months ?? []
@@ -158,7 +165,13 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
         <div className="flex flex-wrap items-center gap-2">
           {loadingMore && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Getting filings from the SEC…</span>}
           <Segmented label="Which trades" value={show} onChange={(v) => setPref('ui2', 'own_ins_show', v)}
-            options={[{ value: 'market', label: 'Buys and sales' }, { value: 'all', label: 'All' }]} />
+            options={[
+              { value: 'market', label: 'All market' },
+              { value: 'buys', label: 'Buys only' },
+              { value: 'sells', label: 'Sells only' },
+              { value: 'non10b51', label: 'Non-10b5-1' },
+              { value: 'all', label: 'All' },
+            ]} />
           <Button size="sm" disabled={!trades.length} onClick={saveCsv}><Download /> CSV</Button>
         </div>
       }>
@@ -198,8 +211,11 @@ function InsiderCard({ t, d, loading, loadingMore, failed }: { t: string; d?: In
             <Empty>
               {loadingMore ? 'Getting the Form 4 filings from the SEC…'
                 : d.foreign ? `${t} is a foreign company: its insiders do not file Form 4 with the SEC.`
-                  : show === 'market' && d.trades?.length ? `No open-market buys or sales by insiders in the last ${d.years} years. Choose "All" to see awards and option exercises.`
-                    : `No insider trades filed in the last ${d.years} years.`}
+                  : show === 'buys' && d.trades?.length ? `No open-market insider buys in the last ${d.years} years.`
+                    : show === 'sells' && d.trades?.length ? `No open-market insider sales in the last ${d.years} years.`
+                      : show === 'non10b51' && d.trades?.length ? `No discretionary (non-10b5-1) buys or sales in the last ${d.years} years.`
+                        : show === 'market' && d.trades?.length ? `No open-market buys or sales by insiders in the last ${d.years} years. Choose "All" to see awards and option exercises.`
+                          : `No insider trades filed in the last ${d.years} years.`}
             </Empty>
           ) : (
             <div className="relative -mx-5 overflow-x-auto">

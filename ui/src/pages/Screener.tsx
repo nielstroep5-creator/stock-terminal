@@ -84,8 +84,13 @@ export function ScreenerPage() {
   }, [pref])
 
   // the live count: computed 150 ms after the last change (no Run button); the address updates at once
+  const capOutliers = pref<boolean>('ui2', 'scr_cap_outliers', false)
+  const [selected, setSelected] = useState<string[]>([])
+  const toggleSelect = useCallback((t: string) => {
+    setSelected((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : prev.length < 5 ? [...prev, t] : prev))
+  }, [])
   const counted = useDebounced(screen, 150)
-  const hits = useMemo(() => sortRows(filterRows(rows, counted), sortKey, sortDir, byKey), [rows, counted, sortKey, sortDir, byKey])
+  const hits = useMemo(() => sortRows(filterRows(rows, counted), sortKey, sortDir, byKey, capOutliers), [rows, counted, sortKey, sortDir, byKey, capOutliers])
   const filtered = screen.f.length > 0 || screen.sec.length > 0 || !!screen.ind?.length || !!screen.q
   const activeCount = screen.f.filter(active).length + (screen.sec.length ? 1 : 0) + (screen.ind?.length ? 1 : 0)
 
@@ -400,7 +405,14 @@ export function ScreenerPage() {
           {phone && count}
           <div className="grow" />
           {view !== 'charts' && view !== 'filtered' && view !== 'map' && (
-            <ColumnPicker fields={fields} cols={st.customCols ?? VIEW_COLS[view]} viewLabel={VIEWS.find(([k]) => k === view)![1]} custom={!!st.customCols} onChange={(c) => set({ customCols: c })} onReset={() => set({ customCols: null })} />
+            <>
+              <Hint label="Mark negative or extreme valuation multiples (>150x, PEG >15) as NM and sort them last">
+                <Button size="sm" variant={capOutliers ? 'default' : 'outline'} aria-pressed={capOutliers} onClick={() => setPref('ui2', 'scr_cap_outliers', !capOutliers)} className="max-sm:hidden">
+                  NM cap
+                </Button>
+              </Hint>
+              <ColumnPicker fields={fields} cols={st.customCols ?? VIEW_COLS[view]} viewLabel={VIEWS.find(([k]) => k === view)![1]} custom={!!st.customCols} onChange={(c) => set({ customCols: c })} onReset={() => set({ customCols: null })} />
+            </>
           )}
           <Hint label="Copy the results to paste into a spreadsheet"><Button size="icon" aria-label="Copy" disabled={!hits.length} onClick={() => void copyTable()}><Copy /></Button></Hint>
           <Hint label="Download the results as a spreadsheet (CSV)"><Button size="icon" aria-label="Download CSV" disabled={!hits.length} onClick={() => void exportCsv()}><Download /></Button></Hint>
@@ -419,6 +431,24 @@ export function ScreenerPage() {
             </PopoverContent>
           </Popover>
         </div>
+        {selected.length > 0 && view !== 'charts' && view !== 'map' && (
+          <div className="flex flex-wrap items-center gap-2 border-b bg-panel/70 px-3 py-1.5 text-xs">
+            <span className="font-medium text-muted-foreground">{selected.length}/5 selected:</span>
+            {selected.map((tk) => (
+              <span key={tk} className="inline-flex items-center gap-1 rounded-full border bg-card px-2 py-0.5 font-semibold">
+                {tk}
+                <button type="button" aria-label={`Remove ${tk}`} onClick={() => toggleSelect(tk)} className="text-muted-foreground hover:text-foreground">
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+            <div className="grow" />
+            <Button size="sm" variant="default" className="h-7" onClick={() => nav(compareHref(selected))}>
+              <ChartLine className="size-3.5" /> Compare selected ({selected.length})
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7" onClick={() => setSelected([])}>Clear</Button>
+          </div>
+        )}
         <h2 className="sr-only">Companies that pass the filters</h2>
         {!hits.length ? (
           <div className="px-4 py-10 text-center text-[13px] text-muted-foreground">No company matches all filters. Loosen or remove one of them, or <button type="button" className="font-medium text-primary hover:underline" onClick={reset}>reset the screen</button>.</div>
@@ -429,7 +459,7 @@ export function ScreenerPage() {
         ) : view === 'filtered' && !cols.length ? (
           <div className="px-4 py-10 text-center text-[13px] text-muted-foreground">Add a filter: this view shows one column for each.</div>
         ) : (
-          <ResultsTable rows={hits} cols={cols} sortKey={sortKey} sortDir={sortDir} onSort={sortBy} onOpen={open} phone={phone} stickTop={(phone ? 104 : 56) + barH} />
+          <ResultsTable rows={hits} cols={cols} sortKey={sortKey} sortDir={sortDir} onSort={sortBy} onOpen={open} phone={phone} stickTop={(phone ? 104 : 56) + barH} capOutliers={capOutliers} selected={selected} onToggleSelect={toggleSelect} />
         )}
       </Card>
       <p className="text-xs text-muted-foreground">A company without a value for a filtered number (for example free cash flow for a bank) is left out by that filter. P/E is empty when earnings are negative. ⚠ marks numbers that cannot be right (they are left out and sort last). Prices are live during market hours, otherwise the last close; growth and margins use the last 12 months.</p>

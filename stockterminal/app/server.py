@@ -1627,6 +1627,21 @@ _NO_LOGO = bytes.fromhex("89504e470d0a1a0a0000000d494844520000000100000001080600
                          "4154789c6360606060000000050001a5f645400000000049454e44ae426082")
 
 
+@app.get("/api/etf-overlap")
+def etf_overlap(a: str, b: str):
+    """Holdings overlap between two stored ETFs (weight = sum of min(w_a, w_b))."""
+    ta, tb = _resolve_ticker(a), _resolve_ticker(b)
+    have = {r["ticker"] for r in q("SELECT ticker FROM etfs WHERE ticker IN (?,?)", (ta, tb))}
+    missing = [x for x in (ta, tb) if x not in have]
+    if missing:
+        raise HTTPException(404, f"ETF not found in database: {', '.join(missing)}")
+    conn = db.connect()
+    try:
+        return etf.holdings_overlap(conn, ta, tb)
+    finally:
+        conn.close()
+
+
 @app.get("/api/etf/{ticker}")
 def etf_info(ticker: str, live: int = 0):
     """ETF page: fund profile, returns, risk and dividends (database), plus the live quote when live=1."""
@@ -2257,6 +2272,7 @@ def dcf(ticker: str, live: int = 0):
     shares = val.get("shares_outstanding") or bal.get("shares_outstanding")
     debt, cash, nci = bal.get("total_debt") or 0, bal.get("cash_and_sti") or 0, bal.get("noncontrolling_interest") or 0
     return dict(ok=True, ticker=t, kind=kind, price=price, price_date=info.get("price_date"),
+                beta=c.get("beta"),
                 market_cap=val.get("market_cap"), shares=shares, debt=debt, cash=cash, minority=nci,
                 net_debt=debt - cash + nci, ttm=ttm, history=history,
                 cagr=dict(revenue=cagr("revenue"), fcf=cagr("fcf")), revenue_est=rev_est[:3], ltg=ltg,
@@ -3161,6 +3177,12 @@ def portfolio_xray(refresh: int = 0, _user: dict | None = Depends(_require_user)
 def portfolio_calendar(refresh: int = 0, _user: dict | None = Depends(_require_user)):
     """Earnings and dividend dates of your holdings (Yahoo) and dividends received lately (Trading 212)."""
     return events.portfolio_calendar(refresh=bool(refresh))
+
+
+@app.get("/api/catalysts")
+def catalysts(refresh: int = 0, ahead_days: int = 92, _user: dict | None = Depends(_require_user)):
+    """Unified upcoming earnings and dividend timeline across portfolio holdings and all watchlists."""
+    return events.unified_catalysts(refresh=bool(refresh), ahead_days=max(7, min(int(ahead_days), 183)))
 
 
 @app.get("/api/portfolio/income")

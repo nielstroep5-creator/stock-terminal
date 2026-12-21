@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, LayoutGrid, List, Loader2, Moon, Plus, Search, Star, Sun, SunMedium, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, LayoutGrid, List, Loader2, Moon, Plus, Search, Star, Sun, SunMedium, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -16,6 +16,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import type { CompanyRow } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useCsvExport } from '@/lib/csv'
 import { big, day, niceName, pctSigned, tone } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
@@ -162,6 +163,29 @@ export function EarningsPage() {
   const label = range.kind === 'this' ? 'This week' : range.kind === 'next' ? 'Next week' : range.kind === 'past' ? 'Past week' : null
   const span = `${short(range.from)} – ${short(range.kind === 'custom' ? range.to : addDays(range.from, 4))}`
   const [custom, setCustom] = useState<{ from: string; to: string } | null>(null)
+  const csvExport = useCsvExport()
+  const exportCsv = () => void csvExport(
+    `Earnings ${span}`,
+    ['Date', 'Ticker', 'Company', 'Time (ET)', 'Market cap', 'EPS est.', 'EPS actual', 'Surprise (%)', 'Revenue est.', 'Revenue actual', 'Beats (4Q)', 'Status'],
+    entries.map((e) => {
+      const r = e.result
+      const n = e.c.next
+      return [
+        e.date,
+        e.c.ticker,
+        niceName(e.c.name),
+        r ? '' : n?.time ? SESSION_WORD[n.time] : '',
+        e.cap ?? '',
+        has(r ? r.eps_est : n?.eps_avg) ? (r ? r.eps_est : n?.eps_avg)!.toFixed(2) : '',
+        has(r?.eps_act) ? r!.eps_act!.toFixed(2) : '',
+        has(r?.surprise) ? (r!.surprise! * 100).toFixed(2) : '',
+        has(r ? r.revenue_est : n?.revenue_avg) ? Math.round((r ? r.revenue_est : n?.revenue_avg)!) : '',
+        has(r?.revenue) ? Math.round(r!.revenue!) : '',
+        e.c.counted ? `${e.c.beats}/${e.c.counted}` : '',
+        r ? 'Reported' : n?.expected ? 'Expected' : n?.confirmed ? 'Confirmed' : 'Unconfirmed',
+      ]
+    }),
+  )
 
   const controls = (
     <div className="-mt-2 flex flex-col gap-2">
@@ -209,6 +233,10 @@ export function EarningsPage() {
         )}
         {!allCaps && hidden > 0 && <span className="text-xs text-muted-foreground">{hidden} smaller {hidden === 1 ? 'company' : 'companies'} hidden</span>}
         {updating && <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Checking Yahoo…</span>}
+        <div className="grow" />
+        <Hint label="Download the visible earnings calendar rows as CSV">
+          <Button size="sm" disabled={!entries.length} onClick={exportCsv}><Download /> <span className="max-sm:sr-only">CSV</span></Button>
+        </Hint>
       </div>
     </div>
   )
