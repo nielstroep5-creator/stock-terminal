@@ -313,6 +313,42 @@ def cached(conn, symbol, refresh):
     return data
 
 
+def _stored_fallback(shared_conn, ticker, today):
+    """Build a lightweight events dict from terminal.db when pf_events has no cached row."""
+    from . import dividends as div_mod, earnings_cal
+    t = str(ticker or "").upper()
+    if not t:
+        return None
+    got = earnings_cal._from_stored_bulk(shared_conn, [t]).get(t) or {}
+    out = dict(earnings=list(got.get("earnings") or []), results=list(got.get("results") or []),
+               eps_avg=got.get("eps_avg"), eps_low=got.get("eps_low"), eps_high=got.get("eps_high"),
+               revenue_avg=got.get("revenue_avg"), analysts_q=got.get("analysts_q"),
+               growth_q=got.get("growth_q"), year_ago_eps_q=got.get("year_ago_eps_q"),
+               dividend_history=[], last_dividend=None, dividends_per_year=None, ex_dividend=None, dividend_date=None)
+    try:
+        cutoff = (today - dt.timedelta(days=430)).isoformat()
+        raw = [(_day(d_s), float(amt)) for d_s, amt in shared_conn.execute(
+            "SELECT date, amount FROM dividends WHERE ticker=? AND date >= ? AND amount > 0 ORDER BY date",
+            (t, cutoff),
+        ) if _day(d_s)]
+        if raw:
+            marked = div_mod.mark_special(raw)
+            regular = [(d, a) for d, a, sp in marked if not sp]
+            out["dividend_history"] = [[d.isoformat(), a] for d, a, _ in marked]
+            if regular:
+                _, per_year = div_mod._frequency(regular)
+                out["last_dividend"] = regular[-1][1]
+                out["dividends_per_year"] = per_year
+                out["ex_dividend"] = regular[-1][0].isoformat()
+            else:
+                out["last_dividend"] = marked[-1][1]
+                out["ex_dividend"] = marked[-1][0].isoformat()
+    except Exception:  # noqa: BLE001
+        pass
+    has_any = bool(out["earnings"] or out["results"] or out["dividend_history"])
+    return out if has_any else None
+
+
 def portfolio_calendar(refresh=False):
     """Events of the holdings you have now, from PAST_DAYS ago to AHEAD_DAYS ahead (with expected dates for what
     is not announced yet, see expected_earnings / expected_ex_dividends), oldest first, plus the
@@ -323,6 +359,7 @@ def portfolio_calendar(refresh=False):
     today = dt.date.today()
     lo, hi = (today - dt.timedelta(days=PAST_DAYS)).isoformat(), (today + dt.timedelta(days=AHEAD_DAYS)).isoformat()
     conn = db.personal_conn()
+    shared_conn = None
     try:
         if refresh:
             portfolio.resolve_symbols(conn, positions)
@@ -341,6 +378,14 @@ def portfolio_calendar(refresh=False):
                 missing.append(p["name"])
                 continue
             e = cached(conn, p["yahoo"], refresh)
+            if e is None:
+                if shared_conn is None:
+                    try:
+                        shared_conn = db.connect()
+                    except Exception:  # noqa: BLE001
+                        shared_conn = False
+                if shared_conn:
+                    e = _stored_fallback(shared_conn, p.get("ticker") or p["yahoo"], today)
             if e is None:
                 missing.append(p["name"])
                 continue
@@ -412,4 +457,6 @@ def portfolio_calendar(refresh=False):
         return dict(today=today.isoformat(), items=items, missing=missing, no_results=no_results, account_currency=page.get("account_currency"),
                     fx=page.get("fx"), other_currency=page.get("other_currency"))
     finally:
+        if shared_conn:
+            shared_conn.close()
         conn.close()

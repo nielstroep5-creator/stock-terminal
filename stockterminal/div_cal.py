@@ -5,6 +5,7 @@ Runs purely off local SQLite tables + in-memory Screener rows so cold loads stay
 - recent actual payments and cadence-projected future ex-dates from `dividends` (via mark_special);
 - yield / market cap / assets / name from `screener.rows()` and `etfs`.
 """
+import calendar
 import datetime as dt
 import json
 
@@ -25,19 +26,40 @@ def _iso_date(s):
         return None
 
 
+def _add_months(d, months, keep_eom=False):
+    total = (d.year * 12 + (d.month - 1)) + months
+    ny, nm = divmod(total, 12)
+    nm += 1
+    last_dom = calendar.monthrange(ny, nm)[1]
+    day = last_dom if keep_eom else min(d.day, last_dom)
+    out = dt.date(ny, nm, day)
+    # Keep ex-dividend projections off weekends (snap Sat/Sun back to Friday)
+    if out.weekday() == 5:
+        out -= dt.timedelta(days=1)
+    elif out.weekday() == 6:
+        out -= dt.timedelta(days=2)
+    return out
+
+
 def _project_dates(last_d, per_year, lo, hi, known_dates):
     """Project upcoming ex-dividend dates within [lo, hi] from `last_d` and `per_year`."""
     if not last_d or not per_year or per_year not in (1, 2, 4, 12):
         return []
-    step_days = 30 if per_year == 12 else 91 if per_year == 4 else 182 if per_year == 2 else 365
+    months_step = 1 if per_year == 12 else 3 if per_year == 4 else 6 if per_year == 2 else 12
+    last_dom = calendar.monthrange(last_d.year, last_d.month)[1]
+    # Preserve month-end schedules (e.g., Realty Income Nov 30 -> Dec 31)
+    keep_eom = last_d.day >= last_dom - (2 if last_d.weekday() == 4 else 0)
     out = []
-    cur = last_d + dt.timedelta(days=step_days)
+    step = 1
     guard = 0
-    while cur <= hi and guard < 16:
+    while guard < 16:
         guard += 1
+        cur = _add_months(last_d, months_step * step, keep_eom=keep_eom)
+        step += 1
+        if cur > hi:
+            break
         if cur >= lo and all(abs((cur - k).days) > NEAR_DAYS for k in known_dates):
             out.append(cur)
-        cur = cur + dt.timedelta(days=step_days)
     return out
 
 

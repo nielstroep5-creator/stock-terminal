@@ -310,11 +310,16 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
   const stamp = data.map((d) => d.dataUpdatedAt).join() + est.map((e) => e.dataUpdatedAt).join()
   const box = useRef<HTMLDivElement>(null)
   const inst = useRef<echarts.ECharts | null>(null)
-  const [width, setWidth] = useState(900)
+  const [width, setWidth] = useState(() => (typeof window !== 'undefined' ? Math.min(900, Math.max(280, window.innerWidth - 48)) : 900))
   useEffect(() => {
-    if (!box.current) return
-    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width))
-    ro.observe(box.current)
+    const el = box.current
+    if (!el) return
+    if (el.clientWidth > 0) setWidth(el.clientWidth)
+    const ro = new ResizeObserver(([e]) => {
+      setWidth(e.contentRect.width)
+      inst.current?.resize()
+    })
+    ro.observe(el)
     return () => ro.disconnect()
   }, [])
   const newest = pref('ui2', 'cmp_newest_first', false)
@@ -497,7 +502,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     const o = baseOption(c)
     const { slots, lines, units, stacked, fields: fs } = model
     const n = stacked ? fs.length : 1
-    const plotW = Math.max(300, width - 140)
+    const plotW = Math.max(200, width - (width < 480 ? 56 : 140))
     const panelOf = (l: (typeof lines)[number]) => (stacked ? l.mi : l.axis)
     const series: Record<string, unknown>[] = []
     const byT: Record<string, number[]> = {}
@@ -525,7 +530,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         prev = at
       }
     }
-    const pillsOut = (stacked || units.length === 1) && chart.vl === 'auto'
+    const pillsOut = width >= 480 && (stacked || units.length === 1) && chart.vl === 'auto'
     for (const l of lines) {
       const panel = lines.filter((x) => panelOf(x) === panelOf(l))
       const barsHere = panel.filter((x) => x.kind === 'bar').length
@@ -592,8 +597,8 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     const hasBar = (ax: number) => lines.some((l) => panelOf(l) === ax && l.kind === 'bar')
     const band = 100 / n
     const grids = stacked
-      ? fs.map((_, mi) => ({ left: 8, right: pillsOut ? 72 : 24, top: `${mi * band + 6}%`, height: `${band - 13}%`, containLabel: true }))
-      : [{ left: 8, right: units.length > 2 ? 72 : pillsOut ? 72 : 24, top: 28, bottom: 8, containLabel: true }]
+      ? fs.map((_, mi) => ({ left: 8, right: pillsOut ? 72 : width < 480 ? 12 : 24, top: `${mi * band + 6}%`, height: `${band - 13}%`, containLabel: true }))
+      : [{ left: 8, right: units.length > 2 ? 72 : pillsOut ? 72 : width < 480 ? 12 : 24, top: 28, bottom: 8, containLabel: true }]
     const xAxes = stacked
       ? fs.map((_, mi) => ({ ...o.xAxis, gridIndex: mi, type: 'category', data: xData, boundaryGap: true, axisLabel: { ...o.xAxis.axisLabel, show: mi === n - 1 } }))
       : { ...o.xAxis, type: 'category', data: xData, boundaryGap: true }
@@ -694,7 +699,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     : null
   return (
     <>
-      <div ref={box}>
+      <div ref={box} className="min-w-0">
         {(model || !compact) && (
           <div className={cn('mb-1 flex flex-wrap items-center gap-x-3 gap-y-1', compact && 'mb-0')}>
             {!compact && model && (editing !== null ? (
@@ -739,7 +744,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
             })}
           </ScrollRow>
         )}
-        <div className="relative">
+        <div className="relative min-w-0">
           {option ? (
             <EChart hoverTip key={stacked ? 'stack' : 'one'} label={`${model?.title ?? 'Chart'}. Use the left and right arrow keys to read the values, or View as table.`} option={option.option} onReady={(ch) => { inst.current = ch }} className={cn(height, busy && 'opacity-60 transition-opacity')} />
           ) : data.some((d) => d.isError) ? (

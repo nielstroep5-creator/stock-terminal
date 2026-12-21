@@ -117,10 +117,12 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
         attributionLogo: false, // the TradingView link sits under the chart instead (Apache-2.0 NOTICE)
       },
       grid: { vertLines: { visible: false }, horzLines: { color: alpha(c.border, '') } },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: volume?.length ? 0.24 : 0.06 } },
+      rightPriceScale: { borderVisible: false, minimumWidth: 64, entireTextOnly: true, scaleMargins: { top: 0.1, bottom: volume?.length ? 0.24 : 0.08 } },
       timeScale: {
-        // intraday ticks in 12-hour New York time ("10 AM", "1:30 PM"); daily ticks keep the library's months / years
-        ...(intraday ? { tickMarkFormatter: (t: Time, kind: number) => { const d = toDate(t); return kind <= 2 ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` : d.getUTCMinutes() ? hm(d).replace(' ', '\u00a0') : `${d.getUTCHours() % 12 || 12} ${d.getUTCHours() < 12 ? 'AM' : 'PM'}` } } : {}),
+        // intraday ticks in 12-hour New York time ("10 AM", "1:30 PM"); daily ticks show year / month / "Mon D" (never bare day digits)
+        tickMarkFormatter: intraday
+          ? (t: Time, kind: number) => { const d = toDate(t); return kind <= 2 ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` : d.getUTCMinutes() ? hm(d).replace(' ', '\u00a0') : `${d.getUTCHours() % 12 || 12} ${d.getUTCHours() < 12 ? 'AM' : 'PM'}` }
+          : (t: Time, kind: number) => { const d = toDate(t); return kind === 0 ? String(d.getUTCFullYear()) : kind === 1 ? MONTHS[d.getUTCMonth()] : `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` },
         borderVisible: false, timeVisible: !!intraday, secondsVisible: false, fixLeftEdge: true, fixRightEdge: true, lockVisibleTimeRangeOnResize: true },
       crosshair: {
         mode: CrosshairMode.Magnet,
@@ -162,7 +164,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       all.push({ s, name: 'Price', color: c.text, isMain: true })
     }
     for (const l of lines) {
-      const opts = { priceFormat: { type: 'custom' as const, formatter: fmtV, minMove: percent ? 0.0001 : 0.01 }, color: l.color, lineWidth: (l.main ? 2 : 1.5) as 2 | 1, priceLineVisible: !!l.main, priceLineStyle: LineStyle.Dashed, priceLineColor: c.muted, crosshairMarkerRadius: 4, lastValueVisible: true }
+      const opts = { priceFormat: { type: 'custom' as const, formatter: fmtV, minMove: percent ? 0.0001 : 0.01 }, color: l.color, lineWidth: (l.main ? 2 : 1.5) as 2 | 1, priceLineVisible: !!l.main, priceLineStyle: LineStyle.Dashed, priceLineColor: c.muted, crosshairMarkerRadius: 4, lastValueVisible: !!l.main || !!percent }
       const s = l.main && !percent && lines.length === 1
         ? chart.addSeries(AreaSeries, { ...opts, lineColor: l.color, topColor: alpha(l.color, '33'), bottomColor: alpha(l.color, '00') })
         : chart.addSeries(LineSeries, opts)
@@ -184,6 +186,7 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
     ;(studies ?? []).forEach((x, i) => {
       const s = chart.addSeries(LineSeries, { color: x.color, lineWidth: 1, priceLineVisible: false, lastValueVisible: true, crosshairMarkerRadius: 3, priceFormat: { type: 'custom', formatter: (v: number) => v.toFixed(0), minMove: 0.1 } }, i + 1)
       s.setData(x.data.map((p) => ({ time: p.time as Time, value: p.value })))
+      s.priceScale().applyOptions({ scaleMargins: { top: 0.15, bottom: 0.15 }, minimumWidth: 64, entireTextOnly: true })
       for (const lv of x.levels ?? []) s.createPriceLine({ price: lv, color: c.muted, lineStyle: LineStyle.Dotted, lineWidth: 1, axisLabelVisible: false, title: '' })
       chart.panes()[i + 1]?.setHeight(90)
       st.push(s)
@@ -228,13 +231,24 @@ export default function LwPriceChart({ lines = [], candles, volume, sessions, ma
       })
     }
     show()
-    if (onChart) requestAnimationFrame(() => requestAnimationFrame(() => onChart(chart)))
+    let exportTimer: number | undefined
+    if (onChart) {
+      requestAnimationFrame(() => {
+        if (el.clientWidth > 0 && el.clientHeight > 0) chart.resize(el.clientWidth, el.clientHeight)
+        chart.timeScale().fitContent()
+        exportTimer = window.setTimeout(() => {
+          chart.timeScale().fitContent()
+          requestAnimationFrame(() => onChart(chart))
+        }, 80)
+      })
+    }
     chart.subscribeCrosshairMove((p) => {
       const on = p.time !== undefined && !!p.point
       setHovering(on)
       show(on ? p : undefined)
     })
     return () => {
+      window.clearTimeout(exportTimer)
       ro?.disconnect()
       chart.remove()
       chartRef.current = null

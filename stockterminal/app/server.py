@@ -1972,9 +1972,10 @@ def _companies_base():
                     (t,),
                 ).fetchone() if t else None
                 change = None
+                two = []
                 if t:
                     two = conn.execute(
-                        "SELECT close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 2",
+                        "SELECT close, date FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date DESC LIMIT 2",
                         (t,),
                     ).fetchall()
                     if len(two) == 2 and two[0][0] and two[1][0]:
@@ -1983,10 +1984,10 @@ def _companies_base():
                     ticker=t,
                     name=db.readable_name(raw_name),
                     sector=sector,
-                    close=v[0] if v else None,
+                    close=v[0] if (v and v[0] is not None) else (two[0][0] if two else None),
                     market_cap=v[1] if v else None,
                     pe_ttm=v[2] if v else None,
-                    date=v[3] if v else None,
+                    date=v[3] if (v and v[3]) else (two[0][1] if two else None),
                     in_screener=in_scr,
                     change=change,
                 ))
@@ -2012,9 +2013,13 @@ def companies(live: int = 0):
     qs = quote.get_quotes([r["ticker"] for r in rows if r["ticker"]], regular_only=True)
     for r in rows:
         rp = regular_price(qs.get(r["ticker"]))
-        if rp and r["close"]:
-            r.update({**live_valuation(r, rp[0]), "date": rp[1], "live": rp[2],
-                      "change": qs[r["ticker"]]["regular"].get("change_pct")})
+        if rp:
+            if r["close"]:
+                r.update({**live_valuation(r, rp[0]), "date": rp[1], "live": rp[2],
+                          "change": qs[r["ticker"]]["regular"].get("change_pct")})
+            else:
+                r.update({"close": rp[0], "date": rp[1], "live": rp[2],
+                          "change": qs[r["ticker"]]["regular"].get("change_pct")})
     return rows
 
 
@@ -2797,8 +2802,13 @@ def sectors_group(sector: str, industry: str | None = None):
 @app.get("/api/sectors/rank/{ticker}")
 def sectors_rank(ticker: str):
     """Where one company ranks in its industry and sector (the stock page)."""
-    out = sectors.position(screener.rows(), _resolve_ticker(ticker))
+    canon = _resolve_ticker(ticker)
+    out = sectors.position(screener.rows(), canon)
     if out is None:
+        with db.read_conn(DB_PATH) as conn:
+            exists = conn.execute("SELECT 1 FROM companies WHERE ticker=? LIMIT 1", (canon,)).fetchone()
+        if exists:
+            return dict(ticker=canon, sector="", industry="", sector_n=0, industry_n=0, metrics=[], items=[])
         raise HTTPException(404, "Company not in the Screener table")
     return out
 

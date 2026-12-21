@@ -124,7 +124,7 @@ function DataHealthBody() {
                 {s.th('ticker', 'Company', { left: true, className: 'px-4 py-2 font-medium' })}
                 {s.th('problem', 'What looks wrong', { left: true, className: 'px-4 py-2 font-medium' })}
                 {s.th('value', 'Value', { className: 'px-4 py-2 text-right font-medium max-sm:hidden' })}
-                {s.th('quality', 'Checks passed', { className: 'px-4 py-2 text-right font-medium max-sm:hidden' })}
+                {s.th('quality', 'Checks passed', { tip: 'Mathematical consistency checks passed (does not count missing lines)', className: 'px-4 py-2 text-right font-medium max-sm:hidden' })}
               </tr>
             </thead>
             <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e, (row) => row.dataset.href && nav(row.dataset.href))}>
@@ -159,7 +159,12 @@ function DataHealthBody() {
                       </div>
                     ))}
                   </td>
-                  <td className={cn('num px-4 py-2.5 text-right max-sm:hidden', (it.quality ?? 1) < 0.95 && 'text-flag')}>{it.quality != null ? fmt(it.quality, 'pct') : '–'}</td>
+                  <td className={cn('num px-4 py-2.5 text-right max-sm:hidden', (it.quality ?? 1) < 0.95 && 'text-flag')}>
+                    {it.quality != null ? fmt(it.quality, 'pct') : '–'}
+                    {it.problems.some((p) => p.value === null) && (it.quality ?? 0) >= 0.95 && (
+                      <span className="block text-[11px] text-flag">missing line</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

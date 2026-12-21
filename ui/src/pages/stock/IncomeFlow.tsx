@@ -33,7 +33,10 @@ export function buildFlow(get: (k: string) => number | null, segs: Seg[] | null)
   const rev = get('revenue')
   if (rev === null || rev <= 0) return null
   const tiny = rev * 0.004
-  const d0 = segs?.length ? 1 : 0
+  const nii = get('net_interest_income')
+  const nonintInc = get('noninterest_income')
+  const bankRevSplit = !segs?.length && nii !== null && nonintInc !== null && nii > tiny && nonintInc > tiny && Math.abs((nii + nonintInc) / rev - 1) < 0.03
+  const d0 = segs?.length || bankRevSplit ? 1 : 0
   const nodes: FlowNode[] = []
   const links: FlowLink[] = []
   const notes: string[] = []
@@ -50,6 +53,14 @@ export function buildFlow(get: (k: string) => number | null, segs: Seg[] | null)
   const R = node('revenue', 'Revenue', 'rev', rev, 0)
   lines.push({ label: 'Revenue', value: rev, kind: 'rev' })
   if (segs?.length) for (const [i, s] of segs.entries()) { node(`seg${i}`, s.label, 'seg', s.value, -1); link(`seg${i}`, R, s.value) }
+  else if (bankRevSplit) {
+    node('seg_nii', 'Net interest income', 'seg', nii as number, -1)
+    link('seg_nii', R, nii as number)
+    node('seg_nonint', 'Noninterest income', 'seg', nonintInc as number, -1)
+    link('seg_nonint', R, nonintInc as number)
+    lines.push({ label: 'Net interest income', value: nii, kind: 'seg', indent: true })
+    lines.push({ label: 'Noninterest income', value: nonintInc, kind: 'seg', indent: true })
+  }
 
   // 1. gross profit
   let cor = get('cost_of_revenue')
@@ -77,10 +88,84 @@ export function buildFlow(get: (k: string) => number | null, segs: Seg[] | null)
     col = 2
   }
 
-  // 2. operating income
+  // 2. operating income (or bank / generic pretax flow when no operating_income line exists)
   const op = get('operating_income')
   if (op === null) {
-    notes.push('No operating income line in this filing, so the flow stops at gross profit.')
+    const nonintExp = get('noninterest_expense')
+    const prov = get('provision_credit_losses')
+    const pretax = get('pretax_income')
+    const ni = get('net_income')
+    const rawTax = get('income_tax')
+    const isBank = nonintExp !== null || get('pre_provision_profit') !== null || prov !== null
+    const pbt = pretax ?? (ni !== null ? ni + (rawTax ?? 0) : null)
+    if (pbt === null) {
+      notes.push(`No operating or net income line in this filing, so the flow cannot continue past ${col === 2 ? 'gross profit' : 'revenue'}.`)
+      return { nodes, links, revenue: rev, notes, lines }
+    }
+    const costKids: { id: string; label: string; value: number }[] = []
+    const gainKids: { id: string; label: string; value: number }[] = []
+    if (isBank) {
+      if ((nonintExp ?? 0) > tiny) costKids.push({ id: 'nonint_exp', label: 'Noninterest expense', value: nonintExp as number })
+      if ((prov ?? 0) > tiny) costKids.push({ id: 'prov', label: 'Credit loss provision', value: prov as number })
+      else if ((prov ?? 0) < -tiny) gainKids.push({ id: 'prov_rel', label: 'Credit loss release', value: -(prov as number) })
+      const accounted = costKids.reduce((s, k) => s + k.value, 0) - gainKids.reduce((s, k) => s + k.value, 0)
+      const gap = topV - pbt - accounted
+      if (gap > tiny) costKids.push({ id: 'other_bank', label: 'Other expenses', value: gap })
+      else if (gap < -tiny) gainKids.push({ id: 'other_bank_inc', label: 'Other income', value: -gap })
+    } else {
+      const gap = topV - pbt
+      if (gap > tiny) costKids.push({ id: 'exp_other', label: 'Expenses & other', value: gap })
+      else if (gap < -tiny) gainKids.push({ id: 'other_inc', label: 'Other income', value: -gap })
+    }
+    for (const k of costKids) {
+      node(k.id, k.label, 'cost', k.value, col)
+      lines.push({ label: k.label, value: k.value, kind: 'cost', indent: true })
+    }
+    for (const g of gainKids) {
+      lines.push({ label: g.label, value: g.value, kind: 'gain', indent: true })
+    }
+    if (pbt <= 0) {
+      const L = node('pretax_loss', 'Pretax loss', 'loss', -pbt, col - 1)
+      split(top, topV, costKids.filter((k) => k.value > 0), L)
+      lines.push({ label: 'Pretax loss', value: pbt, kind: 'loss' })
+      notes.push(`Pretax loss of ${big(-pbt)} (${fmt(-pbt / rev, 'pct')} of revenue).${ni !== null ? (ni < 0 ? ` Net loss: ${big(-ni)}.` : ` Net income: ${big(ni)}.`) : ''}`)
+      if (ni !== null) lines.push({ label: ni < 0 ? 'Net loss' : 'Net income', value: ni, kind: ni < 0 ? 'loss' : 'profit' })
+      return { nodes, links, revenue: rev, notes, lines }
+    }
+    const P = node('pretax', 'Pretax income', 'profit', pbt, col)
+    const totalGains = gainKids.reduce((s, g) => s + g.value, 0)
+    const revToPretax = Math.max(pbt - totalGains, 0)
+    const usedFromTop = costKids.reduce((s, k) => s + k.value, 0) + revToPretax
+    for (const k of costKids) link(top, k.id, k.value)
+    for (const g of gainKids) { node(g.id, g.label, 'gain', g.value, col - 1); link(g.id, P, g.value) }
+    link(top, P, revToPretax > 0 ? revToPretax : Math.max(topV - (usedFromTop - revToPretax), 0))
+    lines.push({ label: 'Pretax income', value: pbt, kind: 'profit' })
+    if (ni === null) {
+      notes.push('No net income line for this period, so the flow stops at pretax income.')
+      return { nodes, links, revenue: rev, notes, lines }
+    }
+    const tax = rawTax ?? 0
+    const taxCost = Math.max(tax, 0)
+    const rest = pbt - tax - ni
+    const kids: { id: string; value: number }[] = []
+    if (taxCost > tiny) { node('tax', 'Income tax', 'cost', taxCost, col + 1); kids.push({ id: 'tax', value: taxCost }) }
+    if (rest > tiny) { node('nonop', 'Minority & other', 'cost', rest, col + 1); kids.push({ id: 'nonop', value: rest }) }
+    if (rawTax !== null) lines.push({ label: rawTax < 0 ? 'Tax benefit' : 'Income tax', value: Math.abs(rawTax), kind: rawTax < 0 ? 'gain' : 'cost', indent: true })
+    if (Math.abs(rest) > tiny) lines.push({ label: rest >= 0 ? 'Minority & other' : 'Other after-tax income', value: Math.abs(rest), kind: rest >= 0 ? 'cost' : 'gain', indent: true })
+    if (ni <= 0) {
+      const L = node('net_loss', 'Net loss', 'loss', -ni, col)
+      split(P, pbt, kids, L)
+      lines.push({ label: 'Net loss', value: ni, kind: 'loss' })
+      notes.push(`Net loss of ${big(-ni)} (${fmt(-ni / rev, 'pct')} of revenue).`)
+      return { nodes, links, revenue: rev, notes, lines }
+    }
+    const N = node('net', 'Net income', 'profit', ni, col + 1)
+    for (const k of kids) link(P, k.id, k.value)
+    const afterGains = (rest < -tiny ? -rest : 0) + (tax < 0 ? -tax : 0)
+    if (rest < -tiny) { const G = node('nonop_gain', 'Other after-tax income', 'gain', -rest, col); link(G, N, -rest) }
+    if (tax < -tiny) { const G = node('tax_gain', 'Tax benefit', 'gain', -tax, col); link(G, N, -tax) }
+    link(P, N, Math.max(ni - afterGains, 0))
+    lines.push({ label: 'Net income', value: ni, kind: 'profit' })
     return { nodes, links, revenue: rev, notes, lines }
   }
   const rnd = get('rnd')
@@ -151,7 +236,7 @@ export function buildFlow(get: (k: string) => number | null, segs: Seg[] | null)
 const colorOf = (c: ChartColors, k: Kind) => (k === 'rev' || k === 'seg' ? c.primary : k === 'cost' ? c.muted : k === 'loss' ? c.down : c.up)
 
 /** phones: shorter names, so four columns of labels fit in 390 px */
-const SHORT: Record<string, string> = { 'Cost of revenue': 'Cost of rev.', 'Gross profit': 'Gross profit', 'Operating income': 'Op. income', 'Operating loss': 'Op. loss', 'Operating expenses': 'Op. costs', 'Other operating expenses': 'Other op. costs', 'Other operating income': 'Other op. inc.', 'Income tax': 'Tax', 'Interest & other': 'Interest, other', 'Interest & other income': 'Interest, other', 'Tax benefit': 'Tax benefit' }
+const SHORT: Record<string, string> = { 'Cost of revenue': 'Cost of rev.', 'Gross profit': 'Gross profit', 'Operating income': 'Op. income', 'Operating loss': 'Op. loss', 'Operating expenses': 'Op. costs', 'Other operating expenses': 'Other op. costs', 'Other operating income': 'Other op. inc.', 'Income tax': 'Tax', 'Interest & other': 'Interest, other', 'Interest & other income': 'Interest, other', 'Tax benefit': 'Tax benefit', 'Net interest income': 'Net int. inc.', 'Noninterest income': 'Nonint. inc.', 'Noninterest expense': 'Nonint. exp.', 'Credit loss provision': 'Provisions', 'Credit loss release': 'Loss release', 'Pretax income': 'Pretax', 'Pretax loss': 'Pretax loss', 'Minority & other': 'Min. & other', 'Expenses & other': 'Expenses' }
 
 export function flowOption(f0: Flow, c: ChartColors, compact: boolean): ChartOption {
   // phones leave the segments out (the revenue band starts the flow), so every column keeps room for its label
@@ -286,10 +371,10 @@ export function IncomeFlow({ t, name }: { t: string; name: string }) {
         </div>
       ))}
       <div className="px-2 pt-2 pb-1 sm:px-4">
-        {option && flow ? (
+        {option && flow && flow.links.length > 0 ? (
           <EChart option={option} label={`Income flow for ${label}: ${flow.lines.map((l) => `${l.label} ${big(l.value)}`).join(', ')}`} className={cn(flow.nodes.some((n) => n.kind === 'seg') ? 'h-[420px] sm:h-[460px]' : 'h-[420px] sm:h-[400px]')} />
         ) : (
-          <div className="flex h-40 items-center justify-center px-4 text-center text-muted-foreground">No revenue for this period, so there is no flow to draw. The statement table has every line that was reported.</div>
+          <div className="flex h-40 items-center justify-center px-4 text-center text-muted-foreground">Not enough income statement breakdown for this period to draw a flow. The statement table has every line that was reported.</div>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-2 text-xs text-muted-foreground">

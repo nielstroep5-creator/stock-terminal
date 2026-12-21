@@ -2,6 +2,17 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.2.2 (2026-12-21)
+
+### Fixed
+- **Price chart TA mode & Export Chart preview:** Added explicit daily date formatting on Lightweight Charts so the rightmost X-axis tick never shows bare day digits (`"3"`, `"8"`), set `minimumWidth` / `entireTextOnly` on price and RSI scales so labels stop colliding, hid non-main moving-average axis pills, and waited for RSI pane layout before capturing exported PNGs so RSI(14) no longer cuts off mid-chart.
+- **Mobile Compare & Tablet Screener layouts:** Initialized Compare `FinChart` width from the viewport (avoiding ~25% right-edge clipping on `390px` phones), suppressed reserved end-pill padding below `480px`, and reset Screener horizontal scroll when columns change so Tablet `1024px` never opens clipped behind the sticky `Company` column.
+- **Bank Sankey Income Flow:** Added full bank & pretax-income Sankey flows (`Net interest income` + `Noninterest income` → `Revenue` → `Noninterest expense`, `Credit loss provision`, `Pretax income` → `Tax`, `Net income`), fixing `JPM`'s stopped Annual flow and blank Quarterly canvas; guarded empty-links graphs cleanly.
+- **Calendars, EPS surprise & price consistency:** Switched Dividend Calendar projections to calendar months (preserving month-end schedules like `Nov 30` → `Dec 31`), unified EPS surprise `%` between `/estimates` and `/earnings`, widened Earnings watch-feed deduplication to prevent duplicate `preliminary` rows (`NKE`), aligned beat-count tolerance (`0.5%`), filtered stale delisted entries (`>24m` old with no upcoming date) from **Per company**, labeled **Beat rate (4Q)** / **Avg surprise (4Q)** clearly, added stored `terminal.db` fallback for `/portfolio/calendar`, backfilled missing `close` prices on Home movers (`ANT`), and returned `200` (empty rank) instead of `404` on `/api/sectors/rank` for price-only loaded tickers.
+
+### Improved
+- **Data health transparency:** Added an explanatory tooltip on **Checks passed** and a `missing line` badge whenever a company passes mathematical checks (`>= 95%`) while still missing a core statement line (`APO`).
+
 ## 2.2.1 (2026-12-21)
 
 ### Fixed

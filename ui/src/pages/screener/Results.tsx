@@ -88,6 +88,12 @@ export function ResultsTable({ rows, cols, sortKey, sortDir, onSort, onOpen, pho
   const headRef = useRef<HTMLDivElement>(null)
   const onScrollX = () => { if (headRef.current && bodyRef.current) headRef.current.scrollLeft = bodyRef.current.scrollLeft }
   const [shadow, setShadow] = useState(false)
+  const colSig = cols.map((c) => c.key).join(',')
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollLeft = 0
+    if (headRef.current) headRef.current.scrollLeft = 0
+    setShadow(false)
+  }, [colSig])
 
   // keyboard: ↑/↓ move between rows (scrolling them into view), Enter opens
   const [focusAt, setFocusAt] = useState(0)

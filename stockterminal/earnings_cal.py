@@ -212,7 +212,10 @@ def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_p
                                 surprise=_surprise(r.get("eps_est"), r["eps_act"]), quarter_end=bool(r.get("quarter_end"))))
     for w in watched.get(ticker, []):                       # revenue from the earnings watch, or a result Yahoo lacks yet
         wd = day(w["date"])
-        match = next((r for r in results if not r["quarter_end"] and abs((day(r["date"]) - wd).days) <= 3), None)
+        match = next((r for r in results if not r["quarter_end"] and abs((day(r["date"]) - wd).days) <= 10), None)
+        if not match and w.get("eps") is not None:
+            match = next((r for r in results if r["quarter_end"] and abs((day(r["date"]) - wd).days) <= 45
+                          and r.get("eps_act") is not None and abs(r["eps_act"] - w["eps"]) < 0.015), None)
         extra = dict(revenue=w.get("revenue"), revenue_est=w.get("revenue_est"), revenue_pct=w.get("revenue_pct"),
                      press_url=w.get("press_url"), official=w.get("official"))
         if match:
@@ -220,8 +223,13 @@ def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_p
         elif w["date"] <= tday and (today - wd).days <= NEW_DAYS and w.get("eps") is not None:
             results.append(dict(date=w["date"], eps_est=w.get("eps_est"), eps_act=w.get("eps"),
                                 surprise=_surprise(w.get("eps_est"), w.get("eps")), quarter_end=False, preliminary=True, **extra))
-    results.sort(key=lambda r: r["date"], reverse=True)
-    results = results[:RESULTS]
+    # Deduplicate same-date entries (keep non-preliminary / richer Yahoo row)
+    deduped = {}
+    for r in results:
+        prev = deduped.get(r["date"])
+        if prev is None or (prev.get("preliminary") and not r.get("preliminary")):
+            deduped[r["date"]] = r
+    results = sorted(deduped.values(), key=lambda r: r["date"], reverse=True)[:RESULTS]
     if include_results:
         for r in results:
             if not r["quarter_end"]:
@@ -265,7 +273,8 @@ def company(conn, ticker, symbol, e, today, times, watched, price_map=None, pf_p
     done = [r for r in results if r["eps_est"] is not None and r["eps_act"] is not None]
     last4 = done[:4]
     return dict(next=nxt, results=results,
-                beats=sum(r["eps_act"] > r["eps_est"] for r in last4), counted=len(last4),
+                beats=sum((r["surprise"] > 0.005) if r["surprise"] is not None else (r["eps_act"] > r["eps_est"]) for r in last4),
+                counted=len(last4),
                 avg_surprise=(sum(r["surprise"] for r in last4 if r["surprise"] is not None) /
                               max(1, sum(r["surprise"] is not None for r in last4))) if last4 else None)
 

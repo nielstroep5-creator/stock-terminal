@@ -721,8 +721,10 @@ def full(ticker, company, price=None):
         qe = dt.date.fromisoformat(r["quarter_end"][:10])
         near = [(abs((dt.date.fromisoformat(d["end"]) - qe).days), k) for k, d in q_rep.items()]
         near = min(near) if near else None
+        est_v, act_v = r["eps_estimate"], r["eps_actual"]
+        surp = (act_v - est_v) / abs(est_v) if (est_v is not None and act_v is not None and est_v != 0) else r["surprise_pct"]
         surprises.append(dict(quarter_end=r["quarter_end"][:10], label=qlabel(*near[1]) if near and near[0] <= 45 else r["quarter_end"][:7],
-                              estimate=r["eps_estimate"], actual=r["eps_actual"], surprise=r["surprise_pct"]))
+                              estimate=est_v, actual=act_v, surprise=surp))
 
     actions = _q("SELECT date, firm, to_grade, from_grade, action, pt_action, pt_current, pt_prior FROM analyst_actions "
                  "WHERE ticker=? ORDER BY date DESC, firm LIMIT 25", (t,))

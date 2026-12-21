@@ -477,7 +477,8 @@ function PerCompany({ d }: { d: Cal }) {
   const [k0, dir0] = raw.split(':')
   const sk: SortKey = (k0 in SORTS ? k0 : 'date') as SortKey
   const sd = dir0 === 'asc' ? 'asc' : 'desc'
-  const rows = d.companies.filter((c) => c.results.length)
+  const cutoff = addDays(d.today, -730)
+  const rows = d.companies.filter((c) => c.results.length && (!!c.next || c.results[0].date >= cutoff))
   rows.sort((a, b) => {
     const x = SORTS[sk](a), y = SORTS[sk](b)
     if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1      // empty at the bottom either way
@@ -503,8 +504,8 @@ function PerCompany({ d }: { d: Cal }) {
           <tr>
             {head('ticker', 'Company', undefined, true)}
             <th className="text-left!"><Hint label="Beat (green) or missed (red) the EPS estimate, last 8 results, oldest left. Hover a dot for the numbers."><span className="cursor-help">Last 8 results</span></Hint></th>
-            {head('beat', 'Beat rate', 'How often reported EPS was above the estimate, last 4 results')}
-            {head('avg', 'Avg surprise', 'Average EPS surprise of the last 4 results')}
+            {head('beat', 'Beat rate (4Q)', 'How often reported EPS was above the estimate, last 4 results')}
+            {head('avg', 'Avg surprise (4Q)', 'Average EPS surprise of the last 4 results')}
             {head('last', 'Last surprise')}
             {head('reaction', 'Last reaction', 'Share price reaction to the last results')}
             {head('date', 'Last reported', undefined, true)}

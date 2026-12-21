@@ -3315,6 +3315,82 @@ def v22_features():
     return "SEC filing links, heatmap metrics, pf_income forecast & div_cal ok"
 
 
+def audit_batch2():
+    """Offline regressions for v2.2.2 Batch 2: month-end div_cal, earnings dedupe & beat tol,
+    portfolio_calendar stored fallback, and _companies_base price backfill."""
+    import datetime as dt
+    import json
+    import sqlite3
+    import time
+    from unittest.mock import patch
+    from . import db, div_cal, earnings_cal, events
+    from .app import server as srv
+
+    # 1. Month-end dividend projection: Nov 30 (monthly) -> Dec 31 (not Dec 30)
+    proj = div_cal._project_dates(dt.date(2026, 11, 30), 12, dt.date(2026, 12, 1), dt.date(2027, 2, 1), [])
+    assert dt.date(2026, 12, 31) in proj, f"expected 2026-12-31 in {proj}"
+
+    # 2. Earnings calendar deduplicates preliminary watch row within 10d and uses 0.5% beat tol
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(db.SCHEMA)
+    db._migrate(conn)
+    today = dt.date(2026, 12, 20)
+    ev = dict(version=events.VERSION, earnings=[], results=[
+        dict(date="2026-12-17", eps_est=0.37, eps_act=0.37, quarter_end=False),
+        dict(date="2026-09-17", eps_est=1.00, eps_act=1.004, quarter_end=False),  # +0.4% = in line
+    ])
+    watched = {"NKE": [dict(date="2026-12-12", eps_est=0.37, eps=0.37, revenue=None, revenue_est=None,
+                            revenue_pct=None, press_url=None, official=True)]}
+    out = earnings_cal.company(conn, "NKE", "NKE", ev, today, {}, watched)
+    assert len(out["results"]) == 2, f"expected deduped 2 rows, got {out['results']}"
+    assert out["beats"] == 0 and out["counted"] == 2, f"expected 0/2 beats with 0.5% tol, got {out}"
+
+    # 3. _stored_fallback populates events from terminal.db dividends & earnings_surprises
+    conn.execute("INSERT INTO dividends (ticker, date, amount) VALUES (?,?,?)", ("O", "2026-11-30", 0.27))
+    conn.execute("INSERT INTO dividends (ticker, date, amount) VALUES (?,?,?)", ("O", "2026-10-30", 0.27))
+    conn.execute("INSERT INTO earnings_surprises (ticker, quarter_end, eps_estimate, eps_actual, surprise_pct) VALUES (?,?,?,?,?)",
+                 ("O", "2026-09-30", 1.0, 1.05, 0.05))
+    fb = events._stored_fallback(conn, "O", today)
+    assert fb and fb["last_dividend"] == 0.27 and len(fb["results"]) == 1, fb
+    conn.close()
+
+    # 4. /api/sectors/rank returns 200 (empty rank) for a price-only company in DB, 404 for unknown
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as td:
+        tdb = Path(td) / "t.db"
+        c = sqlite3.connect(tdb)
+        c.executescript(db.SCHEMA)
+        db._migrate(c)
+        c.execute("INSERT INTO companies (cik, ticker, name) VALUES (999999, 'PRICEONLY', 'Price Only Co')")
+        c.execute("INSERT INTO prices (ticker, date, close) VALUES ('PRICEONLY', '2026-12-18', 155.07)")
+        c.execute("INSERT INTO prices (ticker, date, close) VALUES ('PRICEONLY', '2026-12-17', 137.50)")
+        c.commit()
+        c.close()
+        old_srv, old_db = srv.DB_PATH, db.DB_PATH
+        srv.DB_PATH = db.DB_PATH = tdb
+        db.close_read_conns()
+        try:
+            with patch.object(srv.screener, "rows", return_value=[]):
+                srv._companies_cache.update(stamp=None, rows=[])
+                rows = srv._companies_base()
+                po = next(r for r in rows if r["ticker"] == "PRICEONLY")
+                assert po["close"] == 155.07 and po["date"] == "2026-12-18", po
+                res = srv.sectors_rank("PRICEONLY")
+                assert res["sector_n"] == 0 and res["ticker"] == "PRICEONLY", res
+                try:
+                    srv.sectors_rank("DEFINITELYUNKNOWN999")
+                    raise AssertionError("expected 404 for unknown ticker")
+                except srv.HTTPException as ex:
+                    assert ex.status_code == 404, ex.status_code
+        finally:
+            srv.DB_PATH = old_srv
+            db.DB_PATH = old_db
+            db.close_read_conns()
+
+    return "month-end div_cal, earnings dedupe/tol, stored fallback, ANT backfill/200 ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -3351,6 +3427,7 @@ def main():
     check("Wave 3 data rules & API caching (offline)", wave3_data_and_perf)
     check("cold-load performance & caching (offline)", cold_load_perf)
     check("v2.2.0 features (filings, heatmap, income, div calendar)", v22_features)
+    check("v2.2.2 audit batch 2 regressions", audit_batch2)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0
