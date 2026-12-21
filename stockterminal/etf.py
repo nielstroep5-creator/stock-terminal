@@ -24,6 +24,9 @@ SECTOR_NAMES = {
 ASSET_NAMES = {"stockPosition": "Stocks", "bondPosition": "Bonds", "cashPosition": "Cash",
                "preferredPosition": "Preferred", "convertiblePosition": "Convertibles", "otherPosition": "Other"}
 
+# Core ETFs pre-loaded for broad equity, dividend, bond, and international coverage (`python -m stockterminal.etf --core`).
+CORE_ETFS = ("SPY", "QQQ", "DIA", "SMH", "VOO", "SCHD", "BND", "TLT", "VXUS")
+
 # Well-known ETFs a new user can load in one click (ETFs page) and find by name in the search before they
 # are loaded (the SEC's company list doesn't have most funds)
 POPULAR = {
@@ -57,7 +60,7 @@ def load_profile(conn, ticker):
     info = tk.info or {}
     if info.get("quoteType") not in ("ETF", "MUTUALFUND"):
         return False
-    holdings, sectors, assets, expense, turnover = [], {}, {}, None, None
+    holdings, sectors, assets, expense, turnover, bond_info = [], {}, {}, None, None, None
     try:
         fd = tk.funds_data
         th = fd.top_holdings
@@ -70,6 +73,32 @@ def load_profile(conn, ticker):
             col = ops[t]
             expense = _f(col.get("Annual Report Expense Ratio"))
             turnover = _f(col.get("Annual Holdings Turnover"))
+        # Optional bond exposure metrics (duration, maturity, credit quality ratings)
+        bi = {}
+        try:
+            bh = fd.bond_holdings
+            if bh is not None and len(bh):
+                col = bh[t] if (hasattr(bh, "columns") and t in bh.columns) else (bh.iloc[:, 0] if hasattr(bh, "iloc") and getattr(bh, "ndim", 1) == 2 else bh)
+                dur = _f(col.get("Duration") if hasattr(col, "get") else None)
+                mat = _f(col.get("Maturity") if hasattr(col, "get") else None)
+                if dur is not None:
+                    bi["duration"] = dur
+                if mat is not None:
+                    bi["maturity"] = mat
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            br = fd.bond_ratings or {}
+            ratings = {str(k): _f(v) for k, v in br.items() if _f(v) and _f(v) > 0}
+            if ratings:
+                bi["ratings"] = ratings
+        except Exception:  # noqa: BLE001
+            pass
+        sec_y = _f(info.get("thirtyDaySecYield") or info.get("yield"))
+        if sec_y is not None and (bi or (assets.get("Bonds") or 0) >= 0.5):
+            bi["sec_yield"] = sec_y
+        if bi:
+            bond_info = bi
     except Exception as e:            # funds data is optional: keep the basics
         print(f"  ! fund details not available: {e}")
     if expense is None and _f(info.get("netExpenseRatio")) is not None:
@@ -84,6 +113,7 @@ def load_profile(conn, ticker):
         yield_=_f(info.get("yield")), pe=_f(info.get("trailingPE")), beta_3y=_f(info.get("beta3Year")),
         nav=_f(info.get("navPrice")), turnover=turnover, avg_volume=_f(info.get("averageVolume")),
         holdings=json.dumps(holdings), sectors=json.dumps(sectors), assets=json.dumps(assets),
+        bond_info=json.dumps(bond_info) if bond_info else None,
         updated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     cols = list(row)
     conn.execute(f"INSERT OR REPLACE INTO etfs ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
@@ -252,8 +282,8 @@ def summary(conn, ticker):
     cols = [c[0] for c in conn.execute("SELECT * FROM etfs LIMIT 0").description]
     prof = dict(zip(cols, r)) if r else None
     if prof:
-        for k in ("holdings", "sectors", "assets"):
-            prof[k] = json.loads(prof[k] or "null")
+        for k in ("holdings", "sectors", "assets", "bond_info"):
+            prof[k] = json.loads(prof.get(k) or "null")
         prof["yield"] = prof.pop("yield_")
     px = conn.execute("SELECT date, close, adj_close FROM prices WHERE ticker=? AND close IS NOT NULL ORDER BY date",
                       (t,)).fetchall()
@@ -280,9 +310,91 @@ def summary(conn, ticker):
     return out
 
 
+def holdings_overlap(conn, ticker_a: str, ticker_b: str) -> dict:
+    """Compute portfolio holdings overlap between two stored ETFs (weight = sum of min(w_a, w_b)).
+    Uses full `etf_holdings` reports when present, otherwise falls back to Yahoo's top-10 JSON."""
+    a, b = ticker_a.upper(), ticker_b.upper()
+
+    def _load(t):
+        rows = conn.execute(
+            "SELECT ticker, name, weight, asset FROM etf_holdings WHERE etf=? AND weight IS NOT NULL AND weight > 0",
+            (t,),
+        ).fetchall()
+        if rows:
+            out = {}
+            for sym, nm, w, asset in rows:
+                if asset == "STIV":
+                    continue
+                key = (sym or "").strip().upper().replace("-", ".") or ("NAME:" + " ".join((nm or "").upper().split()))
+                if not key or key == "NAME:":
+                    continue
+                prev = out.get(key)
+                if prev:
+                    prev["weight"] += float(w)
+                else:
+                    out[key] = dict(ticker=(sym or "").strip().upper().replace("-", "."), name=nm or sym or "", weight=float(w))
+            return out, "report"
+        r = conn.execute("SELECT holdings FROM etfs WHERE ticker=?", (t,)).fetchone()
+        raw = json.loads((r[0] if r else None) or "[]") if r else []
+        out = {}
+        for h in raw:
+            sym = (h.get("symbol") or "").strip().upper().replace("-", ".")
+            nm = h.get("name") or sym
+            w = _f(h.get("weight"))
+            if not w or w <= 0:
+                continue
+            key = sym or ("NAME:" + " ".join(nm.upper().split()))
+            if key in out:
+                out[key]["weight"] += w
+            else:
+                out[key] = dict(ticker=sym, name=nm, weight=w)
+        return out, "yahoo_top10"
+
+    ha, src_a = _load(a)
+    hb, src_b = _load(b)
+    common = set(ha) & set(hb)
+    shared = []
+    overlap_w = 0.0
+    in_a = 0.0
+    in_b = 0.0
+    syms = [ha[k]["ticker"] for k in common if ha[k]["ticker"]]
+    loaded = set()
+    if syms:
+        loaded = {s for (s,) in conn.execute(
+            f"SELECT ticker FROM companies WHERE ticker IN ({','.join('?' * len(syms))})", syms)}
+    for k in common:
+        wa, wb = ha[k]["weight"], hb[k]["weight"]
+        ov = min(wa, wb)
+        overlap_w += ov
+        in_a += wa
+        in_b += wb
+        sym = ha[k]["ticker"] or hb[k]["ticker"]
+        nm = ha[k]["name"] or hb[k]["name"]
+        if nm and nm.isupper():
+            nm = db.readable_name(nm)
+        shared.append(dict(ticker=sym, name=nm, weight_a=wa, weight_b=wb, overlap=ov, loaded=sym in loaded))
+    shared.sort(key=lambda x: -x["overlap"])
+    return dict(
+        a=a, b=b,
+        count_a=len(ha), count_b=len(hb),
+        shared_count=len(common),
+        overlap_weight=overlap_w,
+        weight_in_a=in_a,
+        weight_in_b=in_b,
+        source_a=src_a,
+        source_b=src_b,
+        shared=shared[:25],
+    )
+
+
 def main(argv=None):
     from . import prices
-    tickers = [a.upper() for a in (sys.argv[1:] if argv is None else argv)]
+    args = sys.argv[1:] if argv is None else argv
+    if "--core" in args:
+        tickers = list(CORE_ETFS) + [a.upper() for a in args if a != "--core"]
+        tickers = list(dict.fromkeys(tickers))
+    else:
+        tickers = [a.upper() for a in args]
     conn = db.connect()
     for t in tickers:
         print(f"== {t} ==")

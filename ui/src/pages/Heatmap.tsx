@@ -19,7 +19,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { IconToggle } from '@/components/ui/toggle'
 import { big, fmt, niceName, signed, tone } from '@/lib/format'
 import { basket, COLOUR_BY, colourOf, PERIODS, periodInfo, periodOf, useHeat, useScale } from '@/lib/heat'
-import type { ColourBy, ColourGroup, Period } from '@/lib/heat'
+import type { ColourBy, ColourGroup, Period, ScaleMode } from '@/lib/heat'
 import { usePhone } from '@/lib/phone'
 import { useSettings } from '@/lib/settings'
 import { fromList } from '@/lib/stocklist'
@@ -62,9 +62,10 @@ export function HeatmapPage() {
 
   const heat = useHeat(u)
   const d = heat.data
-  const scale = useScale(p, c)
+  const scaleMode = pref<ScaleMode>('ui2', 'heat_scale', 'fixed')
   const info = periodInfo(p)
   const rows = useMemo(() => (d?.rows ?? []).filter((r) => (!sector || (r.sector || 'Other') === sector) && (!industry || (r.industry || 'Other') === industry)), [d, sector, industry])
+  const scale = useScale(p, c, rows, scaleMode)
   const total = basket(rows, (r) => r[info.key] as number | null)
   const uLabel = d?.universes.find((x) => x.key === d.universe)?.label ?? 'All US'
   const height = phone ? 520 : Math.max(440, Math.min(820, window.innerHeight - 250))
@@ -105,6 +106,14 @@ export function HeatmapPage() {
           <div className="max-sm:w-full"><Segmented label="Period" value={p} onChange={setP} options={PERIODS.map((x) => ({ value: x.value, label: x.value }))} /></div>
           {d && <Segmented label="Which companies" value={d.universes.some((x) => x.key === u) ? u : d.universe} onChange={setU} options={d.universes.map((x) => ({ value: x.key, label: x.label }))} />}
           {colourMenu}
+          {c !== 'change' && (
+            <Segmented
+              label="Colour scale"
+              value={scaleMode}
+              onChange={(v) => setPref('ui2', 'heat_scale', v)}
+              options={[{ value: 'fixed', label: 'Fixed' }, { value: 'percentile', label: 'Percentile' }]}
+            />
+          )}
           {!table && (
             <IconToggle on={showLogos} onChange={(v) => setPref('ui2', 'heat_logos', v)} label="Show company logos on tiles" text="Logos">
               <Image />

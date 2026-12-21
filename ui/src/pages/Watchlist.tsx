@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Card, Page } from '@/components/app/Page'
+import { CatalystTimeline } from '@/components/app/CatalystTimeline'
 import { SignInCard } from '@/components/app/SignInCard'
 import { useWatchlists } from '@/components/app/WatchStar'
 import type { WatchList } from '@/components/app/WatchStar'
@@ -164,25 +165,37 @@ function AddBox({ list, onAdd }: { list: WatchList; onAdd: (hit: SearchHit) => v
 }
 
 function Events({ id }: { id: number }) {
+  const { pref, setPref } = useSettings()
+  const showTimeline = pref<boolean>('ui2', 'wl_timeline', false)
   const stored = useQuery({ queryKey: ['watchlist-events', id], queryFn: () => api.get<{ events: Ev[] }>(`/api/watchlists/${id}/events`) })
   const fresh = useQuery({ queryKey: ['watchlist-events', id, 'fresh'], queryFn: () => api.get<{ events: Ev[] }>(`/api/watchlists/${id}/events?refresh=1`), retry: false, staleTime: 3600e3 })
   const ev = (fresh.data ?? stored.data)?.events.slice(0, 14) ?? []
-  if (!ev.length) return null
+  if (!ev.length && !showTimeline) return null
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><CalendarDays className="size-3.5" /> Coming up</span>
-      {ev.map((e) => {
-        const tip = `${EV_LABEL[e.type]} ${e.ticker}: ${shortDay(e.date)}` + (e.type === 'earnings' ? (e.confirmed ? '' : ' (not confirmed yet)') + (has(e.eps_avg) ? `. Expected EPS ${fmt(e.eps_avg, 'usdps')}` : '') + (has(e.revenue_avg) ? `, revenue ${big(e.revenue_avg)}` : '') : has(e.amount) ? `. Last dividend $${e.amount.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} per share` : '')
-        return (
-          <Hint key={e.ticker + e.type + e.date} label={tip}>
-            <Link to={`/stock/${e.ticker}`} className="inline-flex items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-xs hover:bg-secondary">
-              <span className={cn('size-1.5 rounded-full', e.type === 'earnings' ? 'bg-primary' : 'bg-up')} />
-              <b className="font-semibold">{shortDay(e.date)}</b> {e.ticker}
-              <span className="text-muted-foreground">{EV_LABEL[e.type].toLowerCase()}{e.type === 'earnings' && !e.confirmed ? '?' : ''}</span>
-            </Link>
-          </Hint>
-        )
-      })}
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><CalendarDays className="size-3.5" /> Coming up</span>
+        {!showTimeline && ev.map((e) => {
+          const tip = `${EV_LABEL[e.type]} ${e.ticker}: ${shortDay(e.date)}` + (e.type === 'earnings' ? (e.confirmed ? '' : ' (not confirmed yet)') + (has(e.eps_avg) ? `. Expected EPS ${fmt(e.eps_avg, 'usdps')}` : '') + (has(e.revenue_avg) ? `, revenue ${big(e.revenue_avg)}` : '') : has(e.amount) ? `. Last dividend $${e.amount.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} per share` : '')
+          return (
+            <Hint key={e.ticker + e.type + e.date} label={tip}>
+              <Link to={`/stock/${e.ticker}`} className="inline-flex items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-xs hover:bg-secondary">
+                <span className={cn('size-1.5 rounded-full', e.type === 'earnings' ? 'bg-primary' : 'bg-up')} />
+                <b className="font-semibold">{shortDay(e.date)}</b> {e.ticker}
+                <span className="text-muted-foreground">{EV_LABEL[e.type].toLowerCase()}{e.type === 'earnings' && !e.confirmed ? '?' : ''}</span>
+              </Link>
+            </Hint>
+          )
+        })}
+        <button
+          type="button"
+          onClick={() => setPref('ui2', 'wl_timeline', !showTimeline)}
+          className="ml-auto rounded-md border bg-card px-2 py-1 text-xs font-medium text-primary hover:bg-secondary"
+        >
+          {showTimeline ? 'Compact strip' : 'Catalyst timeline'}
+        </button>
+      </div>
+      {showTimeline && <CatalystTimeline defaultScope="all" compact />}
     </div>
   )
 }

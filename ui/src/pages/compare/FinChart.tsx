@@ -464,9 +464,12 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
     // growth from a tiny base (a quarter with almost no profit) can be +5,000% and flatten every other line: in
     // Growth mode each panel's axis stops at a sensible limit; the hover box still shows the real number
     const caps: Record<number, number> = {}
+    const trimBounds: Record<number, { min: number; max: number }> = {}
     let capped = 0
-    if (mode === 'growth') {
-      const panels = new Set(lines.map((l) => (stacked ? l.mi : l.axis)))
+    let trimmed = 0
+    let suggestTrim = false
+    const panels = new Set(lines.map((l) => (stacked ? l.mi : l.axis)))
+    if (mode === 'growth' && !chart.trim) {
       for (const ax of panels) {
         const all = lines.filter((l) => (stacked ? l.mi : l.axis) === ax).flatMap((l) => l.vals.filter(ok)).map(Math.abs).sort((a, b) => a - b)
         if (all.length < 8) continue
@@ -477,14 +480,37 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
         caps[ax] = lim
         capped += all.filter((v) => v > lim).length
       }
+    } else if (chart.trim) {
+      for (const ax of panels) {
+        const all = lines.filter((l) => (stacked ? l.mi : l.axis) === ax).flatMap((l) => l.vals.filter(ok)).sort((a, b) => a - b)
+        if (all.length < 6) continue
+        const p10 = all[Math.floor(all.length * 0.1)]
+        const p90 = all[Math.min(all.length - 1, Math.floor(all.length * 0.9))]
+        const span = Math.max(p90 - p10, Math.abs(p90) * 0.15, 1e-6)
+        let lo = p10 - span * 0.25
+        const hi = p90 + span * 0.25
+        if (all[0] >= 0) lo = Math.max(0, lo)
+        if (all[all.length - 1] > hi || all[0] < lo) {
+          trimBounds[ax] = { min: +lo.toPrecision(4), max: +hi.toPrecision(4) }
+          trimmed += all.filter((v) => v > hi || v < lo).length
+        }
+      }
+    } else {
+      for (const ax of panels) {
+        const all = lines.filter((l) => (stacked ? l.mi : l.axis) === ax).flatMap((l) => l.vals.filter(ok)).map(Math.abs).sort((a, b) => a - b)
+        if (all.length >= 8) {
+          const p90 = all[Math.floor(all.length * 0.9)]
+          if (p90 > 0 && all[all.length - 1] > p90 * 4) suggestTrim = true
+        }
+      }
     }
-    const autoTitle = fields.filter((_, i) => !opts[i]?.hidden).map((f) => f.label).join(' · ') + { FY: cal ? ' · calendar years (Jan–Dec)' : ' · fiscal years', Q: ' · quarterly', TTM: ' · trailing 12 months' }[period] + (mode === 'growth' ? ' · growth vs. a year earlier' : mode === 'index' ? ' · indexed (first year = 100)' : '') + (chart.ls ? ' · log scale' : '')
+    const autoTitle = fields.filter((_, i) => !opts[i]?.hidden).map((f) => f.label).join(' · ') + { FY: cal ? ' · calendar years (Jan–Dec)' : ' · fiscal years', Q: ' · quarterly', TTM: ' · trailing 12 months' }[period] + (mode === 'growth' ? ' · growth vs. a year earlier' : mode === 'index' ? ' · indexed (first year = 100)' : '') + (chart.ls ? ' · log scale' : '') + (chart.trim && trimmed > 0 ? ' · trimmed' : '')
     const title = chart.ti || autoTitle
     // periods that are analyst estimates only: a tinted "Estimates" zone
     const estIdx = slots.map((_, i) => i).filter((i) => lines.some((l) => l.cells[i]?.est) && lines.every((l) => !l.cells[i] || l.cells[i]!.est))
     return {
       autoTitle, estIdx,
-      fields, stacked, mode, period, units, slots, yrs, estYears, yFrom, yTo, lastRep, label, lines, multi, title, missing, skipped, sizeHint, caps, capped,
+      fields, stacked, mode, period, units, slots, yrs, estYears, yFrom, yTo, lastRep, label, lines, multi, title, missing, skipped, sizeHint, caps, capped, trimBounds, trimmed, suggestTrim,
       hasEst: lines.some((l) => l.cells.some((x) => x?.est)), flagged: lines.some((l) => l.cells.some((x, i) => x?.flag && l.vals[i] !== null)),
       quarterEnd: fields.some((f) => f.key.startsWith('val:') || f.key.startsWith('est:')),
     }
@@ -517,18 +543,31 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
       const on = lines.filter((l) => panelOf(l) === ax && l.kind === 'line')
       const all = on.flatMap((l) => l.vals.filter((v): v is number => v !== null))
       if (on.length < 2 || !all.length) continue
-      const lo = Math.min(0, ...all)
-      const hi = Math.max(...all)
+      const tb = model.trimBounds[ax]
+      const cap = model.caps[ax]
+      const lo = tb ? tb.min : cap ? Math.min(0, ...all) : Math.min(0, ...all)
+      const hi = tb ? tb.max : cap ? cap : Math.max(...all)
+      const clampedY = (v: number) => Math.max(8, Math.min(plotH - 8, hi === lo ? plotH / 2 : ((hi - v) / (hi - lo)) * plotH))
       const ends = on
-        .map((l) => { const v = [...l.vals].reverse().find((x) => x !== null); return [l, v === null || v === undefined || hi === lo ? null : ((hi - v) / (hi - lo)) * plotH] as const })
+        .map((l) => { const v = [...l.vals].reverse().find((x) => x !== null); return [l, v === null || v === undefined ? null : clampedY(v)] as const })
         .filter((x): x is readonly [(typeof lines)[number], number] => x[1] !== null)
         .sort((a, b) => a[1] - b[1])
-      let prev = -Infinity
-      for (const [l, y] of ends) {
-        const at = Math.max(y, prev + 22) // one pill height apart
-        endShift.set(l, at - y)
-        prev = at
+      const GAP = 24
+      const pos = ends.map(([, y]) => y)
+      for (let i = 1; i < pos.length; i++) {
+        if (pos[i] < pos[i - 1] + GAP) pos[i] = pos[i - 1] + GAP
       }
+      // Pull back up from bottom edge if spreading pushed the last pill below plotH
+      const overflow = pos[pos.length - 1] - (plotH - 8)
+      if (overflow > 0) {
+        pos[pos.length - 1] -= overflow
+        for (let i = pos.length - 2; i >= 0; i--) {
+          if (pos[i] > pos[i + 1] - GAP) pos[i] = pos[i + 1] - GAP
+        }
+      }
+      ends.forEach(([l, rawY], i) => {
+        endShift.set(l, pos[i] - rawY)
+      })
     }
     const pillsOut = width >= 480 && (stacked || units.length === 1) && chart.vl === 'auto'
     for (const l of lines) {
@@ -608,9 +647,10 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
       const log = chart.ls && logOk(ax)
       // a capped growth axis: ticks at half the limit, the low end at 0, -half or -limit
       const cap = model.caps[ax]
+      const tb = model.trimBounds[ax]
       const lo = cap ? Math.min(0, ...lines.filter((l) => panelOf(l) === ax).flatMap((l) => l.vals.filter(ok))) : 0
       return {
-        ...o.yAxis, ...extra, ...(cap ? { min: lo >= 0 ? 0 : lo >= -cap / 2 ? -cap / 2 : -cap, max: cap, interval: cap / 2 } : {}), ...(log ? { type: 'log', logBase: 10, scale: true } : { scale: !hasBar(ax) && (model.mode !== 'value' || unit !== 'usd') }),
+        ...o.yAxis, ...extra, ...(cap ? { min: lo >= 0 ? 0 : lo >= -cap / 2 ? -cap / 2 : -cap, max: cap, interval: cap / 2 } : tb ? { min: tb.min, max: tb.max } : {}), ...(log ? { type: 'log', logBase: 10, scale: true } : { scale: !hasBar(ax) && (model.mode !== 'value' || unit !== 'usd') }),
         axisLabel: { color: c.muted, fontSize: 11, formatter: (x: number) => axisFmt(x, unit), hideOverlap: true },
       }
     }
@@ -760,7 +800,7 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
           <YearSlider years={model.yrs} estYears={model.estYears} from={model.yFrom} to={model.yTo} lockFrom={!!chart.from} onChange={(r) => onChange(r, true)} />
         </div>
       )}
-      {model && !compact && (missingText || unknown.length > 0 || model.skipped > 0 || model.capped > 0 || model.sizeHint || model.quarterEnd) && (
+      {model && !compact && (missingText || unknown.length > 0 || model.skipped > 0 || model.capped > 0 || model.trimmed > 0 || model.suggestTrim || model.sizeHint || model.quarterEnd) && (
         <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
           {unknown.length > 0 && <p>{unknown.map((f) => `"${f.label}"`).join(', ')}: not a number these companies have (an old link?). Pick another number above.</p>}
           {missingText && (
@@ -773,6 +813,18 @@ export function FinChart({ chart, tickers, colors, fields, full, exporter, onCha
             </p>
           )}
           {model.capped > 0 && <p>A few growth figures from a very small base run off the chart ({model.capped} {model.capped === 1 ? 'value' : 'values'}), so the rest stays readable. Point at a period to see the real number.</p>}
+          {model.trimmed > 0 && (
+            <p>
+              Outliers trimmed on the y-axis ({model.trimmed} {model.trimmed === 1 ? 'value' : 'values'} outside p10–p90); hover to see exact figures.{' '}
+              <button type="button" className="font-medium text-primary hover:underline" onClick={() => onChange({ trim: false })}>Show full range</button>.
+            </p>
+          )}
+          {model.suggestTrim && (
+            <p>
+              An extreme historical spike is compressing the rest of the chart.{' '}
+              <button type="button" className="font-medium text-primary hover:underline" onClick={() => onChange({ trim: true })}>Trim outliers</button> to inspect normal periods clearly.
+            </p>
+          )}
           {model.skipped > 0 && <p>Growth is left out where the period a year before was a loss or zero: a percentage from a negative base means nothing.</p>}
           {model.quarterEnd && <p>P/E, yields and the other valuation numbers are the values at each quarter end (Annual: the last quarter of each year); analyst numbers are daily snapshots.</p>}
           {model.sizeHint && (

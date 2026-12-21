@@ -460,3 +460,159 @@ def portfolio_calendar(refresh=False):
         if shared_conn:
             shared_conn.close()
         conn.close()
+
+
+def unified_catalysts(refresh=False, ahead_days=AHEAD_DAYS):
+    """Unified upcoming earnings and dividend timeline across open portfolio holdings and all watchlists.
+    Uses cached `pf_events` plus `terminal.db` fallback so it responds immediately even offline."""
+    from . import watchlist
+    from .quote import yahoo_symbol
+
+    today = dt.date.today()
+    today_s = today.isoformat()
+    end_d = today + dt.timedelta(days=ahead_days)
+    hi = end_d.isoformat()
+
+    pconn = db.personal_conn()
+    shared_conn = None
+    try:
+        shared_conn = db.connect()
+    except Exception:  # noqa: BLE001
+        shared_conn = None
+    try:
+        # 1. Open portfolio holdings
+        held_map = {}  # ticker -> dict(t212_ticker, name, yahoo, currency, quantity)
+        try:
+            page = portfolio.build(live=False)
+            for p in page.get("positions") or []:
+                if not p.get("quantity"):
+                    continue
+                tk = (p.get("ticker") or p.get("t212_ticker") or "").upper()
+                if not tk:
+                    continue
+                held_map[tk] = dict(
+                    t212_ticker=p.get("t212_ticker"),
+                    name=p.get("name") or tk,
+                    yahoo=p.get("yahoo") or yahoo_symbol(p.get("ticker") or tk),
+                    currency=p.get("currency") or "USD",
+                    quantity=p.get("quantity") or 0,
+                )
+        except Exception:  # noqa: BLE001
+            pass
+
+        # 2. All watchlists (ticker -> list names)
+        wl_lists = []
+        watch_map = {}  # ticker -> [list_name, ...]
+        try:
+            wl_lists = watchlist.lists(pconn)
+            for wl in wl_lists:
+                for tk in wl.get("tickers") or []:
+                    u = tk.upper()
+                    watch_map.setdefault(u, []).append(wl["name"])
+        except Exception:  # noqa: BLE001
+            pass
+
+        # Names from shared DB for watched-only tickers
+        names = {}
+        union = sorted(set(held_map) | set(watch_map))
+        if shared_conn and union:
+            ph = ",".join("?" * len(union))
+            try:
+                for tk, nm, dnm in shared_conn.execute(f"SELECT ticker, name, display_name FROM companies WHERE ticker IN ({ph})", union):
+                    names[tk] = dnm or nm or tk
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                for tk, nm in shared_conn.execute(f"SELECT ticker, name FROM etfs WHERE ticker IN ({ph})", union):
+                    names.setdefault(tk, nm or tk)
+            except Exception:  # noqa: BLE001
+                pass
+
+        # Merge events per ticker, deduplicating by (ticker, type, date)
+        merged = {}
+        for tk in union:
+            h = held_map.get(tk)
+            wlists = watch_map.get(tk, [])
+            source = "both" if (h and wlists) else ("held" if h else "watched")
+            ysym = (h or {}).get("yahoo") or yahoo_symbol(tk)
+            e = cached(pconn, ysym, refresh) if ysym else None
+            if e is None and shared_conn:
+                e = _stored_fallback(shared_conn, tk, today)
+            if not e:
+                continue
+            nm = (h or {}).get("name") or names.get(tk) or tk
+            if nm.isupper() and len(nm) > 5:
+                nm = db.readable_name(nm)
+
+            def _put(ev_type, ev_date, **extra):
+                if not ev_date or not (today_s <= ev_date <= hi):
+                    return
+                key = (tk, ev_type, ev_date)
+                prev = merged.get(key)
+                if prev:
+                    if prev.get("expected") and not extra.get("expected"):
+                        merged[key] = {**prev, **extra}
+                    return
+                confirmed = extra.pop("confirmed", False)
+                expected = extra.pop("expected", False)
+                merged[key] = dict(
+                    ticker=tk,
+                    name=nm,
+                    type=ev_type,
+                    date=ev_date,
+                    source=source,
+                    lists=wlists,
+                    t212_ticker=(h or {}).get("t212_ticker"),
+                    confirmed=confirmed,
+                    expected=expected,
+                    **extra,
+                )
+
+            # Earnings: scheduled dates + expected
+            known_e = [_day(d) for d in e.get("earnings") or [] if _day(d)]
+            e_dates = [d for d in e.get("earnings") or [] if today_s <= d <= hi]
+            if e_dates:
+                _put(
+                    "earnings",
+                    e_dates[0],
+                    date_to=e_dates[-1] if len(e_dates) > 1 else None,
+                    confirmed=len(e_dates) == 1,
+                    expected=False,
+                    eps_avg=e.get("eps_avg"),
+                    revenue_avg=e.get("revenue_avg"),
+                )
+            for r in e.get("results") or []:
+                d = _day(r.get("date"))
+                if d and today <= d <= end_d and r.get("eps_act") is None and all(abs((d - k).days) > NEAR_DAYS for k in known_e):
+                    _put("earnings", d.isoformat(), confirmed=False, expected=False)
+                    known_e.append(d)
+            for d in expected_earnings(e, today, end_d, known_e):
+                _put("earnings", d.isoformat(), confirmed=False, expected=True)
+
+            # Dividends: ex-dividend & pay dates + expected
+            per = e.get("last_dividend")
+            scale = 0.01 if (h and h.get("currency") in ("GBX", "GBp")) else 1.0
+            per_sh = per * scale if per else None
+            est_amt = per_sh * h["quantity"] if (h and per_sh) else None
+            div_cur = portfolio._major(1, h["currency"])[1] if h else "USD"
+            for ev_type, key_name in (("ex_dividend", "ex_dividend"), ("dividend_payment", "dividend_date")):
+                d = e.get(key_name)
+                if d and today_s <= d <= hi:
+                    _put(ev_type, d, per_share=per_sh, estimate=est_amt, currency=div_cur, confirmed=True)
+            known_d = [_day(e.get("ex_dividend"))] if _day(e.get("ex_dividend")) else []
+            for d in expected_ex_dividends(e, today, end_d, known_d):
+                _put("ex_dividend", d.isoformat(), expected=True, per_share=per_sh, estimate=est_amt, currency=div_cur)
+
+        items = sorted(merged.values(), key=lambda x: (x["date"], x["ticker"], x["type"]))
+        return dict(
+            today=today_s,
+            ahead_days=ahead_days,
+            held_count=len(held_map),
+            watched_count=len(watch_map),
+            lists=[dict(id=w["id"], name=w["name"], count=len(w["tickers"])) for w in wl_lists],
+            items=items,
+        )
+    finally:
+        if shared_conn:
+            shared_conn.close()
+        pconn.close()

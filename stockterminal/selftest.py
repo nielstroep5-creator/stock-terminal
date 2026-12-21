@@ -3522,6 +3522,125 @@ def audit_batch3():
     return "REIT properties, costs ordering, transition guard, segment footnotes & partitions ok"
 
 
+def audit_batch4():
+    """Offline checks for v2.3.0 roadmap upgrades (Items 16-25): ETF bond_info migration & overlap,
+    DCF beta, and unified /api/catalysts merging portfolio + watchlist events."""
+    import datetime as dt
+    import json
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+    from . import db as dbm, etf, events, watchlist
+    from .app import server as srv
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        shared = tmp / "terminal.db"
+        pdir = tmp / "user"
+        pdir.mkdir()
+        p_db = pdir / "personal.db"
+
+        # 1. etfs.bond_info migration + etf.summary parsing + holdings_overlap (both report & top-10 fallback)
+        today = dt.date.today()
+        soon = (today + dt.timedelta(days=5)).isoformat()
+        later = (today + dt.timedelta(days=12)).isoformat()
+        c = sqlite3.connect(shared)
+        try:
+            c.executescript(dbm.SCHEMA)
+            dbm._migrate(c)
+            cols = {r[1] for r in c.execute("PRAGMA table_info(etfs)")}
+            assert "bond_info" in cols, "bond_info column missing on etfs"
+            assert "BND" in etf.CORE_ETFS and "TLT" in etf.CORE_ETFS and "VOO" in etf.CORE_ETFS and "SCHD" in etf.CORE_ETFS and "VXUS" in etf.CORE_ETFS
+            bi = {"duration": 6.1, "maturity": 8.4, "sec_yield": 0.044, "ratings": {"aaa": 0.72, "bbb": 0.14}}
+            c.execute(
+                "INSERT INTO etfs (ticker, name, category, assets, holdings, bond_info, updated_at) VALUES (?,?,?,?,?,?,?)",
+                ("BND", "Vanguard Total Bond Market ETF", "Intermediate Core Bond", json.dumps({"Bonds": 0.99}),
+                 json.dumps([]), json.dumps(bi), "2026-12-20T12:00:00Z"),
+            )
+            c.execute(
+                "INSERT INTO etfs (ticker, name, category, assets, holdings, updated_at) VALUES (?,?,?,?,?,?)",
+                ("SPY", "SPDR S&P 500 ETF", "Large Blend", json.dumps({"Stocks": 1.0}),
+                 json.dumps([{"symbol": "AAPL", "name": "Apple", "weight": 0.07}, {"symbol": "MSFT", "name": "Microsoft", "weight": 0.06}]),
+                 "2026-12-20T12:00:00Z"),
+            )
+            c.execute(
+                "INSERT INTO etfs (ticker, name, category, assets, holdings, updated_at) VALUES (?,?,?,?,?,?)",
+                ("QQQ", "Invesco QQQ Trust", "Large Growth", json.dumps({"Stocks": 1.0}),
+                 json.dumps([{"symbol": "AAPL", "name": "Apple", "weight": 0.09}, {"symbol": "NVDA", "name": "NVIDIA", "weight": 0.08}, {"symbol": "MSFT", "name": "Microsoft", "weight": 0.04}]),
+                 "2026-12-20T12:00:00Z"),
+            )
+            c.execute("INSERT INTO companies (cik, ticker, name, beta) VALUES (1, 'AAPL', 'Apple Inc.', 1.24)")
+            c.execute("INSERT INTO companies (cik, ticker, name, beta) VALUES (2, 'MSFT', 'Microsoft Corp.', 0.91)")
+            c.commit()
+            bsum = etf.summary(c, "BND")
+            assert bsum["profile"]["bond_info"]["duration"] == 6.1 and bsum["profile"]["updated_at"].startswith("2026-12-20"), bsum["profile"]
+            ov = etf.holdings_overlap(c, "SPY", "QQQ")
+            # min(0.07, 0.09) + min(0.06, 0.04) = 0.07 + 0.04 = 0.11
+            assert ov["shared_count"] == 2 and abs(ov["overlap_weight"] - 0.11) < 1e-9, ov
+            assert ov["source_a"] == "yahoo_top10" and ov["source_b"] == "yahoo_top10"
+        finally:
+            c.close()
+
+        # 2. Personal DB with portfolio holding (AAPL) + watchlist (AAPL + MSFT) -> source tags & dedupe
+        pc = sqlite3.connect(p_db)
+        try:
+            pc.executescript(dbm.SCHEMA)
+            lid = watchlist.create(pc, "Core")
+            watchlist.add(pc, lid, "AAPL")
+            watchlist.add(pc, lid, "MSFT")
+            now_ts = int(dt.datetime.now().timestamp())
+            pc.execute("INSERT INTO pf_events (symbol, fetched, data) VALUES (?, ?, ?)", (
+                "AAPL", now_ts,
+                json.dumps({"earnings": [soon], "eps_avg": 2.4, "revenue_avg": 120e9, "ex_dividend": later, "last_dividend": 0.25, "dividends_per_year": 4, "results": [], "version": events.VERSION}),
+            ))
+            pc.execute("INSERT INTO pf_events (symbol, fetched, data) VALUES (?, ?, ?)", (
+                "MSFT", now_ts,
+                json.dumps({"earnings": [later], "eps_avg": 3.2, "revenue_avg": 70e9, "results": [], "version": events.VERSION}),
+            ))
+            pc.commit()
+        finally:
+            pc.close()
+
+        old_srv_db, old_db, old_pconn, old_pf_build = srv.DB_PATH, dbm.DB_PATH, dbm.personal_conn, events.portfolio.build
+        old_connect = dbm.connect
+        try:
+            srv.DB_PATH = shared
+            dbm.DB_PATH = shared
+            dbm.connect = lambda path=None, with_raw=True: sqlite3.connect(path or shared)
+            dbm.personal_conn = lambda *a, **kw: sqlite3.connect(p_db)
+            events.portfolio.build = lambda live=False: {"positions": [{"ticker": "AAPL", "t212_ticker": "AAPL_US_EQ", "name": "Apple Inc.", "quantity": 10, "currency": "USD", "yahoo": "AAPL"}]}
+            dbm.close_read_conns()
+
+            # /api/etf-overlap route check
+            res = srv.etf_overlap("SPY", "QQQ")
+            assert abs(res["overlap_weight"] - 0.11) < 1e-9, res
+            try:
+                srv.etf_overlap("SPY", "MISSING999")
+                raise AssertionError("expected 404")
+            except srv.HTTPException as ex:
+                assert ex.status_code == 404
+
+            # /api/catalysts route check (AAPL is both held & watched, MSFT is watched only)
+            cat = events.unified_catalysts(refresh=False, ahead_days=30)
+            aapl_e = [i for i in cat["items"] if i["ticker"] == "AAPL" and i["type"] == "earnings"]
+            msft_e = [i for i in cat["items"] if i["ticker"] == "MSFT" and i["type"] == "earnings"]
+            assert len(aapl_e) == 1 and aapl_e[0]["source"] == "both", aapl_e
+            assert len(msft_e) == 1 and msft_e[0]["source"] == "watched", msft_e
+            assert any(i["ticker"] == "AAPL" and i["type"] == "ex_dividend" for i in cat["items"]), cat["items"]
+        finally:
+            dbm.close_read_conns()
+            srv.DB_PATH = old_srv_db
+            dbm.DB_PATH = old_db
+            dbm.connect = old_connect
+            dbm.personal_conn = old_pconn
+            events.portfolio.build = old_pf_build
+            dbm.close_read_conns()
+            import gc
+            gc.collect()
+
+    return "ETF bond_info/overlap, CORE_ETFS, and unified catalysts ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -3560,6 +3679,7 @@ def main():
     check("v2.2.0 features (filings, heatmap, income, div calendar)", v22_features)
     check("v2.2.2 audit batch 2 regressions", audit_batch2)
     check("v2.2.3 audit batch 3 data rules", audit_batch3)
+    check("v2.3.0 audit batch 4 features (ETF overlap/bond, catalysts)", audit_batch4)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

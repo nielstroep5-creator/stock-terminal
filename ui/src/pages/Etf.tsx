@@ -52,7 +52,15 @@ type Profile = {
   expense_ratio: N; total_assets: N; pe: N; beta_3y: N; nav: N; turnover: N; avg_volume: N; yield: N
   holdings?: { symbol: string; name: string; weight: number; loaded?: boolean }[]; holdings_count?: number
   sectors?: Record<string, number>; assets?: Record<string, number>
+  bond_info?: { duration?: N; maturity?: N; sec_yield?: N; ratings?: Record<string, number> } | null
+  updated_at?: string | null
   top_source?: 'report' | 'yahoo'; sectors_source?: 'own'; holdings_as_of?: string | null; holdings_source?: string | null
+}
+type OverlapRes = {
+  a: string; b: string; count_a: number; count_b: number; shared_count: number
+  overlap_weight: number; weight_in_a: number; weight_in_b: number
+  source_a: string; source_b: string
+  shared: { ticker: string; name: string; weight_a: number; weight_b: number; overlap: number; loaded?: boolean }[]
 }
 type EtfInfo = {
   ticker: string; profile: Profile | null; has_prices: boolean; price: N; price_date?: string; change: N; high_52w: N; low_52w: N; first_date?: string
@@ -567,7 +575,14 @@ function EtfOverview({ t, info }: { t: string; info: EtfInfo }) {
           <Kv label="P/E" tip="Average price / earnings of the stocks the fund holds (Yahoo).">{fmt(p?.pe, 'x')}</Kv>
           <Kv label="Beta (3Y)" tip="How much the fund moves with the market. 1 = the same as the S&P 500.">{has(p?.beta_3y) ? p.beta_3y.toFixed(2) : '–'}</Kv>
           <Kv label="52-week range">{info.low_52w ? `${money(info.low_52w)} – ${money(info.high_52w)}` : '–'}</Kv>
-          <Kv label="NAV" tip="Net asset value: what the fund's holdings are worth per share.">{p?.nav ? money(p.nav) : '–'}</Kv>
+          <Kv label="NAV" tip="Net asset value: what the fund's holdings are worth per share. Refreshed weekly with the fund profile, so compare cautiously against a live market price.">
+            {p?.nav ? (
+              <span className="inline-flex flex-col items-end leading-tight">
+                <span>{money(p.nav)}</span>
+                {p.updated_at && <span className="text-[11px] font-normal text-muted-foreground">as of {day(p.updated_at.slice(0, 10))}</span>}
+              </span>
+            ) : '–'}
+          </Kv>
           <Kv label="Avg. volume">{p?.avg_volume ? big(p.avg_volume) : '–'}</Kv>
           <Kv label="Holdings turnover" tip="Share of the portfolio replaced per year. Low = cheap and tax efficient.">{fmt(p?.turnover, 'pct')}</Kv>
           <Kv label="Inception">{p?.inception ? `${day(p.inception)}${yrs ? ` (${yrs}y)` : ''}` : info.first_date ? day(info.first_date) : '–'}</Kv>
@@ -742,16 +757,157 @@ function EtfExposure({ t, info }: { t: string; info: EtfInfo }) {
     </Card>
   )
   const sectorNote = (d?.sectors_source ?? p?.sectors_source) === 'own' ? 'Sectors of the holdings, from the company data in the database.' : 'Sector weights from Yahoo Finance.'
+  const assetMap = d?.assets ?? p?.assets ?? {}
+  const isBond = (assetMap.Bonds ?? 0) >= 0.5 || /bond|treasury|fixed income|credit|municipal|aggregate|govt|government/i.test(p?.category ?? '')
+  const bi = p?.bond_info
+  const ratingOrder = ['aaa', 'aa', 'a', 'bbb', 'bb', 'b', 'below_b', 'us_government', 'other']
+  const ratingLabel = (k: string) => (k === 'us_government' ? 'US Gov' : k === 'below_b' ? 'Below B' : k === 'other' ? 'Other / NR' : k.toUpperCase())
+  const ratings = Object.entries(bi?.ratings ?? {})
+    .filter(([, v]) => has(v) && v > 0.0005)
+    .sort((a, b) => {
+      const ia = ratingOrder.indexOf(a[0].toLowerCase())
+      const ib = ratingOrder.indexOf(b[0].toLowerCase())
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+    })
+  const bondCard = (
+    <Card className="p-card">
+      <H2>Bond profile &amp; credit exposure</H2>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-1">
+        <Kv label="Avg. duration" tip="Interest-rate sensitivity in years: a 1% rate rise roughly reduces price by this %.">{has(bi?.duration) ? `${bi!.duration!.toFixed(2)} yrs` : '–'}</Kv>
+        <Kv label="Avg. maturity" tip="Weighted average years until the bonds mature.">{has(bi?.maturity) ? `${bi!.maturity!.toFixed(2)} yrs` : '–'}</Kv>
+        <Kv label="Yield (SEC / dist.)" tip="Distribution or 30-day SEC yield.">{fmt(bi?.sec_yield ?? info.dividends?.ttm_yield ?? p?.yield, 'pct2')}</Kv>
+        <Kv label="Expense ratio">{fmt(p?.expense_ratio, 'pct2')}</Kv>
+        <Kv label="Volatility (1Y)">{fmt(info.risk?.vol_1y, 'pct')}</Kv>
+        <Kv label="Max drawdown (5Y)">{info.risk?.max_dd_5y?.value ? <span className="text-down">{fmt(info.risk.max_dd_5y.value, 'pct')}</span> : '–'}</Kv>
+        <Kv label="Distributions">{info.dividends?.frequency ?? '–'}</Kv>
+        <Kv label="Category">{p?.category ?? '–'}</Kv>
+      </div>
+      {ratings.length > 0 ? (
+        <div className="mt-4">
+          <div className="mb-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Credit quality</div>
+          <Bars items={ratings.map(([k, v]) => [ratingLabel(k), v])} color={c.primary} unit={(v) => fmt(v, 'pct')} />
+        </div>
+      ) : (
+        <p className="mt-3 text-xs text-muted-foreground">Yahoo Finance did not publish detailed duration or credit-rating weights for {t}; yield, volatility, drawdown and distribution frequency are calculated from stored data.</p>
+      )}
+    </Card>
+  )
   return (
     <div className="flex flex-col gap-5">
       <div className="grid gap-5 lg:grid-cols-2">
-        {card('Sectors', sectors, sectorNote)}
+        {isBond && sectors.length === 0 ? bondCard : card('Sectors', sectors, sectorNote)}
         <div className="flex flex-col gap-5">
           {card('Asset class', assets, "From the fund's latest holdings report.")}
           {countries.length > 0 && card('Countries', countries, "Where the holdings are based, from the fund's latest holdings report.")}
         </div>
       </div>
     </div>
+  )
+}
+
+function EtfOverlapCard({ t }: { t: string }) {
+  const nav = useNavigate()
+  const { pref, setPref } = useSettings()
+  const listQ = useQuery({ queryKey: ['etfs', 'stored'], queryFn: () => api.get<{ ticker: string; name: string }[]>('/api/etfs'), staleTime: 5 * 60_000 })
+  const others = useMemo(() => (listQ.data ?? []).filter((e) => e.ticker !== t), [listQ.data, t])
+  const savedVs = pref<string>('ui2', 'etf_overlap_vs', '')
+  const other = others.some((e) => e.ticker === savedVs)
+    ? savedVs
+    : t === 'SPY' && others.some((e) => e.ticker === 'QQQ')
+      ? 'QQQ'
+      : others.some((e) => e.ticker === 'SPY')
+        ? 'SPY'
+        : others[0]?.ticker ?? ''
+  const ovQ = useQuery({
+    queryKey: ['etf-overlap', t, other],
+    queryFn: () => api.get<OverlapRes>(`/api/etf-overlap?a=${encodeURIComponent(t)}&b=${encodeURIComponent(other)}`),
+    enabled: !!other,
+  })
+  if (!others.length) return null
+  const ov = ovQ.data
+  const stat = (label: string, val: ReactNode, sub?: string) => (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="num text-[17px] font-semibold">{val}</span>
+      {sub && <span className="text-[11px] text-muted-foreground">{sub}</span>}
+    </div>
+  )
+  return (
+    <Card className="p-card">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-[15px] font-semibold">Holdings overlap</h2>
+          <p className="text-xs text-muted-foreground">How much of {t} holds the same positions at the same weights as another loaded ETF.</p>
+        </div>
+        <label className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          Compare with
+          <select
+            aria-label="ETF to compare overlap with"
+            value={other}
+            onChange={(e) => setPref('ui2', 'etf_overlap_vs', e.target.value)}
+            className="h-8 rounded-md border bg-card px-2.5 text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {others.map((e) => (
+              <option key={e.ticker} value={e.ticker}>{e.ticker} — {niceName(e.name).slice(0, 32)}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {!ov ? (
+        <p className="mt-4 text-[13px] text-muted-foreground">{ovQ.isError ? 'Could not calculate overlap.' : 'Calculating overlap…'}</p>
+      ) : (
+        <>
+          <div className="mt-4 grid grid-cols-2 gap-4 rounded-xl border bg-panel/50 p-4 md:grid-cols-4">
+            {stat('Overlap by weight', fmt(ov.overlap_weight, 'pct'), 'sum of min(weight A, weight B)')}
+            {stat('Shared holdings', ov.shared_count.toLocaleString('en-US'), `of ${ov.count_a} in ${t} · ${ov.count_b} in ${ov.b}`)}
+            {stat(`In ${t} (shared)`, fmt(ov.weight_in_a, 'pct'))}
+            {stat(`In ${ov.b} (shared)`, fmt(ov.weight_in_b, 'pct'))}
+          </div>
+          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-secondary">
+            <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.min(100, ov.overlap_weight * 100)}%` }} />
+          </div>
+          {ov.shared.length > 0 ? (
+            <div className="mt-4 overflow-x-auto">
+              <table className="tbl tight">
+                <thead>
+                  <tr>
+                    <th className="text-left!">Holding</th>
+                    <th>{t}</th>
+                    <th>{ov.b}</th>
+                    <th>Overlap</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ov.shared.map((s) => (
+                    <tr
+                      key={s.ticker || s.name}
+                      className={cn(s.loaded && 'cursor-pointer')}
+                      onClick={() => { if (s.loaded && s.ticker) nav(`/stock/${s.ticker}`) }}
+                    >
+                      <td className="text-left!">
+                        <span className="inline-flex items-center gap-2">
+                          <Logo t={s.ticker} size={16} keep />
+                          <span className="w-12 shrink-0 font-semibold">{s.ticker || '–'}</span>
+                          <span className="max-w-60 truncate text-muted-foreground">{niceName(s.name)}</span>
+                        </span>
+                      </td>
+                      <td>{fmt(s.weight_a, 'pct2')}</td>
+                      <td>{fmt(s.weight_b, 'pct2')}</td>
+                      <td className="font-semibold">{fmt(s.overlap, 'pct2')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="mt-3 text-[13px] text-muted-foreground">No overlapping holdings between {t} and {ov.b}.</p>
+          )}
+          {(ov.source_a === 'yahoo_top10' || ov.source_b === 'yahoo_top10') && (
+            <p className="mt-2 text-xs text-muted-foreground">Note: one or both funds only have Yahoo&apos;s top-10 holdings stored, so actual overlap across all holdings may be higher.</p>
+          )}
+        </>
+      )}
+    </Card>
   )
 }
 
@@ -872,6 +1028,7 @@ function EtfHoldings({ t }: { t: string }) {
           empty={<>No holding matches “{find}”.</>}
         />
       </Card>
+      <EtfOverlapCard t={t} />
     </div>
   )
 }

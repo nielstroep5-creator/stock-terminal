@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Card } from '@/components/app/Page'
+import { CatalystTimeline } from '@/components/app/CatalystTimeline'
 import { Empty, H2, Kv, Stat, HowToRead } from '@/components/app/bits'
 import { useChartColors } from '@/components/chart/EChart'
 import { Segmented } from '@/components/ui/segmented'
@@ -268,7 +269,25 @@ const num2 = (v: N) => (has(v) ? v.toFixed(2) : '–')
 export function CalendarTab() {
   const nav = useNavigate()
   const { pref, setPref } = useSettings()
+  const unified = pref<boolean>('ui2', 'cal_unified', false)
   const { data: d, loading } = useStoredThenFresh<Cal>('cal', '/api/portfolio/calendar')
+  if (unified) {
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[13px] text-muted-foreground">Upcoming earnings and dividends across your portfolio and all watchlists.</span>
+          <div className="grow" />
+          <Segmented
+            label="Calendar scope"
+            value="unified"
+            onChange={(v) => setPref('ui2', 'cal_unified', v === 'unified')}
+            options={[{ value: 'holdings', label: 'Holdings' }, { value: 'unified', label: 'Holdings + Watchlist' }]}
+          />
+        </div>
+        <CatalystTimeline defaultScope="all" />
+      </div>
+    )
+  }
   if (loading || !d) return <Loading>Looking up results and dividend dates…</Loading>
   const show = (['earnings', 'dividends'].includes(pref<string>('state', 'calShow', 'all')) ? pref<string>('state', 'calShow', 'all') : 'all') as 'all' | 'earnings' | 'dividends'
   // The next 3 months and the last 6 (stockterminal/events.py: AHEAD_DAYS, PAST_DAYS); older results come marked older.
@@ -310,6 +329,12 @@ export function CalendarTab() {
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-[13px] text-muted-foreground">{show === 'earnings' ? 'Results of your holdings' : show === 'dividends' ? "Your holdings' dividends" : "Your holdings' results and dividends"}: the next 3 months at the top, scroll down for the last 6 months.</span>
         <div className="grow" />
+        <Segmented
+          label="Calendar scope"
+          value="holdings"
+          onChange={(v) => setPref('ui2', 'cal_unified', v === 'unified')}
+          options={[{ value: 'holdings', label: 'Holdings' }, { value: 'unified', label: 'Holdings + Watchlist' }]}
+        />
         <Segmented label="What to show" value={show} onChange={(v) => setPref('state', 'calShow', v)} options={[{ value: 'all', label: 'All' }, { value: 'earnings', label: 'Results' }, { value: 'dividends', label: 'Dividends' }]} />
       </div>
       <Card className="overflow-x-auto px-4 pb-2">

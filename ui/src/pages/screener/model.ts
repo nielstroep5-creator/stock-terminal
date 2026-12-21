@@ -62,13 +62,16 @@ export function filterRows(rows: Row[], s: Screen, skip = -1) {
   return rows.filter((r) => (!sec.size || sec.has(r.sector || 'Other')) && (!ind.size || ind.has(r.industry || 'Other')) && words.every((w) => `${r.ticker} ${r.name} ${r.industry || ''}`.toLowerCase().includes(w)) && s.f.every((c, i) => i === skip || pass(c, r[c.k])))
 }
 
+export const OUTLIER_CAPS: Record<string, number> = { pe: 150, fwd_pe: 150, ev_ebitda: 150, pfcf: 150, pocf: 150, ps: 150, pb: 150, peg: 15 }
+export const isOutlierMultiple = (key: string, v: unknown): boolean => key in OUTLIER_CAPS && has(v) && (v <= 0 || v > OUTLIER_CAPS[key])
+
 /** Sorted with empty and flagged (implausible, hidden) values last, whatever the direction (blueprint §4.1). */
-export function sortRows(rows: Row[], key: string, dir: 'asc' | 'desc', byKey: Record<string, Field>) {
+export function sortRows(rows: Row[], key: string, dir: 'asc' | 'desc', byKey: Record<string, Field>, capOutliers = false) {
   const s = dir === 'asc' ? 1 : -1
   const fl = byKey[key]
   const positiveOnlyAsc = dir === 'asc' && fl?.group === 'Valuation' && fl?.fmt === 'x' // a negative P/E is not "cheap"
   const val = (r: Row) => (key === 'name' ? (r.name || '').toLowerCase() : key === 'ticker' ? r.ticker : r[key])
-  const ok = (r: Row, v: unknown) => v !== null && v !== undefined && v !== '' && !(r.hidden_keys ?? []).includes(key) && (!positiveOnlyAsc || (typeof v === 'number' && v > 0))
+  const ok = (r: Row, v: unknown) => v !== null && v !== undefined && v !== '' && !(r.hidden_keys ?? []).includes(key) && (!positiveOnlyAsc || (typeof v === 'number' && v > 0)) && (!capOutliers || !isOutlierMultiple(key, v))
   return [...rows].sort((x, y) => {
     const p = val(x)
     const q = val(y)

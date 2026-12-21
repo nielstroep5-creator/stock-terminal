@@ -91,7 +91,7 @@ export function PerfTable({ d, period, onPeriod, open, industries }: { d: Perf; 
         </thead>
         <tbody onFocus={rowFocus} onKeyDown={rowKeys}>
           {sorted.map((g, i) => (
-            <tr key={g.name} tabIndex={i === 0 ? 0 : -1} className="cursor-pointer" onClick={() => open(g)}>
+            <tr key={g.name} tabIndex={i === 0 ? 0 : -1} title={industries ? 'Open industry peer ranks' : 'Open sector overview'} className="cursor-pointer" onClick={() => open(g)}>
               <td>
                 <span className="inline-flex items-center gap-1 font-semibold">{g.name}<ChevronRight className="size-3.5 text-muted-foreground" /></span>
                 <span className="ml-1.5 text-xs text-muted-foreground">{g.count}</span>

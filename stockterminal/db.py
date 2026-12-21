@@ -285,6 +285,7 @@ CREATE TABLE IF NOT EXISTS etfs (
     holdings      TEXT,
     sectors       TEXT,
     assets        TEXT,
+    bond_info     TEXT,
     updated_at    TEXT
 );
 
@@ -1175,6 +1176,7 @@ MIGRATIONS = [
     ("etfs", "holdings_checked", "TEXT"),
     ("etfs", "countries", "TEXT"),
     ("etfs", "asset_mix", "TEXT"),
+    ("etfs", "bond_info", "TEXT"),
     ("companies", "display_name", "TEXT"),      # Yahoo's name ("Amazon.com, Inc."), nicer than the SEC's ("AMAZON COM INC")
     ("companies", "converted_from", "TEXT"),    # Foreign reporting currency before USD conversion (e.g. 'EUR' for ASML)
     ("pf_alerts", "ticker", "TEXT"),            # the app's ticker of the stock (links, the stock page's bell); NULL: none

@@ -16,7 +16,7 @@ export type ChartType = 'line' | 'bar' | 'area' | 'stack'
 export const CHART_TYPES: ChartType[] = ['line', 'bar', 'area', 'stack']
 export type Chart = {
   t: string[]; v: '' | 'fin' | 'price'; f: string[]; c: ChartType[]; p: Period; m: Mode; from: string; to: string
-  r: string; pm: 'price' | 'total'; sc: 'lin' | 'log'; vl: 'auto' | 'on' | 'off'; e: boolean; h: string[]; y: string; ls: boolean
+  r: string; pm: 'price' | 'total'; sc: 'lin' | 'log'; vl: 'auto' | 'on' | 'off'; e: boolean; h: string[]; y: string; ls: boolean; trim: boolean
   /** per f entry: series options (see SeriesOpt) */
   so: string[]; ti: string; bm: boolean; b: string[]; bc: 1 | 2
 }
@@ -53,6 +53,7 @@ export function readChart(p: URLSearchParams): Chart {
     h: list(p.get('h'), ','),
     y: p.get('y') || '',
     ls: p.get('ls') === '1',
+    trim: p.get('trim') === '1',
     so: f.map((_, i) => (p.get('so') || '').split('~')[i] ?? ''),
     ti: p.get('ti') || '',
     bm: p.get('bm') === '1',
@@ -68,6 +69,7 @@ export function writeChart(c: Chart): string {
   if (c.h.length) p.set('h', c.h.join(','))
   if (c.y) p.set('y', c.y)
   if (c.ls) p.set('ls', '1')
+  if (c.trim) p.set('trim', '1')
   if (c.so.some(Boolean)) p.set('so', c.so.join('~'))
   if (c.ti) p.set('ti', c.ti)
   if (c.bm) p.set('bm', '1')

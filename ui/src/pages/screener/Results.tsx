@@ -10,7 +10,7 @@ import { TickerHover } from '@/components/app/TickerHover'
 import { Hint } from '@/components/ui/tooltip'
 import { fmt, big, niceName, pctSigned, tone } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { has, SIGNED } from './model'
+import { has, isOutlierMultiple, OUTLIER_CAPS, SIGNED } from './model'
 import type { Field, Row } from './model'
 
 const ratingText = (m: number) => (m < 1.5 ? 'Strong buy' : m < 2.5 ? 'Buy' : m < 3.5 ? 'Hold' : m < 4.5 ? 'Sell' : 'Strong sell')
@@ -44,12 +44,16 @@ type Props = {
   phone: boolean
   /** px from the top of the window where the table header sticks (under the top bar and the results bar) */
   stickTop: number
+  capOutliers?: boolean
+  selected?: string[]
+  onToggleSelect?: (ticker: string) => void
+  maxSelect?: number
 }
 
 /** The results: TanStack Table for the columns, TanStack Virtual (window scrolling) for the rows, so the whole
  *  universe scrolls smoothly without an inner scroll box. Sticky header and sticky ticker column. */
-export function ResultsTable({ rows, cols, sortKey, sortDir, onSort, onOpen, phone, stickTop }: Props) {
-  const tickerW = phone ? 128 : 248
+export function ResultsTable({ rows, cols, sortKey, sortDir, onSort, onOpen, phone, stickTop, capOutliers = false, selected = [], onToggleSelect, maxSelect = 5 }: Props) {
+  const tickerW = phone ? 128 : (onToggleSelect ? 274 : 248)
   const columns = useMemo<ColumnDef<Row>[]>(
     () => [
       { id: 'ticker', header: 'Company', size: tickerW, meta: { key: 'ticker' } },
@@ -160,9 +164,22 @@ export function ResultsTable({ rows, cols, sortKey, sortDir, onSort, onOpen, pho
                 {row.getVisibleCells().map((cell, ci) => {
                   const key = (cell.column.columnDef.meta as { key: string }).key
                   const fl = (cell.column.columnDef.meta as { fl?: Field }).fl
-                  if (ci === 0)
+                  if (ci === 0) {
+                    const checked = selected.includes(r.ticker)
+                    const checkDisabled = !checked && selected.length >= maxSelect
                     return (
                       <div key={cell.id} role="cell" className={cn('sticky left-0 z-[1] flex shrink-0 items-center gap-2 bg-card pl-3 group-hover:bg-panel group-focus-visible:bg-panel', shadow && 'shadow-[6px_0_8px_-6px_rgba(0,0,0,0.25)]')} style={{ width: cell.column.getSize() }}>
+                        {!phone && onToggleSelect && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${r.ticker} to compare`}
+                            checked={checked}
+                            disabled={checkDisabled}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => onToggleSelect(r.ticker)}
+                            className="size-3.5 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+                          />
+                        )}
                         {!phone && <span className="num w-7 shrink-0 text-right text-xs text-muted-foreground">{it.index + 1}</span>}
                         <Logo t={r.ticker} size={phone ? 16 : 18} keep />
                         <TickerHover t={r.ticker}>
@@ -178,12 +195,18 @@ export function ResultsTable({ rows, cols, sortKey, sortDir, onSort, onOpen, pho
                         )}
                       </div>
                     )
+                  }
                   const flagged = (r.hidden_keys ?? []).includes(key)
+                  const nm = capOutliers && isOutlierMultiple(key, r[key])
                   return (
                     <div key={cell.id} role="cell" className="num flex shrink-0 items-center justify-end pr-3 whitespace-nowrap" style={{ width: cell.column.getSize() }}>
                       {flagged ? (
                         <Hint label={`${r.hidden}. Left out of the sort (it goes last).`}>
                           <span className="inline-flex items-center gap-1 text-flag" aria-label={`Flagged: ${r.hidden}`}><TriangleAlert className="size-3.5" /> –</span>
+                        </Hint>
+                      ) : nm ? (
+                        <Hint label={`Actual: ${fmt(r[key] as number, fl!.fmt)} — marked NM (≤ 0 or > ${OUTLIER_CAPS[key]}x)`}>
+                          <span className="cursor-help text-muted-foreground">NM</span>
                         </Hint>
                       ) : (
                         <>

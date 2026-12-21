@@ -123,7 +123,18 @@ const SEQ_SPECS: Partial<Record<ColourBy, SeqSpec>> = {
   roic: { edges: [0.05, 0.1, 0.15, 0.22, 0.32], unit: 'pct', noneLabel: '≤0%', label: 'ROIC', caption: 'Size = market cap · colour = return on invested capital, last 12 months (grey = negative or unavailable)', positiveOnly: true },
 }
 
-export function makeScale(look: Look, period: Period, by: ColourBy): Scale {
+export type ScaleMode = 'fixed' | 'percentile'
+
+function quantiles(sorted: number[], qs: number[]): number[] {
+  return qs.map((q) => {
+    const pos = (sorted.length - 1) * q
+    const lo = Math.floor(pos)
+    const hi = Math.min(sorted.length - 1, lo + 1)
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo)
+  })
+}
+
+export function makeScale(look: Look, period: Period, by: ColourBy, rows?: HeatRow[], scaleMode: ScaleMode = 'fixed'): Scale {
   const mode = look.dark ? 'dark' : 'light'
   const none = NONE[mode]
   const blank = { bg: none, ink: inkOn(none) }
@@ -133,6 +144,25 @@ export function makeScale(look: Look, period: Period, by: ColourBy): Scale {
     const step = isGrowth ? 0.05 : periodInfo(period).step
     const key = isGrowth ? 'revenue_yoy' : periodInfo(period).key
     const long = isGrowth ? 'revenue growth (YoY)' : periodInfo(period).long
+    if (isGrowth && scaleMode === 'percentile' && rows?.length) {
+      const vals = rows.map((r) => r[key]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b)
+      if (vals.length >= 6) {
+        const edges = quantiles(vals, [0.1, 0.25, 0.4, 0.6, 0.75, 0.9])
+        const idx = (v: number) => edges.filter((e) => v >= e).length
+        return {
+          key,
+          kind: 'diverging',
+          label: 'Revenue growth',
+          paint: (v) => (typeof v === 'number' && Number.isFinite(v) ? { bg: pal[idx(v)], ink: inkOn(pal[idx(v)]) } : blank),
+          legend: pal.map((bg, i) => ({
+            bg,
+            label: i === 0 ? `<${pctSigned(edges[0], 0)}` : i === pal.length - 1 ? `${pctSigned(edges[edges.length - 1], 0)}+` : pctSigned(edges[i - 1], 0),
+          })),
+          caption: `Size = market cap · colour = ${long} · percentile scale`,
+          text: (v) => pctSigned(v, 1),
+        }
+      }
+    }
     const idx = (v: number) => Math.max(-3, Math.min(3, Math.round(v / step))) + 3
     return {
       key,
@@ -146,8 +176,20 @@ export function makeScale(look: Look, period: Period, by: ColourBy): Scale {
   }
   const spec = SEQ_SPECS[by] ?? SEQ_SPECS.pe!
   const pal = SEQUENTIAL[mode]
-  const idx = (v: number) => spec.edges.filter((e) => v >= e).length
-  const label = (e: number) => (spec.unit === 'x' ? `${e}x` : fmt(e, 'pct').replace('.0%', '%'))
+  let edges = spec.edges
+  let pctSuffix = ''
+  if (scaleMode === 'percentile' && rows?.length) {
+    const vals = rows
+      .map((r) => r[by])
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && (!spec.positiveOnly || v > 0))
+      .sort((a, b) => a - b)
+    if (vals.length >= 6) {
+      edges = quantiles(vals, [1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6])
+      pctSuffix = ' · percentile scale'
+    }
+  }
+  const idx = (v: number) => edges.filter((e) => v >= e).length
+  const label = (e: number) => (spec.unit === 'x' ? `${e.toFixed(e >= 10 ? 0 : 1)}x` : fmt(e, 'pct').replace('.0%', '%'))
   return {
     key: by,
     kind: 'sequential',
@@ -159,9 +201,9 @@ export function makeScale(look: Look, period: Period, by: ColourBy): Scale {
     },
     legend: [
       { bg: none, label: spec.noneLabel },
-      ...pal.map((bg, i) => ({ bg, label: i === 0 ? `<${label(spec.edges[0])}` : i === pal.length - 1 ? `${label(spec.edges[spec.edges.length - 1])}+` : label(spec.edges[i - 1]) })),
+      ...pal.map((bg, i) => ({ bg, label: i === 0 ? `<${label(edges[0])}` : i === pal.length - 1 ? `${label(edges[edges.length - 1])}+` : label(edges[i - 1]) })),
     ],
-    caption: spec.caption,
+    caption: spec.caption + pctSuffix,
     text: (v) => {
       if (typeof v !== 'number' || !Number.isFinite(v)) return '–'
       if (spec.positiveOnly && v <= 0) return spec.noneLabel === 'n/a' ? 'n/a' : '–'
@@ -170,9 +212,9 @@ export function makeScale(look: Look, period: Period, by: ColourBy): Scale {
   }
 }
 
-export function useScale(period: Period, by: ColourBy) {
+export function useScale(period: Period, by: ColourBy, rows?: HeatRow[], scaleMode: ScaleMode = 'fixed') {
   const look = useLook()
-  return useMemo(() => makeScale(look, period, by), [look, period, by])
+  return useMemo(() => makeScale(look, period, by, rows, scaleMode), [look, period, by, rows, scaleMode])
 }
 
 /** The return of a group held as one basket by market cap (like an index): the same rule as the server's Sectors. */
