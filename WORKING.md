@@ -9,5 +9,4 @@ Example:
 - Niels: Compare page, saved charts (ui/src/pages/Compare.tsx) - since 2026-11-15
 
 ## Now
-- Antigravity: Audit Quick Wins Batch 1 — DCF/DRIP math, formatting, table sorting & responsive polish (ui/) - since 2026-12-21
 
