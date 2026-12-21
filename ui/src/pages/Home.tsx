@@ -121,7 +121,7 @@ function IndexCard({ x, at }: { x: MarketIndex; at: number }) {
         {x.quote?.stored ? <div className="mt-1 text-xs text-muted-foreground">Close {day(r?.date ?? null, false)}{x.chart?.daily ? ' · last 5 days' : ''}</div> : r ? <Ago at={at} live className="mt-1 block" /> : null}
         {ext && <ExtendedPrice ext={ext} compact plain />}
       </button>
-      <div className="min-w-0 flex-1">{option ? <EChart option={option} className="h-[96px]" /> : <div className="flex h-[96px] items-center justify-center text-xs text-muted-foreground">No chart without a connection</div>}</div>
+      <div className="min-w-[64px] flex-1">{option ? <EChart option={option} className="h-[96px]" /> : <div className="flex h-[96px] items-center justify-center text-xs text-muted-foreground">No chart without a connection</div>}</div>
     </Card>
   )
 }
@@ -752,7 +752,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
           <Section title="Markets">
             {market.data ? (
               // phones: one row you swipe sideways (each card most of the width, the next one peeking in)
-              <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-2 md:gap-4 xl:grid-cols-4 md:overflow-visible md:px-0 md:pb-0 [&::-webkit-scrollbar]:hidden">
+              <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-2 md:gap-4 2xl:grid-cols-4 md:overflow-visible md:px-0 md:pb-0 [&::-webkit-scrollbar]:hidden">
                 {market.data.indexes.map((x) => <IndexCard key={x.symbol} x={x} at={market.dataUpdatedAt} />)}
               </div>
             ) : (
@@ -760,7 +760,7 @@ export function HomePage({ onSearch }: { onSearch?: () => void }) {
                 <Card className="p-card text-muted-foreground">Market data is not available right now (no internet connection?).</Card>
               ) : (
                 // the size of the three index cards, so nothing below jumps when they arrive
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4" aria-busy>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-4" aria-busy>
                   {[0, 1, 2, 3].map((i) => <Bone key={i} className="h-[130px] w-full rounded-xl" />)}
                 </div>
               )

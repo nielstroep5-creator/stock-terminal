@@ -166,7 +166,7 @@ export function Sidebar({ mobileOpen = false, onMobileClose, onSearch }: { mobil
     <>
       <aside
         className={cn(
-          'sticky top-0 z-40 flex h-screen shrink-0 flex-col gap-0.5 border-r bg-panel p-2 transition-[width] duration-150 max-lg:hidden',
+          'sticky top-0 z-40 flex h-screen shrink-0 flex-col gap-0.5 overflow-hidden border-r bg-panel p-2 transition-[width] duration-150 max-lg:hidden',
           collapsed ? 'w-14' : 'w-56',
           !wide && !collapsed && 'shadow-xl',
         )}
@@ -184,7 +184,7 @@ export function Sidebar({ mobileOpen = false, onMobileClose, onSearch }: { mobil
           <Groups pathname={pathname} collapsed={collapsed} />
         </nav>
         <div className="grow" />
-        <div className="flex flex-col gap-0.5 border-t pt-2">
+        <div className="flex flex-col gap-0.5 overflow-hidden border-t pt-2">
           <FootItems pathname={pathname} collapsed={collapsed} />
           <ShortcutsButton collapsed={collapsed} />
           <Hint label={collapsed ? 'Expand the sidebar' : 'Collapse the sidebar'} side="right">

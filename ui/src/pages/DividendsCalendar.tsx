@@ -6,6 +6,7 @@ import { Logo } from '@/components/app/Logo'
 import { Card, Page } from '@/components/app/Page'
 import { SignInCard } from '@/components/app/SignInCard'
 import { TableSkeleton } from '@/components/app/Skeleton'
+import { useSortPref } from '@/components/app/SortTh'
 import { TickerHover } from '@/components/app/TickerHover'
 import { Empty } from '@/components/app/bits'
 import { Button } from '@/components/ui/button'
@@ -57,6 +58,8 @@ const monday = (s: string) => {
   const d = parseDate(s)
   return addDays(s, -((d.getDay() + 6) % 7))
 }
+/** A Sunday date belongs to the upcoming Mon–Fri week, matching the Earnings calendar. */
+const slot = (s: string) => (parseDate(s).getDay() === 0 ? addDays(s, 1) : s)
 const wday = (s: string) => parseDate(s).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 const short = (s: string) => parseDate(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
@@ -68,6 +71,7 @@ export function DividendsCalendarPage() {
   const { canUsePersonal } = useAuth()
   const nav = useNavigate()
   const csvExport = useCsvExport()
+  const s = useSortPref('divcal_sort', 'size:desc', ['ticker', 'schedule', 'status'])
   const [params, setParams] = useSearchParams()
 
   const scope = fromUrl || 'all'
@@ -85,7 +89,7 @@ export function DividendsCalendarPage() {
   })
 
   const today = q.data?.today ?? iso(new Date())
-  const nowMon = monday(today)
+  const nowMon = monday(slot(today))
   const shift = Number(params.get('offset') || 0) || 0
 
   const [from, to] = useMemo(() => {
@@ -285,19 +289,35 @@ export function DividendsCalendarPage() {
                 <span className="num text-xs font-normal text-muted-foreground">{items.length}</span>
               </div>
               <div className="overflow-x-auto">
-                <table className="tbl tight">
+                <table className="tbl tight sm:table-fixed">
+                  <colgroup>
+                    <col className="sm:w-[34%]" />
+                    <col className="max-sm:hidden sm:w-[13%]" />
+                    <col className="sm:w-[12%]" />
+                    <col className="max-md:hidden md:w-[16%]" />
+                    <col className="max-md:hidden md:w-[12%]" />
+                    <col className="sm:w-[13%]" />
+                  </colgroup>
                   <thead>
                     <tr>
-                      <th className="text-left!">Company</th>
-                      <th className="max-sm:hidden">Amount</th>
-                      <th>Yield</th>
-                      <th className="text-left! max-md:hidden">Schedule</th>
-                      <th className="max-md:hidden">Size</th>
-                      <th className="text-right!">Status</th>
+                      {s.th('ticker', 'Company', { left: true })}
+                      {s.th('amount', 'Amount', { className: 'max-sm:hidden' })}
+                      {s.th('yield', 'Yield')}
+                      {s.th('schedule', 'Schedule', { left: true, className: 'pl-6! max-md:hidden' })}
+                      {s.th('size', 'Size', { className: 'max-md:hidden' })}
+                      {s.th('status', 'Status', { className: 'text-right!' })}
                     </tr>
                   </thead>
                   <tbody>
-                    {items.map((e) => (
+                    {s.sort(items, (e, k) => {
+                      if (k === 'ticker') return e.ticker
+                      if (k === 'amount') return e.amount
+                      if (k === 'yield') return e.div_yield
+                      if (k === 'schedule') return e.frequency
+                      if (k === 'size') return e.market_cap
+                      if (k === 'status') return e.special ? 'Special' : e.expected ? 'Expected' : e.date >= today ? (e.kind === 'pay' ? 'Pay date' : 'Confirmed') : e.date
+                      return e.market_cap
+                    }).map((e) => (
                       <tr
                         key={`${e.ticker}-${e.date}-${e.kind}`}
                         className="cursor-pointer"
@@ -321,7 +341,7 @@ export function DividendsCalendarPage() {
                         </td>
                         <td className="max-sm:hidden">{e.amount != null ? `$${e.amount.toFixed(4)}` : '–'}</td>
                         <td className="font-medium">{e.div_yield != null ? fmt(e.div_yield, 'pct2') : '–'}</td>
-                        <td className="text-left! text-muted-foreground max-md:hidden">{e.frequency ?? '–'}</td>
+                        <td className="text-left! pl-6! text-muted-foreground max-md:hidden">{e.frequency ?? '–'}</td>
                         <td className="text-muted-foreground max-md:hidden">{e.market_cap ? big(e.market_cap) : '–'}</td>
                         <td className="text-right! whitespace-nowrap">
                           {e.special ? (

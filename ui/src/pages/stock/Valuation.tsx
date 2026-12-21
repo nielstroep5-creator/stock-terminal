@@ -54,7 +54,7 @@ export function Valuation({ t, info }: { t: string; info: CompanyInfo }) {
       ]}
     />
   )
-  return view === 'dcf' ? <Dcf t={t} switcher={switcher} /> : <Multiples t={t} info={info} switcher={switcher} />
+  return view === 'dcf' ? <Dcf key={t} t={t} switcher={switcher} /> : <Multiples t={t} info={info} switcher={switcher} />
 }
 
 /** Multiples over time against their own history. */

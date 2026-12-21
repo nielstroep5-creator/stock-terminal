@@ -146,7 +146,7 @@ export function HoldingPage({ t212 }: { t212: string }) {
                     <tr key={i}>
                       <td>{day(d.date)}</td>
                       <td>{qty(d.quantity)}</td>
-                      <td>{has(d.per_share) ? `${d.per_share.toFixed(2)} ${h.currency === 'GBX' ? 'GBp' : h.currency || ''}` : '–'}</td>
+                      <td>{has(d.per_share) ? `${d.per_share.toFixed(Math.abs(d.per_share * 100 - Math.round(d.per_share * 100)) > 1e-4 ? 4 : 2)} ${h.currency === 'GBX' ? 'GBp' : h.currency || ''}` : '–'}</td>
                       <td>{m(d.amount)}</td>
                     </tr>
                   ))}

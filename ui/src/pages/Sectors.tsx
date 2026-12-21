@@ -281,7 +281,7 @@ function CompaniesTable({ g, cols, ranks }: { g: Group; cols: Metric[]; ranks: b
                   <span className="num w-6 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>
                   <Logo t={r.ticker} size={18} keep />
                   <TickerHover t={r.ticker}><span className="w-14 shrink-0 font-semibold">{r.ticker}</span></TickerHover>
-                  <span className="max-w-44 truncate text-muted-foreground" title={niceName(r.name)}>{niceName(r.name)}</span>
+                  <span className="max-w-44 truncate text-muted-foreground xl:max-w-60" title={niceName(r.name)}>{niceName(r.name)}</span>
                 </div>
               </td>
               {!g.industry && (

@@ -19,7 +19,10 @@ export function big(v: number | null | undefined): string {
 
 export function fmt(v: number | null | undefined, f: Fmt | string = 'num', opts: { unit?: Unit; noX?: boolean } = {}): string {
   if (!isNum(v)) return DASH
-  if (v < 0 && !Object.is(v, -0)) return MINUS + fmt(-v, f, opts)
+  if (v < 0 && !Object.is(v, -0)) {
+    const body = fmt(-v, f, opts)
+    return shownZero(body) ? body : MINUS + body
+  }
   const a = Math.abs(v)
   switch (f) {
     case 'pct':
@@ -66,6 +69,7 @@ export const shownZero = (s: string) => /^0(\.0+)?(%|x| pp)?$/.test(s.replace(/^
 export function pp(v: number | null | undefined, digits = 1): string {
   if (!isNum(v)) return DASH
   const a = Math.abs(v * 100).toFixed(digits)
+  if (shownZero(a)) return `${a} pp`
   return `${v > 0 ? '+' : v < 0 ? MINUS : ''}${a} pp`
 }
 
@@ -91,7 +95,11 @@ export function pctSigned(v: number | null | undefined, digits = 2): string {
   return `${v > 0 ? '+' : v < 0 ? '−' : ''}${body}%`
 }
 
-export const money = (v: number | null | undefined) => (isNum(v) ? '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : DASH)
+export const money = (v: number | null | undefined) => {
+  if (!isNum(v)) return DASH
+  const body = '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return v < 0 && !shownZero(body.slice(1)) ? MINUS + body : body
+}
 
 /** Text colour for a number where up is good and down is bad. */
 // below 0.005% a change reads as 0.00% (or 0.0%): no colour, like no change
@@ -100,6 +108,8 @@ export const tone = (v: number | null | undefined) => (!isNum(v) || Math.abs(v) 
 /** SEC names come in capitals ("NVIDIA CORP"): make them readable. */
 export function niceName(n: string | null | undefined): string {
   if (!n || n !== n.toUpperCase()) return n || ''
+  const trimmed = n.trim()
+  if (trimmed.length <= 4 && /^[A-Z0-9.&-]+$/.test(trimmed)) return trimmed
   return n
     .toLowerCase()
     .replace(/(^|[\s\-&(.])([a-z])/g, (_m, a: string, c: string) => a + c.toUpperCase())

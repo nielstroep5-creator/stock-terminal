@@ -56,7 +56,7 @@ function simulate(opts: {
   for (let y = 1; y <= years; y++) {
     const divPerShare = annualDiv0 * (1 + divGrowth) ** (y - 1)
     const price = price0 * (1 + priceGrowth) ** y
-    if (y > 1 && annualContrib > 0) {
+    if (annualContrib > 0) {
       const midPrice = price0 * (1 + priceGrowth) ** (y - 1)
       if (midPrice > 0) {
         sharesDrip += annualContrib / midPrice
@@ -183,6 +183,7 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
   const endCum = last ? (dripOn ? last.cumDivDrip : last.cumDivNoDrip) : 0
   const dripBonus = last ? last.valueDrip - last.valueNoDrip : 0
   const curYield = price > 0 ? annualDiv / price : 0
+  const curYieldNet = curYield * Math.max(0, 1 - taxPct / 100)
 
   return (
     <Card className="min-w-0 p-card">
@@ -291,7 +292,12 @@ export function DripCalc({ t, price, annualDiv, defaultDivGrowth }: { t: string;
 
       <div className="mt-4 grid grid-cols-2 gap-4 rounded-xl border bg-panel/50 p-4 md:grid-cols-4">
         <Stat label={`Year ${years} annual income`} value={money(endIncome)} sub={`${money(endIncome / 12)} / month`} />
-        <Stat label={`Year ${years} yield on cost`} value={`${(endYoc * 100).toFixed(2)}%`} sub={`vs ${(curYield * 100).toFixed(2)}% today`} />
+        <Stat
+          label={`Year ${years} yield on cost`}
+          tip="After-tax annual dividend divided by total cost basis, compared to today's yield on the same tax basis."
+          value={`${(endYoc * 100).toFixed(2)}%`}
+          sub={`vs ${(curYieldNet * 100).toFixed(2)}% today${taxPct > 0 ? ' (after tax)' : ''}`}
+        />
         <Stat
           label={`Year ${years} ending value`}
           value={money(endVal)}

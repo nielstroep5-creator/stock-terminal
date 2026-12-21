@@ -343,6 +343,26 @@ export function ScreenerPage() {
             </>
           ) : (
             <div className="flex flex-wrap gap-1.5">
+              {screen.sec.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={`Remove sector filter ${screen.sec.join(', ')}`}
+                  onClick={() => writeScreen({ ...screen, sec: [] })}
+                  className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-medium hover:bg-secondary"
+                >
+                  {screen.sec.length === 1 ? screen.sec[0] : `${screen.sec.join(', ')}`} <X className="size-3 text-muted-foreground" />
+                </button>
+              )}
+              {!!screen.ind?.length && (
+                <button
+                  type="button"
+                  aria-label={`Remove industry filter ${screen.ind.join(', ')}`}
+                  onClick={() => writeScreen({ ...screen, ind: [] })}
+                  className="inline-flex h-7 items-center gap-1 rounded-full border bg-card px-2.5 text-xs font-medium hover:bg-secondary"
+                >
+                  {screen.ind.length === 1 ? screen.ind[0] : `${screen.ind.length} industries`} <X className="size-3 text-muted-foreground" />
+                </button>
+              )}
               {screen.f.filter((c) => byKey[c.k]).map((c, i) => <span key={i} className="inline-flex h-7 items-center rounded-full border bg-card px-2.5 text-xs font-medium">{short(c, byKey[c.k])}</span>)}
             </div>
           )}

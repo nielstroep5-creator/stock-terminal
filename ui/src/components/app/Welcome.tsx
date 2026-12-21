@@ -10,9 +10,10 @@ import { useSettings } from '@/lib/settings'
 /** First start: the app needs a contact email for the SEC before it can download company data. Shown at every start
     until one is saved; "Later" closes it for now. Never shown in cloud mode (SEC contact is managed on the server). */
 export function Welcome() {
-  const { settings, update } = useSettings()
+  const { settings, update, pref, setPref } = useSettings()
   const about = useAbout()
-  const [later, setLater] = useState(false)
+  const later = pref<boolean>('ui2', 'welcome_later', false)
+  const dismiss = () => setPref('ui2', 'welcome_later', true)
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -25,7 +26,7 @@ export function Welcome() {
     setError(err)
   }
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && setLater(true)}>
+    <Dialog open={open} onOpenChange={(o) => !o && dismiss()}>
       <DialogContent className="max-w-md p-6">
         <span className="mb-3 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground"><ChartLine className="size-5" /></span>
         <DialogTitle className="text-lg font-semibold">Welcome to Tenkra</DialogTitle>
@@ -36,7 +37,7 @@ export function Welcome() {
           <Input type="email" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="you@example.com" autoComplete="email" spellCheck={false} aria-label="Contact email for the SEC" aria-invalid={!!error} />
           {error && <span className="text-xs text-down">{error}</span>}
           <div className="mt-2 flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={() => setLater(true)}>Later</Button>
+            <Button type="button" variant="ghost" onClick={dismiss}>Later</Button>
             <Button type="submit" variant="default" disabled={busy || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(text.trim())}>Save</Button>
           </div>
         </form>

@@ -334,7 +334,7 @@ export function Dcf({ t, switcher }: { t: string; switcher: ReactNode }) {
         <Stat label="Fair value per share" tip="What one share is worth if free cash flow grows the way you set it, valued at your discount rate." value={m && base > 0 ? money(m.perShare) : '–'} sub={m && base > 0 ? `equity ${usd(m.equity)}` : 'needs positive cash flow'} />
         <Stat label="Price" value={money(price)} sub={d.price_date ? day(d.price_date) : undefined} />
         <Stat
-          label={upside !== null && base > 0 && upside < 0 ? 'Price above fair value' : 'Upside to fair value'}
+          label={upside !== null && base > 0 && upside < 0 ? 'Downside to fair value' : 'Upside to fair value'}
           tip="Fair value against today's price. Positive: the model says the stock is cheap; negative: expensive."
           value={<span className={base > 0 ? tone(upside) : undefined}>{base > 0 ? pctSigned(upside, 1) : '–'}</span>}
           sub={upside !== null && base > 0 ? (upside >= 0 ? 'cheaper than your model' : 'dearer than your model') : undefined}

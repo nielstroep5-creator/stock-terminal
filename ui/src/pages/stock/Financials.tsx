@@ -209,7 +209,8 @@ function Board({ t, name, mode }: { t: string; name: string; mode: Mode }) {
           name: r.label, type, yAxisIndex: axisOf(r), data: periods.map((p) => val(r.values[p.key])),
           itemStyle: { color: col, borderRadius: [3, 3, 0, 0] }, lineStyle: { color: col, width: 2 },
           symbol: 'circle', symbolSize: 6, showSymbol: type === 'line' && periods.length <= 24, connectNulls: true,
-          label: { show: labels && periods.length * shown.length <= (phone ? 8 : 48), position: 'top', fontSize: 10, color: c.muted, formatter: (p: { value: number | null }) => (p.value === null ? '' : show(r.fmt)(p.value)) },
+          label: { show: labels && periods.length <= 12 && periods.length * shown.length <= (phone ? 8 : 30), position: 'top', fontSize: 10, color: c.muted, formatter: (p: { value: number | null }) => (p.value === null ? '' : show(r.fmt)(p.value)) },
+          labelLayout: { hideOverlap: true },
           ...BAR_FIT, ...FOCUS,
         }
       }),

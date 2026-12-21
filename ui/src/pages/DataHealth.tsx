@@ -12,6 +12,7 @@ import { big, fmt } from '@/lib/format'
 import { useSettings } from '@/lib/settings'
 import { cn, rowFocus, rowKeys } from '@/lib/utils'
 import { Logo } from '@/components/app/Logo'
+import { useSortPref } from '@/components/app/SortTh'
 
 type Problem = { field: string; value: number | null; why: string }
 type Item = { ticker: string; name: string | null; kind: string; sector: string | null; quality: number | null; problems: Problem[] }
@@ -49,6 +50,7 @@ export function DataHealthPage() {
 function DataHealthBody() {
   const nav = useNavigate()
   const { pref, setPref } = useSettings()
+  const s = useSortPref('health_sort', 'quality:asc', ['ticker', 'problem'])
   const show = pref<Show>('ui2', 'health_show', 'all')
   const [q, setQ] = useState('')
   const h = useQuery({ queryKey: ['data-health'], queryFn: () => api.get<Health>('/api/data-health') })
@@ -56,10 +58,16 @@ function DataHealthBody() {
   const items = useMemo(() => {
     if (!d) return []
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-    return d.items
+    const filtered = d.items
       .map((it) => ({ ...it, problems: it.problems.filter((p) => show === 'all' || (show === 'missing') === (p.value === null)) }))
       .filter((it) => it.problems.length && words.every((w) => `${it.ticker} ${it.name ?? ''}`.toLowerCase().includes(w)))
-  }, [d, q, show])
+    return s.sort(filtered, (it, k) => {
+      if (k === 'ticker') return it.ticker
+      if (k === 'problem') return it.problems[0]?.why ?? ''
+      if (k === 'value') return it.problems.find((p) => p.value !== null)?.value ?? null
+      return it.quality
+    })
+  }, [d, q, show, s])
   const odd = d ? d.items.filter((it) => it.problems.some((p) => p.value !== null)).length : 0
   const missing = d ? d.items.filter((it) => it.problems.some((p) => p.value === null)).length : 0
 
@@ -113,10 +121,10 @@ function DataHealthBody() {
           <table className="w-full text-left">
             <thead className="text-[12px] text-muted-foreground">
               <tr className="border-b">
-                <th className="px-4 py-2 font-medium">Company</th>
-                <th className="px-4 py-2 font-medium">What looks wrong</th>
-                <th className="px-4 py-2 text-right font-medium max-sm:hidden">Value</th>
-                <th className="px-4 py-2 text-right font-medium max-sm:hidden">Checks passed</th>
+                {s.th('ticker', 'Company', { left: true, className: 'px-4 py-2 font-medium' })}
+                {s.th('problem', 'What looks wrong', { left: true, className: 'px-4 py-2 font-medium' })}
+                {s.th('value', 'Value', { className: 'px-4 py-2 text-right font-medium max-sm:hidden' })}
+                {s.th('quality', 'Checks passed', { className: 'px-4 py-2 text-right font-medium max-sm:hidden' })}
               </tr>
             </thead>
             <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e, (row) => row.dataset.href && nav(row.dataset.href))}>

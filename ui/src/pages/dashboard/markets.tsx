@@ -81,7 +81,7 @@ export function SectorsBlock() {
   const rows = useMemo(() => [...(d?.groups ?? [])].filter((g) => g.name !== 'Other').sort((a, b) => ((b.change as number) ?? -9) - ((a.change as number) ?? -9)).slice(0, 11), [d])
   return (
     <Section title="Sectors" side={<><span className="text-muted-foreground">By market cap</span><span className="grow" /><MoreLink to="/sectors">All sectors</MoreLink></>}>
-      <Card className="min-w-0 py-1">
+      <Card className="min-w-0 overflow-x-auto py-1">
         {!d ? (
           <div className="p-3"><Bone className="h-[300px] w-full rounded-lg" /></div>
         ) : (
@@ -140,7 +140,7 @@ export function EarningsWeek({ companies }: { companies?: CompanyRow[] }) {
     return days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `in ${days} days`
   }
   return (
-    <Section title="Earnings this week" side={<><span className="text-muted-foreground">{rows.length ? `${rows.length} companies` : ''}</span><span className="grow" /><MoreLink to="/earnings">View all</MoreLink></>}>
+    <Section title="Earnings this week" side={<><span className="text-muted-foreground">{rows.length ? `${rows.length} ${rows.length === 1 ? 'company' : 'companies'}` : ''}</span><span className="grow" /><MoreLink to="/earnings">View all</MoreLink></>}>
       <Card className={cn('min-w-0 py-1')}>
         {q.isLoading ? (
           <div className="p-3"><Bone className="h-[220px] w-full rounded-lg" /></div>

@@ -324,7 +324,7 @@ function FamousCard({ inv, failed }: { inv?: InvestorData; failed: boolean }) {
       )}
       <Hint label={`Followed: ${names}`}>
         <p className="mt-3 cursor-help text-xs text-muted-foreground">
-          From their 13F reports at the SEC: what {inv?.followed.length ?? 'well-known'} well-known investors held at the end of each quarter, filed up to 45 days later.
+          From their 13F reports at the SEC: what {inv?.followed.length ? `${inv.followed.length} well-known` : 'well-known'} investors held at the end of each quarter, filed up to 45 days later.
           Value at the quarter's end.{f?.matched_by === 'name' ? ' Matched by company name.' : ''}
         </p>
       </Hint>

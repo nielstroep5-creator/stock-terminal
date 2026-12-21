@@ -2,6 +2,17 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.2.1 (2026-12-21)
+
+### Fixed
+- **DCF & DRIP calculator accuracy:** Fixed the DCF label when a stock trades above fair value (now reads **Downside to fair value** with its matching negative `%`), keyed DCF state per ticker so switching stocks resets cleanly, included the **Year 1** annual contribution in the DRIP calculator (15 contributions over 15Y instead of 14), and compared DRIP after-tax yield on cost against today's yield on the same after-tax basis.
+- **Calendar, formatting & copy polish:** Aligned Dividend Calendar's **This week** Sunday cutoff with Earnings Calendar, fixed `"1 companies"` pluralization on Home and `"well-known well-known"` typo on Ownership, stopped `fmt()` / `pp()` from printing signed zeros (`-0.0%`, `-0.0 pp`), fixed negative currency formatting (`−$1.29` instead of `$-1.29`), and preserved short all-caps names (`RH`, `YNDX`) in `niceName()`.
+- **Layout & dark-mode fixes:** Added `overflow-hidden` to the sidebar so text never bleeds over tables while collapsing/resizing, added horizontal scrolling to the Home **Sectors** block and a minimum width for **Markets** sparklines (2×2 grid on mid-desktop, 4-across on `2xl`), styled confirmation toasts cleanly for Dark mode, persisted the local Welcome dialog's **Later** dismissal via settings, and showed active sector/industry chips in the Screener's collapsed filter bar.
+
+### Improved
+- **Sortable & aligned tables:** Made the **Heatmap** table, **Dividend calendar**, and **Data health** tables sortable with remembered sort preferences; gave Dividend calendar day groups fixed column widths so columns align vertically and `Yield` no longer crowds `Schedule`; hid the Heatmap legend in Table mode; auto-closed the Heatmap Colour menu on selection; and showed `–` instead of `0.0%` for non-dividend stocks.
+- **Table & chart readability:** Suppressed overlapping bar value labels on dense/40-period **Financials** charts (`periods <= 12`, `hideOverlap`), widened peer company names on **Sectors** at desktop width, removed the irrelevant `Expense ratio` column from the Watchlist **Dividends** preset, and kept 4-decimal dividend precision on Holding detail rows when sub-cent payouts differ.
+
 ## 2.2.0 (2026-12-20)
 
 ### Highlights

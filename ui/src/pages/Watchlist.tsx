@@ -97,7 +97,7 @@ const WL_PRESETS: { id: string; label: string; cols: string[] }[] = [
   { id: 'valuation', label: 'Valuation', cols: ['price', 'market_cap', 'pe', 'fwd_pe', 'ps', 'pfcf', 'pocf', 'ev_ebitda', 'fcf_yield'] },
   { id: 'performance', label: 'Performance', cols: ['spark', 'price', 'change', 'r_1w', 'r_1m', 'r_3m', 'r_6m', 'r_ytd', 'r_1y', 'from_high'] },
   { id: 'fundamentals', label: 'Fundamentals', cols: ['price', 'market_cap', 'rev_growth', 'eps_growth', 'net_margin', 'target_upside', 'rating', 'earnings_date'] },
-  { id: 'dividends', label: 'Dividends', cols: ['price', 'change', 'market_cap', 'div_yield', 'pe', 'payout_ratio', 'expense_ratio', 'since_added', 'buy_below'].filter((k) => COLS.some((c) => c.k === k)) },
+  { id: 'dividends', label: 'Dividends', cols: ['price', 'change', 'market_cap', 'div_yield', 'pe', 'payout_ratio', 'since_added', 'buy_below'].filter((k) => COLS.some((c) => c.k === k)) },
 ]
 const ASC_FIRST = new Set(['earnings_date', 'buy_below'])
 

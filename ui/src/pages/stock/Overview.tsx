@@ -612,7 +612,7 @@ function Tiles({ st }: { st: Statements }) {
             </div>
             <div className="flex items-end justify-between gap-3 max-sm:flex-col max-sm:items-stretch max-sm:gap-1.5">
               <div className="min-w-0">
-                <div className="num text-xl font-bold tracking-tight">{r.fmt === 'usdps' ? money(last) : '$' + big(last)}</div>
+                <div className="num text-xl font-bold tracking-tight">{r.fmt === 'usdps' ? money(last) : last !== null && last < 0 ? '−$' + big(-last) : '$' + big(last)}</div>
                 <div className={cn('num truncate text-xs font-medium', tone(g))}>{g === null ? ' ' : `${pctSigned(g, 1)} vs. ${periods[periods.length - 2]?.label ?? 'a year earlier'}`}</div>
               </div>
               <Hint label={`${r.label}, last ${values.length} fiscal years`}>
