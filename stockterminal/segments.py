@@ -44,6 +44,15 @@ MIN_COVER = 0.25    # a split covering less than a quarter of the total is not d
 REMAINDER_KEY = "_remainder"
 
 
+_FOOTNOTE_RE = re.compile(r"(?:\s*\(\d{1,2}(?:\s*,\s*\d{1,2})*\))+\s*$")
+_GENERIC_SEG_KEYS = {"other", "allother", "corporate", "corporateandother", "eliminations"}
+
+
+def clean_label(label: str) -> str:
+    """Strip trailing SEC table footnote numbers like ' (2)' or ' (1, 2)' without touching years or prose."""
+    return _FOOTNOTE_RE.sub("", (label or "").strip()).strip()
+
+
 def _key(label):
     return re.sub(r"[^a-z0-9]", "", label.lower())
 
@@ -117,13 +126,21 @@ def _groups(g):
     return {m: find("m:" + m) for m in g.member.unique()}
 
 
-def best_partition(values, total):
-    """Largest set of members whose sum equals total (within EXACT); else closest set."""
+def best_partition(values, total, avoid=None, return_rejected=False):
+    """Largest set of members whose sum equals total (within EXACT); else closest set.
+
+    When `avoid` is given (e.g. geography-tagged members leaked into business_segment), exact
+    partitions that avoid those members are preferred; if no exact partition exists and members
+    contain overlapping parent+child subtotals summing well above total, parent+child combinations
+    are excluded when selecting the closest set."""
     names = list(values)
+    rejected = set()
     if not names or not total:
-        return set(names)
+        res = set(names)
+        return (res, rejected) if return_rejected else res
     if len(names) > 16:            # too many to search; assume all members partition
-        return set(names)
+        res = set(names)
+        return (res, rejected) if return_rejected else res
     best, best_diff = None, None
     exact = []
     for r in range(1, len(names) + 1):
@@ -134,8 +151,41 @@ def best_partition(values, total):
             if best_diff is None or d < best_diff:
                 best, best_diff = combo, d
     if exact:
-        return set(max(exact, key=len))
-    return set(best)
+        if avoid:
+            clean = [c for c in exact if not (set(c) & avoid)]
+            if clean:
+                for c in exact:
+                    if set(c) & avoid:
+                        rejected.update(c)
+                res = set(max(clean, key=len))
+                return (res, rejected) if return_rejected else res
+        res = set(max(exact, key=len))
+        return (res, rejected) if return_rejected else res
+    # No exact partition: guard against parent + child double-counting when positive values overlap.
+    pos = [n for n in names if values[n] > 0]
+    if total > 0 and sum(values[n] for n in pos) > total * (1 + OVER):
+        parent_children = []
+        for p in pos:
+            others = [c for c in pos if c != p]
+            for k in range(2, min(4, len(others)) + 1):
+                for ch in itertools.combinations(others, k):
+                    if abs(sum(values[c] for c in ch) - values[p]) <= EXACT * abs(values[p]):
+                        parent_children.append((p, set(ch)))
+        if parent_children:
+            best_c, best_cd = None, None
+            for r in range(1, len(names) + 1):
+                for combo in itertools.combinations(names, r):
+                    cs = set(combo)
+                    if any(p in cs and (cs & ch) for p, ch in parent_children):
+                        continue
+                    d = abs(sum(values[n] for n in combo) - total) / abs(total)
+                    if best_cd is None or d < best_cd:
+                        best_c, best_cd = combo, d
+            if best_c is not None:
+                res = set(best_c)
+                return (res, rejected) if return_rejected else res
+    res = set(best)
+    return (res, rejected) if return_rejected else res
 
 
 def _drawable(chosen, vals, total):
@@ -252,6 +302,8 @@ def standardize_segments(conn, cik, write=True):
     sf = pd.read_sql_query("SELECT * FROM segment_facts WHERE cik=? AND ndims IN (1, 2) AND unit=?",
                            conn, params=(cik, cur))
     sf = collapse_two_axes(sf)
+    if not sf.empty:
+        sf = sf.assign(member_label=sf["member_label"].map(clean_label))
     if sf.empty:
         if not write:
             return []
@@ -287,6 +339,7 @@ def standardize_segments(conn, cik, write=True):
         seg_items["adjusted_ebitda"] = adj
 
     out = {}   # (breakdown, gid) -> dict(label, values={item: {pk: (Rec, (start,end))}})
+    raw_members = {}   # (breakdown, gid) -> set of raw XBRL member strings
     for bd, g in sf.groupby("breakdown"):
         gmap = _groups(g)
         g = g.assign(gid=g.member.map(gmap))
@@ -301,6 +354,20 @@ def standardize_segments(conn, cik, write=True):
                 vals[item] = {pk: r for pk, r in picked.items()}
             if vals:
                 out[(bd, gid)] = dict(label=label, key=_key(label), values=vals)
+                raw_members[(bd, gid)] = set(gg.member.unique())
+
+    # Identify geography-tagged members that sometimes leak into business_segment in older filings.
+    geo_df = sf[sf.breakdown == "geography"]
+    geo_members = set(geo_df.member.unique()) if not geo_df.empty else set()
+    geo_keys = ({_key(l) for l in geo_df.member_label.unique()} - _GENERIC_SEG_KEYS) if not geo_df.empty else set()
+    geo_avoid = {
+        k for k, d in out.items()
+        if k[0] == "business_segment" and (
+            any(m.startswith(("country:", "stpr:")) or m in geo_members for m in raw_members.get(k, ()))
+            or d["key"] in geo_keys
+        )
+    }
+    rejected_geo = set()
 
     # Per period, choose the basis (latest restated vs. as first reported) whose members add up
     # to the company's total revenue for that period, then mark the members of the main split.
@@ -309,6 +376,7 @@ def standardize_segments(conn, cik, write=True):
     in_part = {}
     for bd in {k[0] for k in out}:
         members = [k for k in out if k[0] == bd]
+        avoid = (geo_avoid & set(members)) if bd == "business_segment" else None
         rev = {k: out[k]["values"].get("revenue", {}) for k in members}
         pks = {pk for k in members for pk in rev[k]}
         fy_sets, q3_sets = {}, {}
@@ -329,7 +397,9 @@ def standardize_segments(conn, cik, write=True):
                     attr = "filed" if basis == "latest" else "orig_filed"
                     last = max(getattr(r, attr) for r in recs.values())
                     pool = {k: v for k, v in vals.items() if getattr(recs[k], attr) == last}
-                chosen = best_partition(pool, total)
+                chosen, rej = best_partition(pool, total, avoid=avoid, return_rejected=True)
+                if bd == "business_segment" and rej:
+                    rejected_geo.update(rej)
                 d = abs(sum(pool[k] for k in chosen) - total) / abs(total) if total else 0
                 candidates.append((d, basis, chosen, vals))
             d_l, d_o = candidates[0][0], candidates[1][0]
@@ -348,6 +418,13 @@ def standardize_segments(conn, cik, write=True):
                 q3_sets[pk[1]] = chosen
             for k in chosen:
                 in_part[(k, pk)] = 1
+
+    # Drop legacy geography rows from business_segment only if they were never part of any
+    # business_segment partition (companies whose real operating segments are geographic stay intact).
+    used_in_part = {k for (k, _pk), v in in_part.items() if v == 1}
+    for k in (geo_avoid | rejected_geo):
+        if k[0] == "business_segment" and k not in used_in_part and k in out:
+            del out[k]
 
     # TTM from the (possibly re-based) quarters
     for k, d in out.items():

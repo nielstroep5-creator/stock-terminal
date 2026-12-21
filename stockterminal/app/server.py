@@ -24,6 +24,7 @@ from .. import ai, alerts, allocation, analysis, auth, config, costs, db, qualit
 from ..config import DATA_DIR, DB_PATH, ROOT, module_cmd
 from ..mapping import INDUSTRY_SIC, ITEMS, is_broker_dealer
 from ..metrics import NEEDS_POSITIVE_BASE
+from ..segments import clean_label as _clean_seg_label
 from . import estimates
 
 STATIC = Path(__file__).parent / "static"
@@ -513,7 +514,8 @@ ANALYST_FIELDS = [
 ]
 KIND_FMT = {"flow": "usd", "instant": "usd", "shares": "shares", "shares_instant": "shares",
             "eps": "usdps", "per_share": "usdps"}
-BOLD = {"net_interest_income", "pre_provision_profit", "deposits", "loans", "revenue", "gross_profit", "operating_income", "net_income", "eps_diluted", "total_assets",
+BOLD = {"net_interest_income", "pre_provision_profit", "deposits", "loans", "real_estate_properties_net",
+        "revenue", "gross_profit", "operating_income", "net_income", "eps_diluted", "total_assets",
         "total_liabilities", "total_equity", "operating_cf", "fcf", "total_debt", "cash_and_sti"}
 STATEMENT_NAMES = {"income": "Income statement", "balance": "Balance sheet", "cashflow": "Cash flow"}
 BREAKDOWNS = {"product": "Products & services", "business_segment": "Business segments",
@@ -1197,6 +1199,14 @@ def _compute_company_info_static(t: str) -> dict:
     return out
 
 
+def _compare_seg_label(ticker: str, raw_label: str) -> str:
+    """Format a Compare segment series label cleanly without SEC footnotes or duplicate 'revenue'."""
+    lab = _clean_seg_label(raw_label)
+    if re.search(r"\brevenues?\s*$", lab, re.I):
+        return f"{ticker}: {lab}"
+    return f"{ticker}: {lab} revenue"
+
+
 def _compute_company_fields_single(t: str, cik):
     """Per-ticker available Compare fields + latest FY revenue segments (stored in company_snapshot)."""
     have = set()
@@ -1208,7 +1218,7 @@ def _compute_company_fields_single(t: str, cik):
                    "WHERE cik=? AND in_partition=1 AND item='revenue' AND period_type='FY' "
                    "AND fiscal_year >= (SELECT MAX(fiscal_year)-1 FROM segment_financials WHERE cik=?)", (cik, cik)):
             segs.append(dict(key=f"seg:{r['breakdown']}:{r['member_key']}:revenue",
-                             label=f"{t}: {r['member_label']} revenue", fmt="usd"))
+                             label=_compare_seg_label(t, r["member_label"]), fmt="usd"))
     counts = q(f"SELECT {', '.join(f'COUNT({k}) AS {k}' for k, _, _ in VALUATION)} FROM valuation_daily WHERE ticker=?", (t,))
     have |= {"val:" + k for k, _, _ in VALUATION if counts and counts[0][k]}
     if q("SELECT 1 FROM analyst_estimates WHERE ticker=? LIMIT 1", (t,)):
@@ -2095,6 +2105,26 @@ def annual_only(cik):
     ))
 
 
+def _costs_include_nonop(values: dict) -> bool:
+    """True when Total Costs & Expenses exceeds operating costs (Revenue - Operating Income) by >2% of revenue,
+    indicating it includes interest or other non-operating items and belongs below Operating Income."""
+    rev_map = values.get("revenue") or {}
+    ce_map = values.get("costs_and_expenses") or {}
+    op_map = values.get("operating_income") or {}
+    common = sorted(set(rev_map) & set(ce_map) & set(op_map), reverse=True)[:3]
+    checked, hits = 0, 0
+    for pk in common:
+        rev = rev_map[pk].get("v")
+        ce = ce_map[pk].get("v")
+        op = op_map[pk].get("v")
+        if rev is None or ce is None or op is None or rev <= 0:
+            continue
+        checked += 1
+        if ce > (rev - op) + 0.02 * abs(rev):
+            hits += 1
+    return hits > 0 and hits * 2 >= checked
+
+
 @app.get("/api/statements/{ticker}")
 def statements(ticker: str, period: str = "FY"):
     t = _resolve_ticker(ticker)
@@ -2120,6 +2150,12 @@ def statements(ticker: str, period: str = "FY"):
             out.append(dict(key=i["key"], label=i["label"], statement=i["statement"],
                             fmt=KIND_FMT[i["kind"]], bold=i["key"] in BOLD,
                             derived=not i["tags"], values=values[i["key"]]))
+    if _costs_include_nonop(values):
+        ci = next((idx for idx, r in enumerate(out) if r["key"] == "costs_and_expenses"), None)
+        pi = next((idx for idx, r in enumerate(out) if r["key"] == "pretax_income"), None)
+        if ci is not None and pi is not None and ci < pi:
+            row = out.pop(ci)
+            out.insert(pi - 1, row)
     return dict(periods=periods, rows=out, statements=STATEMENT_NAMES, currency=reporting_currency(cik),
                 converted_from=converted_from(cik), annual_only=annual_only(cik), filings=filings_map)
 
@@ -2179,7 +2215,7 @@ def segments(ticker: str, period: str = "FY", breakdown: str = "", item: str = "
                                       fq=r["fiscal_quarter"], cq=r["calendar_quarter"],
                                       label=period_label(period, r["fiscal_year"], r["fiscal_quarter"]),
                                       flag=flags.get((f"seg:{bd}", period, r["fiscal_year"], r["fiscal_quarter"])))
-        m = members.setdefault(r["member_key"], dict(key=r["member_key"], label=r["member_label"], values={}))
+        m = members.setdefault(r["member_key"], dict(key=r["member_key"], label=_clean_seg_label(r["member_label"]), values={}))
         m["values"][r["end_date"]] = dict(v=r["value"], part=r["in_partition"], m=r["method"], src=r["source"])
     tot = {r["end_date"]: r["value"] for r in
            q("SELECT end_date, value FROM financials WHERE cik=? AND item=? AND period_type=?", (cik, item, period))}
@@ -2328,7 +2364,15 @@ def fields(tickers: str = ""):
     ts = [_resolve_ticker(x) for x in tickers.upper().split(",") if x]
     if ts:
         snaps = _get_company_snapshots(ts)
-        seg = [s for t in ts for s in (snaps.get(t, {}).get("segments_fy") or [])]
+        seg = []
+        for t in ts:
+            for s in (snaps.get(t, {}).get("segments_fy") or []):
+                lab = s.get("label") or ""
+                if ": " in lab:
+                    tk, rest = lab.split(": ", 1)
+                    rest = re.sub(r"\s+revenue$", "", rest, flags=re.I)
+                    lab = _compare_seg_label(tk, rest)
+                seg.append({**s, "label": lab})
         if seg:
             groups.append(dict(group="Segments (revenue)", fields=seg))
         # only the fields at least one of these companies has data for (no bank lines for Apple and

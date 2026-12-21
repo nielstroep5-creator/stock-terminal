@@ -194,7 +194,8 @@ def _readable(qname):
 
 
 def _clean_label(text):
-    return re.sub(r"\s*\[(Member|Axis|Domain)\]\s*$", "", text).strip()
+    t = re.sub(r"\s*\[(Member|Axis|Domain)\]\s*$", "", text).strip()
+    return re.sub(r"(?:\s*\(\d{1,2}(?:\s*,\s*\d{1,2})*\))+\s*$", "", t).strip()
 
 
 # --------------------------------------------------------------------------- main

@@ -3391,6 +3391,137 @@ def audit_batch2():
     return "month-end div_cal, earnings dedupe/tol, stored fallback, ANT backfill/200 ok"
 
 
+def audit_batch3():
+    """Offline regressions for v2.2.3 data rules: REIT balance sheet properties, costs_and_expenses
+    ordering, _with_transitions footnote guard, segment footnote cleanup & Compare dedupe, and
+    segment partition consistency (geography leak + parent/child double-count)."""
+    import sqlite3
+    import pandas as pd
+    from . import db as dbm, segments as sg, standardize
+    from .app import server as srv
+
+    # 1. REIT real estate properties balance sheet items (and dropped for non-REITs)
+    c = sqlite3.connect(":memory:")
+    c.executescript(dbm.SCHEMA)
+    c.execute("INSERT INTO companies (cik, ticker, name, sic) VALUES (1, 'ZZRT', 'Test REIT', '6798'), (2, 'ZZNR', 'Test Chip', '3674')")
+    rows = [
+        # FY2024: direct RealEstateInvestmentPropertyNet
+        (1, "us-gaap", "Revenues", "USD", 5000e6, "2024-01-01", "2024-12-31", 2024, "FY", "10-K", "2025-02-20", "0000000001-25-000001"),
+        (1, "us-gaap", "NetIncomeLoss", "USD", 1000e6, "2024-01-01", "2024-12-31", 2024, "FY", "10-K", "2025-02-20", "0000000001-25-000001"),
+        (1, "us-gaap", "OperatingIncomeLoss", "USD", 2000e6, "2024-01-01", "2024-12-31", 2024, "FY", "10-K", "2025-02-20", "0000000001-25-000001"),
+        (1, "us-gaap", "CostsAndExpenses", "USD", 4000e6, "2024-01-01", "2024-12-31", 2024, "FY", "10-K", "2025-02-20", "0000000001-25-000001"),
+        (1, "us-gaap", "IncomeTaxExpenseBenefit", "USD", 100e6, "2024-01-01", "2024-12-31", 2024, "FY", "10-K", "2025-02-20", "0000000001-25-000001"),
+        (1, "us-gaap", "Assets", "USD", 70000e6, "", "2024-12-31", 2024, "FY", "10-K", "2025-02-20", "0000000001-25-000001"),
+        (1, "us-gaap", "RealEstateInvestmentPropertyNet", "USD", 53000e6, "", "2024-12-31", 2024, "FY", "10-K", "2025-02-20", "0000000001-25-000001"),
+        # FY2025: derived from at_cost - accum_dep
+        (1, "us-gaap", "Revenues", "USD", 5200e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000001-26-000001"),
+        (1, "us-gaap", "NetIncomeLoss", "USD", 1100e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000001-26-000001"),
+        (1, "us-gaap", "OperatingIncomeLoss", "USD", 2100e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000001-26-000001"),
+        (1, "us-gaap", "CostsAndExpenses", "USD", 4200e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000001-26-000001"),
+        (1, "us-gaap", "IncomeTaxExpenseBenefit", "USD", 100e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000001-26-000001"),
+        (1, "us-gaap", "Assets", "USD", 72000e6, "", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000001-26-000001"),
+        (1, "us-gaap", "RealEstateInvestmentPropertyAtCost", "USD", 62000e6, "", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000001-26-000001"),
+        (1, "us-gaap", "RealEstateInvestmentPropertyAccumulatedDepreciation", "USD", 8000e6, "", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000001-26-000001"),
+        # Non-REIT with same tag should drop real_estate_* lines
+        (2, "us-gaap", "Revenues", "USD", 5000e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000002-26-000001"),
+        (2, "us-gaap", "NetIncomeLoss", "USD", 1000e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000002-26-000001"),
+        (2, "us-gaap", "OperatingIncomeLoss", "USD", 1500e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000002-26-000001"),
+        (2, "us-gaap", "CostsAndExpenses", "USD", 3500e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000002-26-000001"),
+        (2, "us-gaap", "IncomeTaxExpenseBenefit", "USD", 100e6, "2025-01-01", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000002-26-000001"),
+        (2, "us-gaap", "Assets", "USD", 10000e6, "", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000002-26-000001"),
+        (2, "us-gaap", "RealEstateInvestmentPropertyNet", "USD", 500e6, "", "2025-12-31", 2025, "FY", "10-K", "2026-02-20", "0000000002-26-000001"),
+    ]
+    c.executemany(
+        "INSERT INTO xbrl_facts (cik, taxonomy, tag, label, unit, value, start_date, end_date, fy, fp, form, filed, accn) "
+        "VALUES (?,?,?,'',?,?,?,?,?,?,?,?,?)",
+        rows,
+    )
+    standardize.standardize_company(c, 1, "ZZRT")
+    standardize.standardize_company(c, 2, "ZZNR")
+    reit_net = {fy: v for fy, v in c.execute(
+        "SELECT fiscal_year, value FROM financials WHERE cik=1 AND item='real_estate_properties_net' AND period_type='FY'")}
+    assert reit_net.get(2024) == 53000e6 and reit_net.get(2025) == 54000e6, f"REIT net properties wrong: {reit_net}"
+    nr_cnt = c.execute("SELECT COUNT(*) FROM financials WHERE cik=2 AND item LIKE 'real_estate_%'").fetchone()[0]
+    assert nr_cnt == 0, "non-REIT kept real_estate_* lines"
+
+    # 2. costs_and_expenses display ordering helper
+    reit_vals = {
+        "revenue": {"2025-12-31": {"v": 5749.0}},
+        "costs_and_expenses": {"2025-12-31": {"v": 4786.0}},
+        "operating_income": {"2025-12-31": {"v": 2112.0}},
+    }
+    op_vals = {
+        "revenue": {"2025-12-31": {"v": 5807.0}},
+        "costs_and_expenses": {"2025-12-31": {"v": 5187.0}},
+        "operating_income": {"2025-12-31": {"v": 620.0}},
+    }
+    assert srv._costs_include_nonop(reit_vals) is True, "failed to detect costs including non-op items"
+    assert srv._costs_include_nonop(op_vals) is False, "falsely flagged clean operating costs"
+
+    # 3. _with_transitions() guard: footnote 1-month table ignored, real stub 10-Q kept
+    base_years = [dict(start=pd.Timestamp("2025-01-01"), end=pd.Timestamp("2025-12-31"), n=100)]
+    mk_q = lambda tag, s, e: dict(tag=tag, form="10-Q", start=pd.Timestamp(s), end=pd.Timestamp(e), days=(pd.Timestamp(e) - pd.Timestamp(s)).days)  # noqa: E731
+    # 3 non-core monthly tags repeated across 3 filings = 9 rows, NOT a transition
+    fake_rows = [mk_q(t, "2026-01-01", "2026-01-31") for t in ("CommonStockDividendsPerShareCashPaid", "PaymentsForRepurchaseOfCommonStock", "StockRepurchasedDuringPeriodShares") * 3]
+    out_fake = standardize._with_transitions(pd.DataFrame(fake_rows), list(base_years))
+    assert not any(y.get("transition") for y in out_fake), "monthly dividend/buyback note triggered transition"
+    # Genuine 1-month transition 10-Q with >=5 distinct tags including Revenues & NetIncomeLoss
+    real_rows = [mk_q(t, "2026-01-01", "2026-01-31") for t in ("Revenues", "NetIncomeLoss", "OperatingIncomeLoss", "IncomeTaxExpenseBenefit", "CostsAndExpenses")]
+    out_real = standardize._with_transitions(pd.DataFrame(real_rows), list(base_years))
+    assert any(y.get("transition") for y in out_real), "real transition 10-Q was ignored"
+
+    # 4. Segment footnote stripping & Compare duplicate 'revenue' suppression
+    assert sg.clean_label("United States (2)") == "United States"
+    assert sg.clean_label("China (including Hong Kong) (4)") == "China (including Hong Kong)"
+    assert sg.clean_label("Services (1, 2)") == "Services"
+    assert sg.clean_label("Legacy (2025)") == "Legacy (2025)"
+    assert srv._compare_seg_label("META", "Other revenue") == "META: Other revenue"
+    assert srv._compare_seg_label("NVDA", "Taiwan (3)") == "NVDA: Taiwan revenue"
+    assert srv._compare_seg_label("META", "Family of Apps Revenues (1, 2)") == "META: Family of Apps Revenues"
+
+    # 5. Segment partition consistency: geography leak avoided & dropped; geo-only company kept; parent+child rejected
+    avoid = {"country:US", "country:CN"}
+    chosen, rej = sg.best_partition(
+        {"GPU": 300, "Tegra": 100, "AllOther": 100, "country:US": 200, "country:CN": 150, "OtherAmericas": 150},
+        500, avoid=avoid, return_rejected=True,
+    )
+    assert chosen == {"GPU", "Tegra", "AllOther"}, f"expected business split, got {chosen}"
+    assert "OtherAmericas" in rej and "country:US" in rej, f"expected rejected geo members, got {rej}"
+    # Company whose ONLY business split is geographic keeps it
+    assert sg.best_partition({"country:US": 200, "country:CN": 300}, 500, avoid={"country:US", "country:CN"}) == {"country:US", "country:CN"}
+    # Parent+child guard when no exact partition exists (DC = Compute + Networking, Automotive omitted)
+    pc = sg.best_partition({"DataCenter": 15005, "Compute": 11317, "Networking": 3688, "Gaming": 9067, "OEM": 903, "ProfViz": 1544}, 26974)
+    assert pc == {"DataCenter", "Gaming", "OEM", "ProfViz"}, f"parent+child overlap leaked: {pc}"
+
+    # Full standardize_segments check: leaked geo dropped from business_segment while clean geography kept
+    c.execute("INSERT INTO companies (cik, ticker, name, sic) VALUES (3, 'ZZSG', 'Test SegCo', '3674')")
+    c.execute("INSERT INTO xbrl_facts (cik, taxonomy, tag, label, unit, value, start_date, end_date, fy, fp, form, filed, accn) "
+              "VALUES (3,'us-gaap','Revenues','','USD',500,'2025-01-01','2025-12-31',2025,'FY','10-K','2026-02-20','0000000003-26-000001'),"
+              "(3,'us-gaap','NetIncomeLoss','','USD',100,'2025-01-01','2025-12-31',2025,'FY','10-K','2026-02-20','0000000003-26-000001'),"
+              "(3,'us-gaap','OperatingIncomeLoss','','USD',120,'2025-01-01','2025-12-31',2025,'FY','10-K','2026-02-20','0000000003-26-000001'),"
+              "(3,'us-gaap','CostsAndExpenses','','USD',380,'2025-01-01','2025-12-31',2025,'FY','10-K','2026-02-20','0000000003-26-000001'),"
+              "(3,'us-gaap','IncomeTaxExpenseBenefit','','USD',20,'2025-01-01','2025-12-31',2025,'FY','10-K','2026-02-20','0000000003-26-000001'),"
+              "(3,'us-gaap','Assets','','USD',1000,'','2025-12-31',2025,'FY','10-K','2026-02-20','0000000003-26-000001'),"
+              "(3,'us-gaap','StockholdersEquity','','USD',500,'','2025-12-31',2025,'FY','10-K','2026-02-20','0000000003-26-000001'),"
+              "(3,'us-gaap','Liabilities','','USD',500,'','2025-12-31',2025,'FY','10-K','2026-02-20','0000000003-26-000001')")
+    standardize.standardize_company(c, 3, "ZZSG")
+    srows = [
+        (3, "0000000003-26-000001", "10-K", "2026-02-20", "us-gaap:Revenues", "business_segment", "zz:GpuMember", "GPU", 1, 350, "USD", "2025-01-01", "2025-12-31"),
+        (3, "0000000003-26-000001", "10-K", "2026-02-20", "us-gaap:Revenues", "business_segment", "zz:TegraMember", "Tegra", 1, 150, "USD", "2025-01-01", "2025-12-31"),
+        (3, "0000000003-26-000001", "10-K", "2026-02-20", "us-gaap:Revenues", "business_segment", "country:US", "UNITED STATES (2)", 1, 300, "USD", "2025-01-01", "2025-12-31"),
+        (3, "0000000003-26-000001", "10-K", "2026-02-20", "us-gaap:Revenues", "business_segment", "zz:OtherAmericasMember", "Other Americas", 1, 200, "USD", "2025-01-01", "2025-12-31"),
+        (3, "0000000003-26-000001", "10-K", "2026-02-20", "us-gaap:Revenues", "geography", "country:US", "United States (2)", 1, 300, "USD", "2025-01-01", "2025-12-31"),
+        (3, "0000000003-26-000001", "10-K", "2026-02-20", "us-gaap:Revenues", "geography", "zz:OtherAmericasMember", "Other Americas", 1, 200, "USD", "2025-01-01", "2025-12-31"),
+    ]
+    c.executemany("INSERT INTO segment_facts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", srows)
+    out_segs = sg.standardize_segments(c, 3, write=False)
+    bus_labels = {r[3] for r in out_segs if r[1] == "business_segment"}
+    geo_labels = {r[3] for r in out_segs if r[1] == "geography"}
+    assert bus_labels == {"GPU", "Tegra"}, f"leaked geo rows stayed in business_segment: {bus_labels}"
+    assert geo_labels == {"United States", "Other Americas"}, f"geo labels not cleaned: {geo_labels}"
+    return "REIT properties, costs ordering, transition guard, segment footnotes & partitions ok"
+
+
 def main():
     print("Stock Terminal self-test")
     check("Python files compile", compile_all)
@@ -3428,6 +3559,7 @@ def main():
     check("cold-load performance & caching (offline)", cold_load_perf)
     check("v2.2.0 features (filings, heatmap, income, div calendar)", v22_features)
     check("v2.2.2 audit batch 2 regressions", audit_batch2)
+    check("v2.2.3 audit batch 3 data rules", audit_batch3)
     failed = [n for ok, n in results if not ok]
     print("All good." if not failed else f"{len(failed)} check(s) failed: " + ", ".join(failed))
     return 1 if failed else 0

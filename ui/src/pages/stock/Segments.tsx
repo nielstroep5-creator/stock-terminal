@@ -92,9 +92,9 @@ export function Segments({ t }: { t: string }) {
   const cols = view.periods // oldest first, like the chart above it
   const items = ITEMS.filter(([k]) => data.items.includes(k))
   const itemLabel = ITEMS.find(([k]) => k === item)?.[1].toLowerCase() ?? item
-  const show = (m: Member, p: Period) => {
+  const show = (m: Member, p: Period, isMain: boolean) => {
     const cell = m.values[p.key]
-    if (!cell) return '–'
+    if (!cell || (isMain && !view.inPart(m, p))) return '–'
     return mix ? fmt(share(cell.v, view.sumOf(p)), 'pct') : fmt(cell.v, 'usd', { unit: 'M' })
   }
 
@@ -131,7 +131,7 @@ export function Segments({ t }: { t: string }) {
               subtitle: [mix ? 'Share of the total' : 'USD, millions', period === 'TTM' ? 'Trailing 12 months' : period === 'Q' ? 'Quarters' : 'Fiscal years'].join(' · '),
               name: `${t} ${itemLabel} by ${by}`, source: 'Data: SEC filings',
               legend: view.main.map((m, i) => ({ name: m.label, color: colors[i % colors.length] })), echarts: () => option,
-              csv: () => [['Period', ...view.main.map((m) => m.label)], ...view.periods.map((p) => [p.label, ...view.main.map((m) => m.values[p.key]?.v ?? '')])].map((r) => r.map((x) => (/[",\n]/.test(String(x)) ? `"${String(x).replace(/"/g, '""')}"` : String(x))).join(',')).join('\r\n'),
+              csv: () => [['Period', ...view.main.map((m) => m.label)], ...view.periods.map((p) => [p.label, ...view.main.map((m) => (view.inPart(m, p) ? (m.values[p.key]?.v ?? '') : ''))])].map((r) => r.map((x) => (/[",\n]/.test(String(x)) ? `"${String(x).replace(/"/g, '""')}"` : String(x))).join(',')).join('\r\n'),
             })
           }}><ImageDown /></Button>
         </Hint>
@@ -179,21 +179,32 @@ export function Segments({ t }: { t: string }) {
               </tr>
             </thead>
             <tbody onFocus={rowFocus} onKeyDown={(e) => rowKeys(e, () => {})}>
-              {[...view.main, ...view.others].map((m, i) => (
-                <tr key={m.key} tabIndex={i === 0 ? 0 : -1} className={cn(i >= view.main.length && 'derived text-muted-foreground')}>
+              {[...view.main, ...view.others].map((m, i) => {
+                const isMain = i < view.main.length
+                return (
+                <tr key={m.key} tabIndex={i === 0 ? 0 : -1} className={cn(!isMain && 'derived text-muted-foreground')}>
                   <td className="max-w-[40vw] sm:max-w-none">
-                    <span className={cn('inline-flex max-w-full items-center gap-2', i >= view.main.length && 'pl-4')} title={m.label}>
-                      {i < view.main.length && <span className="size-2 rounded-[2px]" style={{ background: colors[i % colors.length] }} />}
+                    <span className={cn('inline-flex max-w-full items-center gap-2', !isMain && 'pl-4')} title={m.label}>
+                      {isMain && <span className="size-2 rounded-[2px]" style={{ background: colors[i % colors.length] }} />}
                       <span className="truncate">{m.label}</span>
                     </span>
                   </td>
-                  {cols.map((p) => (
-                    <td key={p.key} title={m.values[p.key] ? `Source: ${m.values[p.key]?.src}` : undefined}>
-                      {show(m, p)}
-                    </td>
-                  ))}
+                  {cols.map((p) => {
+                    const cell = m.values[p.key]
+                    const title = cell && (!isMain || view.inPart(m, p))
+                      ? `Source: ${cell.src}`
+                      : cell && isMain
+                        ? 'Superseded in this period by a later segment restatement'
+                        : undefined
+                    return (
+                      <td key={p.key} title={title}>
+                        {show(m, p, isMain)}
+                      </td>
+                    )
+                  })}
                 </tr>
-              ))}
+                )
+              })}
               <tr tabIndex={-1} className="subtotal font-semibold">
                 <td>Sum of segments</td>
                 {cols.map((p) => (
