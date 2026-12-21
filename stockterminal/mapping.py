@@ -50,7 +50,8 @@ import re
 #  10 (2026-12-06): those direct-cost lines only as a fallback; utilities' fuel + maintenance (AEP)
 #  11 (2026-12-06): debt given only per business segment added up (Ford, Berkshire, PACCAR, KKR), largest concept per filing (Lennar); credit line = long-term debt counted once (Blackstone)
 #  12 (2026-12-11): bank loans_gross prefers total carrying amount over HFI-only tag and ties to loans + allowance; broker-dealers (SIC 6211) recognised for FCF suppression
-RULES_VERSION = 12
+#  13 (2026-12-21): REIT real estate properties balance-sheet lines (at cost, accumulated depreciation, net); _with_transitions footnote guard; segment label footnote cleanup & partition consistency
+RULES_VERSION = 13
 
 # A company is treated as a bank when it reports customer deposits AND net interest income.
 BANK_MARKERS = ("deposits", "net_interest_income")
@@ -323,6 +324,17 @@ ITEMS = [
     dict(key="ppe_net", label="PP&E (net)", statement="balance", kind="instant",
          tags=["PropertyPlantAndEquipmentNet",
                "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"]),
+    # --- REITs: investment properties are the core asset on a REIT balance sheet (instead of PP&E).
+    dict(key="real_estate_at_cost", label="Real Estate Properties (at cost)", statement="balance",
+         kind="instant", reit=True,
+         tags=["RealEstateInvestmentPropertyAtCost", "RealEstateGrossAtCarryingValue"]),
+    dict(key="real_estate_accum_dep", label="Real Estate Accumulated Depreciation", statement="balance",
+         kind="instant", reit=True,
+         tags=["RealEstateInvestmentPropertyAccumulatedDepreciation", "RealEstateAccumulatedDepreciation"]),
+    dict(key="real_estate_properties_net", label="Real Estate Properties (net)", statement="balance",
+         kind="instant", reit=True,
+         tags=["RealEstateInvestmentPropertyNet"],
+         formulas=["real_estate_at_cost - real_estate_accum_dep"]),
     dict(key="goodwill", label="Goodwill", statement="balance", kind="instant", tags=["Goodwill"]),
     dict(key="intangibles", label="Intangible Assets", statement="balance", kind="instant",
          tags=["IntangibleAssetsNetExcludingGoodwill", "FiniteLivedIntangibleAssetsNet",

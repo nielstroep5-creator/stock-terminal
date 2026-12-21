@@ -30,6 +30,10 @@ BANK_ITEMS = [i["key"] for i in ITEMS if i["bank"]]
 INSURER_ITEMS = [i["key"] for i in ITEMS if i["insurer"]]
 REIT_ITEMS = [i["key"] for i in ITEMS if i["reit"]]
 NONBANK_ITEMS = [i["key"] for i in ITEMS if i["nonbank"]]
+_TRANSITION_CORE_TAGS = {
+    t for k in ("revenue", "net_income", "net_income_incl_nci", "operating_cf")
+    for t in ITEM_BY_KEY[k]["tags"] if "+" not in t and ":" not in t
+}
 
 
 def industry_of(conn, cik):
@@ -252,7 +256,7 @@ def _with_transitions(d, years):
     short = d[((d.start - S).abs() <= TOL) & d.days.between(25, 340)]
     # a finished transition period: a 10-K(T) for a period shorter than a year, starting after the last year
     kt = short[short.form.str.match(r"^10-K")]
-    kt = kt.groupby("end").size()
+    kt = kt.groupby("end").tag.nunique()
     if len(kt) and kt.max() >= 5:
         out.append(dict(start=S, end=kt.idxmax(), n=0, transition=True))
     else:
@@ -261,8 +265,13 @@ def _with_transitions(d, years):
         q = short[short.form.str.match(r"^10-Q")]
         # (normal: 13-week quarters, 12/12/12/16 and 16/12/12/12-week quarters of 52-week years)
         q = q[~(q.days.between(80, 125) | q.days.between(160, 200) | q.days.between(245, 290))]
-        if len(q) >= 5:
-            out.append(dict(start=S, end=None, n=0, transition=True))
+        if len(q):
+            by_end = q.groupby("end").tag.agg(set)
+            # A genuine transition 10-Q reports a real financial statement (>=5 distinct tags
+            # including a core flow line like revenue, net income, or operating cash flow),
+            # not a 1-month dividend or buyback footnote table repeated across normal 10-Qs.
+            if any(len(tags) >= 5 and bool(tags & _TRANSITION_CORE_TAGS) for tags in by_end):
+                out.append(dict(start=S, end=None, n=0, transition=True))
     for y in out:
         if y.get("transition"):
             E = y["end"] if y["end"] is not None else y["start"] + pd.Timedelta(days=400)

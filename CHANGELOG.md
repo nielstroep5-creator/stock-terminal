@@ -2,6 +2,13 @@
 
 What changed in each version of Tenkra, newest first. Click the version in Settings > About to read the full changelog.
 
+## 2.2.3 (2026-12-21)
+
+### Fixed
+- **REIT balance sheet & statement ordering:** Added standard REIT real-estate property balance-sheet lines (**Real Estate Properties (at cost)**, **Real Estate Accumulated Depreciation**, and **Real Estate Properties (net)**), and placed **Total Costs & Expenses** below **Operating Income** (just before **Pretax Income**) whenever it includes interest or other non-operating expenses.
+- **False transition-period quarters:** Tightened transition-period detection so repeated 1-month dividend or buyback disclosures inside normal `10-Q` filings no longer mislabel current calendar quarters as prior-year transition quarters (e.g. `FY26 Q1–Q3` instead of `FY25 Q5–Q7`).
+- **Segment labels, Compare naming & partition consistency:** Stripped trailing SEC table footnote numbers (such as `(2)`, `(3)`, `(4)`) from segment labels, stopped Compare from duplicating `"revenue"` on segment names (e.g. **Other revenue** instead of **Other revenue revenue**), excluded leaked legacy geography rows from **Business segments** when a true business-segment split exists, guarded against parent-plus-child double counting when no exact partition exists, and displayed `–` (with tooltip) for superseded values in the **Segments** table and CSV export so rows match the chart and **Sum of segments**.
+
 ## 2.2.2 (2026-12-21)
 
 ### Fixed
