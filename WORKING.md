@@ -10,4 +10,5 @@ Example:
 
 ## Now
 - Antigravity: REIT balance sheet, transition calendar & segments data rules (mapping.py, standardize.py, segments.py, filings.py, server.py, Segments.tsx) - since 2026-12-21
+- Antigravity: Audit roadmap features 16-25 (ETF bond/overlap/NAV, REIT FFO/AFFO, FCF ex-SBC & audit trail, Catalyst timeline, DRIP, Insider filters, Compare/Heatmap/Screener, CSV/Sectors, DCF WACC/scenarios) - since 2026-12-21
 
